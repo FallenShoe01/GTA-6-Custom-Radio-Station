@@ -127,10 +127,11 @@ The controller layout suits the game's **hold D-pad Left** radio wheel. Everythi
 | Next / previous song | Tap Menu / View | Tap Options / Create | `=` / `-` |
 | Next / previous source | Hold Menu / View for 4 s | Hold Options / Create for 4 s | `.` / `,` |
 | Play / pause | Hold RS for 2 s | Hold R3 for 2 s | P |
+| Repeat song | Hold X for 2 s | Hold Square for 2 s | `[` |
 | Volume up / down | Y / B | Triangle / Circle | `0` / `9` |
 | Fast-forward / rewind | RT / LT | R2 / L2 | O / U |
 
-The keyboard keys work without opening the wheel and fit any keyboard, including 60% ones without Pause, Home, End or Page keys. Songs and sources use GTA V's song and station keys. Shuffle and Custom on/off are never set by a preset: assign your own keys or buttons for them at any time.
+The keyboard keys work without opening the wheel and fit any keyboard, including 60% ones without Pause, Home, End or Page keys. Songs and sources use GTA V's song and station keys. Repeat sits on `[`, right next to **P**. Repeat has its own button on controllers too, so it never shares R3 with play / pause. Shuffle and Custom on/off are never set by a preset: assign your own keys or buttons for them at any time.
 
 A tap changes the song when you let go, so holding never also skips. Change the hold times under **Controls → Controller - Radio wheel**; the controls box shows them, for example **Next source (hold 4s)**. Holds work in a car and on foot, with headphones or at a speaker. While a preset is set, the menu shows its bindings greyed out; choose **Custom** to change them. Shuffle and Custom on/off stay editable. See [Controls presets](SETTINGS.md#controls-presets) for details.
 
@@ -142,7 +143,7 @@ Open **Pause → Custom Radio Settings**, directly below **Settings**. There's n
 | :--- | :--- |
 | Match the other stations' volume | In **Playback**, start with Custom at **90%** and built-in stations at **100%**. With game audio, these are roughly equal. It varies by song. The two levels save separately. |
 | Play songs in order | Turn off **Playback → Shuffle** for local, YouTube and Plex tracks. Spotify follows if supported. The shuffle shortcut only changes the current session. |
-| Repeat a song | Hold **R3** on the radio wheel for 2 seconds while the song plays; hold again to stop. **Playback → Repeat times** sets how many more times it plays (0 = until you stop it). Works on every source but live streams. If play / pause is also on R3, a quick press plays or pauses. |
+| Repeat a song | Hold **R3** on the radio wheel for 2 seconds while the song plays (**X** on Xbox, **Square** on PlayStation or `[` on keyboard with a controls preset); hold again to stop. **Playback → Repeat times** sets how many more times it plays (0 = until you stop it). Works on every source but live streams. If play / pause is also on R3, a quick press plays or pauses. |
 | Play music kept in another folder | Put a Windows shortcut to that folder in the `music` folder. Its songs play on Custom without being copied. |
 | Resume where I left off when tuning back in | Turn off **Playback → Radio Clock**. By default, track lists keep moving while you're tuned away or out of range. Pausing stops the clock. Spotify and live streams are excluded. |
 | Even out quiet and loud songs | **Playback → Even out song volume** is on by default. Custom uses ReplayGain tags or measures the track. Adjust the target under **Advanced → Audio**. Changes start with the next song. |

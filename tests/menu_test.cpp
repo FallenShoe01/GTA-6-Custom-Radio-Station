@@ -246,13 +246,13 @@ int main(int argc, char **argv) {
         size_t bindings = 0;
         for (auto &f : fields()) bindings += f.kind == "key" || f.kind == "pad";
         T(bindings == 31);
-        // Shuffle and Custom on/off stay the user's own under every preset.
-        for (const char *kept : {"key_shuffle", "pad_shuffle", "key_toggle", "pad_toggle", "key_repeat", "pad_repeat",
-                                 "pad_wheel_hold_repeat"})
+        // Shuffle, Custom on/off and the anytime controller repeat stay the user's own under every preset.
+        for (const char *kept : {"key_shuffle", "pad_shuffle", "key_toggle", "pad_toggle", "pad_repeat"})
             T(field(kept) && !preset_binding(kept));
         T(preset_binding("key_pause") && preset_binding("pad_wheel_vol_up"));
+        T(preset_binding("key_repeat") && preset_binding("pad_wheel_hold_repeat"));
         bindings = binding_keys().size();
-        T(bindings == 24);
+        T(bindings == 26);
         std::string choices = "custom";
         for (auto &p : controls_presets()) {
             choices += "|" + p.name;
@@ -291,6 +291,24 @@ int main(int argc, char **argv) {
             T(b.at("pad_wheel_hold_prev_source") == b.at("pad_wheel_prev_track"));
             T(b.at("pad_wheel_pause") == (p.name == "dualsense" ? "R3" : "RS"));
             T(b.at("pad_wheel_source").empty());   // sources are on the held song buttons
+            // Repeat on its own face button, never sharing R3 with play / pause.
+            T(b.at("pad_wheel_hold_repeat") == (p.name == "dualsense" ? "SQUARE" : "X"));
+        }
+        // No two actions of a preset on the same key or button, except a song tap and its source hold.
+        for (auto &p : controls_presets()) {
+            std::map<std::string, std::string> owner;
+            for (auto &[key, value] : p.bindings) {
+                if (value.empty()) continue;
+                const bool held_source = key.starts_with("pad_wheel_hold_") && key.ends_with("_source");
+                if (!held_source) {
+                    T(!owner.count(value));
+                    owner[value] = key;
+                }
+            }
+        }
+        {
+            const auto &kb = controls_preset("keyboard")->bindings;
+            T(std::map<std::string, std::string>(kb.begin(), kb.end()).at("key_repeat") == "[");
         }
         // auto = the keyboard preset's keys plus the Xbox preset's buttons (DualSense: the same buttons).
         for (size_t i = 0; i < bindings; ++i) {

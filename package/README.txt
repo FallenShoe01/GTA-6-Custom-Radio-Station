@@ -214,11 +214,14 @@ Next / previous song   Tap Menu / View    Tap Options / Create  = / -
 Next / previous source Hold Menu / View   Hold Options / Create . / ,
                        for 4 s            for 4 s
 Play / pause           Hold RS for 2 s    Hold R3 for 2 s       P
+Repeat song            Hold X for 2 s     Hold Square for 2 s   [
 Volume up / down       Y / B              Triangle / Circle     0 / 9
 Fast-forward / rewind  RT / LT            R2 / L2               O / U
 
 The keyboard keys work without opening the wheel and fit any keyboard,
-including 60% ones without Pause, Home, End or Page keys.
+including 60% ones without Pause, Home, End or Page keys. Repeat is on [,
+right next to P. Repeat has its own button on controllers, so it never shares
+R3 with play / pause.
 
 A tap changes the song when you let go, so holding never also skips. Change the
 hold times under Controls > Controller - Radio wheel; the controls box shows
@@ -244,7 +247,8 @@ Play songs in order
   if supported. The shuffle shortcut only changes the current session.
 
 Repeat a song
-  Hold R3 on the radio wheel for 2 seconds while the song plays; hold again to
+  Hold R3 on the radio wheel for 2 seconds while the song plays (X on Xbox,
+  Square on PlayStation or [ on keyboard with a controls preset); hold again to
   stop. Playback > Repeat times sets how many more times it plays (0 = until you
   stop it). Works on every source but live streams.
 

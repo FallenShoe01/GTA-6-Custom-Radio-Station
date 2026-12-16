@@ -18,7 +18,7 @@ Own-player settings apply only when the mod plays audio itself. When game audio 
 | `volume` | Settings | `90` | Sets Custom Radio volume independently. With game audio, 90% Custom roughly matches built-in stations at 100%; track loudness can differ. |
 | `game_radio_volume` | Settings | `100` | Scales the built-in stations separately from Custom Radio. 100% leaves their level unchanged. The game's Media slider still applies, and the stock-volume adjustment needs its hook. |
 | `shuffle` | Settings | `1` | Shuffles local, YouTube and Plex tracks. When Spotify is selected, the mod also asks its player to change shuffle. |
-| `repeat_count` | Settings | `1` | How many more times the song plays when you repeat it (hold `pad_wheel_hold_repeat`, R3 by default). `0` repeats it until you hold R3 again or change the song. Works on local music, YouTube, Plex, and Spotify / Apple Music / TIDAL (the mod takes the app back to the start of the song just before it ends). |
+| `repeat_count` | Settings | `1` | How many more times the song plays when you repeat it (hold `pad_wheel_hold_repeat`: R3 by default, X / Square with a controller preset; or press `key_repeat`, `[` with the keyboard preset). `0` repeats it until you repeat again or change the song. Works on local music, YouTube, Plex, and Spotify / Apple Music / TIDAL (the mod takes the app back to the start of the song just before it ends). |
 | `radio_clock` | Settings | `1` | Keeps track libraries moving while tuned away or out of range. It does not advance Spotify or live streams, or run while paused. |
 | `pause_when_unfocused` | Settings | `0` | Pauses Custom when you switch to another app. The radio settings window still counts as part of the game. |
 | `level_songs` | Settings | `1` | Evens out local, YouTube and Plex track loudness. Uses ReplayGain when present; otherwise the mod measures loudness in the background. Starts with the next track. |
@@ -92,7 +92,7 @@ Choose **Controls preset** at the top of **Settings → Controls**, or set `cont
 
 A preset is a complete, clean set: it assigns every binding except shuffle and Custom on/off, and anything not listed for it is unassigned. While a preset is selected, the other `key_*` and `pad_*` lines are ignored and the menu shows the preset's bindings greyed out; choose **Custom** to change them. `key_shuffle`, `pad_shuffle`, `key_toggle` and `pad_toggle` always come from your own lines, so you can assign them under any preset. **Restore all** on Controls first sets the preset back to Custom and keeps your own bindings. Your own lines stay in the file for when you return to `custom`.
 
-The controller presets are built for the game's **press and hold D-pad Left** radio wheel. Your left thumb stays on D-pad Left, so the other D-pad directions are out of reach. On the open wheel the bumpers change stations and A / Cross turns the radio on and off. So the presets never use the D-pad, the bumpers, the left stick or A / Cross. Everything sits under your right thumb. The two centre buttons change songs with a tap and sources with a hold; the face buttons change volume, and holding R3 pauses:
+The controller presets are built for the game's **press and hold D-pad Left** radio wheel. Your left thumb stays on D-pad Left, so the other D-pad directions are out of reach. On the open wheel the bumpers change stations and A / Cross turns the radio on and off. So the presets never use the D-pad, the bumpers, the left stick or A / Cross. Everything sits under your right thumb. The two centre buttons change songs with a tap and sources with a hold; Y / B (Triangle / Circle) change volume, holding X (Square) repeats the song, and holding R3 pauses:
 
 | Action on the open wheel or speaker screen | `xbox` | `dualsense` | `keyboard` |
 | :--- | :--- | :--- | :--- |
@@ -101,9 +101,10 @@ The controller presets are built for the game's **press and hold D-pad Left** ra
 | Volume up / down | Y / B | Triangle / Circle | `0` / `9` |
 | Seek forward / back | RT / LT | R2 / L2 | O / U (hold) |
 | Play / pause | Hold RS (2 s) | Hold R3 (2 s) | P |
+| Repeat song | Hold X (2 s) | Hold Square (2 s) | `[` |
 | Custom on/off, shuffle | Your own | Your own | Your own |
 
-The `keyboard` keys fit a 60% keyboard (no Pause, Home, End, Page or arrow keys) and stay clear of the Vodka runner's default keys; songs and sources follow GTA V's song and station keys. O / U are also Vodka's trigger-pressure keys, but only inside its detected minigames.
+The `keyboard` keys fit a 60% keyboard (no Pause, Home, End, Page or arrow keys) and stay clear of the Vodka runner's default keys; songs and sources follow GTA V's song and station keys. Repeat is on `[`, right of P (play / pause): it is on the base layer of every 60% board, needs no Fn, and no other preset key uses it. Each preset gives every action its own key or button; the only shared buttons are a song tap and the source hold on the same button. O / U are also Vodka's trigger-pressure keys, but only inside its detected minigames.
 
 `auto` has the `keyboard` column and the controller column at the same time. Xbox and DualSense use the same physical buttons, so `auto` works with either; the names on screen follow the controller you pressed last.
 
@@ -132,12 +133,12 @@ If the game is set to open the radio wheel with a single **press** of D-pad Left
 | `pad_vol_down` | Advanced | Unassigned | Lowers Custom volume by five points without opening the wheel. |
 | `pad_shuffle` | Advanced | Unassigned | Temporarily toggles shuffle; asks Spotify to change shuffle if selected. |
 | `pad_repeat` | Advanced | Unassigned | Repeats the song playing, or stops repeating it, at any time, e.g. `LB+DOWN`. |
-| `pad_wheel_hold_repeat` | Settings | `RS` (R3) | Hold on the open wheel (for `pause_hold_seconds`) to repeat the song playing; hold again to stop. If play / pause is on the same button (the Xbox, PlayStation and Automatic presets), a tap plays / pauses and a hold repeats. |
+| `pad_wheel_hold_repeat` | Settings | `RS` (R3) | Hold on the open wheel (for `pause_hold_seconds`) to repeat the song playing; hold again to stop. If play / pause is on the same button, a tap plays / pauses and a hold repeats. The Xbox, PlayStation and Automatic presets set it to `X` / `SQUARE`, apart from play / pause on R3. |
 | `scrub_step_seconds` | Controls → Radio wheel | `5` | On the Custom wheel or speaker screen, use R2/RT to fast-forward or L2/LT to rewind. Full presses move 1 to 20 seconds per step; a light press moves one second. Hold to repeat. |
 | `key_scrub_fwd` | Settings | `O` | Hold to seek forward in one-second steps with the Custom radio wheel or speaker screen open. |
 | `key_scrub_back` | Settings | `U` | Hold to seek backward in one-second steps with the Custom radio wheel or speaker screen open. |
 | `key_shuffle` | Settings | Unassigned | Temporarily toggles shuffle; asks Spotify to change shuffle if selected. |
-| `key_repeat` | Advanced | Unassigned | Repeats the song playing, or stops repeating it. |
+| `key_repeat` | Advanced | Unassigned | Repeats the song playing, or stops repeating it. The Keyboard and Automatic presets set it to `[`. |
 | `wheel_volume` | Settings | `1` | Use the volume buttons on the car wheel or a supported speaker screen. Custom and built-in stations have separate levels. Both levels save automatically and persist after restart. The optional anytime shortcuts are independent. |
 | `button_names` | Settings | `auto` | Controls labels in Settings, the radio wheel and supported speaker screens. Automatic follows the controller you pressed last and switches as soon as you use the other one; forcing a style does not change bindings. |
 | `pad_wheel_vol_up` | Settings | `Y` | Raises the current station's volume on the wheel or a supported speaker screen. |
