@@ -308,7 +308,8 @@ int main(int argc, char **argv) {
         }
         {
             const auto &kb = controls_preset("keyboard")->bindings;
-            T(std::map<std::string, std::string>(kb.begin(), kb.end()).at("key_repeat") == "[");
+            const std::map<std::string, std::string> keyboard(kb.begin(), kb.end());
+            T(keyboard.at("key_repeat") == "[");
         }
         // auto = the keyboard preset's keys plus the Xbox preset's buttons (DualSense: the same buttons).
         for (size_t i = 0; i < bindings; ++i) {
