@@ -1523,7 +1523,8 @@ static uint64_t seek_sample(const WheelSession& session,bool car,bool menu_open,
 WheelSeek wheel_seek;
 fm::RadioEngine g_engine;
 // Repeat the song playing now (or stop repeating it): repeat_count more times, 0 = until stopped.
-void toggle_repeat()
+// how: what asked for it, for the log ("held on the wheel", "shortcut").
+void toggle_repeat(const char* how)
 {
     const int n = g_cfg.repeat_count;
     bool on;
@@ -1536,7 +1537,7 @@ void toggle_repeat()
         g_engine.set_repeat_count(n);
         g_engine.set_repeat(on);
     }
-    logf("custom-radio: repeat %s (%d time(s), 0 = until stopped)", on ? "on for this song" : "off", n);
+    logf("custom-radio: repeat %s (%d time(s), 0 = until stopped; %s)", on ? "on for this song" : "off", n, how);
     note(!on ? "Repeat off"
              : n == 0 ? "Repeating this song"
              : n == 1 ? "This song plays once more"
@@ -2127,7 +2128,12 @@ void VISE_CALL on_tick(void*, double dt)
     const bool k_up = (g_keys.pressed(g_cfg.key_vol_up, focused) || pad_combo(g_cfg.pad_vol_up)) && input;
     const bool k_down = (g_keys.pressed(g_cfg.key_vol_down, focused) || pad_combo(g_cfg.pad_vol_down)) && input;
     const bool k_shuffle = (g_keys.pressed(g_cfg.key_shuffle, focused) || pad_combo(g_cfg.pad_shuffle)) && input;
-    const bool k_repeat = (g_keys.pressed(g_cfg.key_repeat, focused) || pad_combo(g_cfg.pad_repeat)) && input;
+    // The anytime repeat on the wheel's hold-to-repeat button (say both on Square) must not also
+    // fire on the open wheel: the press toggled it on and the hold toggled it off again, so repeat
+    // never stuck on the wheel. That case is handled with the wheel holds below.
+    const bool pad_repeat_on_hold = g_cfg.pad_repeat && g_cfg.pad_repeat == g_cfg.pad_wheel_hold_repeat;
+    const bool k_repeat = (g_keys.pressed(g_cfg.key_repeat, focused) ||
+                           (!pad_repeat_on_hold && pad_combo(g_cfg.pad_repeat))) && input;
     check_youtube_txt();
     take_added_youtube();
     take_added_plex();
@@ -2148,7 +2154,7 @@ void VISE_CALL on_tick(void*, double dt)
         logf("custom-radio: shuffle %s", g_cfg.shuffle ? "on" : "off");
         note(g_cfg.shuffle ? "Shuffle on" : "Shuffle off");
     }
-    if (k_repeat) toggle_repeat();
+    if (k_repeat) toggle_repeat("shortcut");
 
     if (k_toggle && !g_cfg.radio_off_mode) {
         g_custom_on = !g_custom_on;
@@ -2429,7 +2435,10 @@ void VISE_CALL on_tick(void*, double dt)
             g_user_paused=!g_user_paused;
             logf("custom-radio: %s (held on the wheel)",g_user_paused?"paused":"playing");
         }
-        if(held_on_wheel.repeat)toggle_repeat();
+        if(held_on_wheel.repeat)toggle_repeat("held on the wheel");
+        // Shared with the wheel's hold-to-repeat button: a press repeats only with the wheel
+        // closed; on the open wheel the hold does it, once.
+        else if(pad_repeat_on_hold && input && !wheel_buttons && pad_combo(g_cfg.pad_repeat))toggle_repeat("shortcut");
         const auto held_key=[&](int key){return focused && key && (GetAsyncKeyState(key)&0x8000);};
         const int seek=wheel_seek.poll(allowed && sample && g_active && !g_user_paused && !step,sample,now,g_lt,g_rt,
                                        held_key(g_cfg.key_scrub_fwd),held_key(g_cfg.key_scrub_back),g_cfg.scrub_step);

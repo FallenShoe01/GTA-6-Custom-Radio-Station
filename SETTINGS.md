@@ -132,7 +132,7 @@ If the game is set to open the radio wheel with a single **press** of D-pad Left
 | `pad_vol_up` | Advanced | Unassigned | Raises Custom volume by five points without opening the wheel. |
 | `pad_vol_down` | Advanced | Unassigned | Lowers Custom volume by five points without opening the wheel. |
 | `pad_shuffle` | Advanced | Unassigned | Temporarily toggles shuffle; asks Spotify to change shuffle if selected. |
-| `pad_repeat` | Advanced | Unassigned | Repeats the song playing, or stops repeating it, at any time, e.g. `LB+DOWN`. |
+| `pad_repeat` | Advanced | Unassigned | Repeats the song playing, or stops repeating it, at any time, e.g. `LB+DOWN`. On the same button as `pad_wheel_hold_repeat` (e.g. both `SQUARE`), a press repeats with the wheel closed and the hold does it on the open wheel, so one press never toggles twice. |
 | `pad_wheel_hold_repeat` | Settings | `RS` (R3) | Hold on the open wheel (for `pause_hold_seconds`) to repeat the song playing; hold again to stop. If play / pause is on the same button, a tap plays / pauses and a hold repeats. The Xbox, PlayStation and Automatic presets set it to `X` / `SQUARE`, apart from play / pause on R3. |
 | `scrub_step_seconds` | Controls → Radio wheel | `5` | On the Custom wheel or speaker screen, use R2/RT to fast-forward or L2/LT to rewind. Full presses move 1 to 20 seconds per step; a light press moves one second. Hold to repeat. |
 | `key_scrub_fwd` | Settings | `O` | Hold to seek forward in one-second steps with the Custom radio wheel or speaker screen open. |
