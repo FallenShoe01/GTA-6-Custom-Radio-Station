@@ -48,7 +48,7 @@ long long game_feed_depth();
 // Music buffered past where the game last read it, while that was under 10 s ago; -1 otherwise. Between
 // two of the game's streams (it switched Custom's song) the player holds at this, so nothing is skipped.
 long long game_feed_hand_depth();
-// Real station (prototype, real_station.cpp): a reader outside the game's file streams. Start position
+// Native radio (real_station.cpp): a reader outside the game's file streams. Start position
 // (lead frames behind the newest), copy from a position as 16-bit stereo (frames copied; the position may
 // jump on a skip), the slowest reader for game_feed_depth, and how far behind the newest a position is.
 uint64_t game_feed_reader_start(unsigned lead_frames);

@@ -1,6 +1,5 @@
 // game_audio.cpp  --  see game_audio.hpp.
 #include "game_audio.hpp"
-#include "real_station.hpp"
 #include "wheel_probe.hpp"   // find_game_base
 
 #include <windows.h>
@@ -523,11 +522,6 @@ void analyse(Stream& s, uint64_t skey, const uint8_t* c, uint32_t frames, uint32
                     memcpy(&sid, c + 4, 4);
                     g_log("game-sound: stream %u %s Custom's song (%s, %.1f s)", sid, custom ? "plays" : "no longer plays",
                           kCatalog[item - 1].title, kCatalog[item - 1].seconds);
-                }
-                if (custom && !s.custom) {
-                    uint32_t sid2 = 0;
-                    memcpy(&sid2, c + 4, 4);
-                    real_station_custom_stream(sid2);
                 }
                 // A stream taken as Custom's next song is given back only when several packets agree it is
                 // another song: one packet pair can match another song by chance (seen at a song's start).
@@ -1073,7 +1067,7 @@ void game_feed_flush()
     g_quiet_until = GetTickCount64() + 4000;
 }
 
-// Real station (prototype): a reader of the music ring that isn't one of the game's file streams.
+// Native radio (real_station.cpp): a reader of the music ring that isn't one of the game's file streams.
 std::atomic<bool> g_reader_on{false};
 std::atomic<uint64_t> g_reader_cursor{0};
 
@@ -1114,7 +1108,7 @@ long long game_feed_reader_ahead(uint64_t cursor)
 
 long long game_feed_depth()
 {
-    if (g_reader_on.load()) {   // the real station reads the music: pace by it
+    if (g_reader_on.load()) {   // the native radio reads the music: pace by it
         std::lock_guard<std::mutex> rl(g_ring_mu);
         uint64_t from = g_reader_cursor.load();
         if (from < g_flush_at) from = g_flush_at;
