@@ -100,9 +100,12 @@ constexpr const Ids* kIds = kIdTable.v;
 constexpr uint32_t kRefChunk = 0xFE000000u;
 constexpr uint32_t kPartSound = 0x100, kPartWave = 0x119, kPartList = 0x200, kPartTrack = 0x240, kPartShow = 0x300;
 constexpr uint32_t ref_of(int i, uint32_t part) { return kRefChunk | uint32_t(i) << 12 | part; }
-const char* const kStationName[] = {"Custom", "station 1", "station 2", "station 3", "station 4", "station 5", "station 6",
-                                    "station 7", "station 8", "station 9", "station 10", "station 11", "station 12",
-                                    "station 13", "station 14", "station 15", "station 16"};
+const char* const kStationName[] = {"Custom", "station 1", "station 2", "station 3", "station 4", "station 5",
+    "station 6", "station 7", "station 8", "station 9", "station 10", "station 11", "station 12", "station 13",
+    "station 14", "station 15", "station 16", "station 17", "station 18", "station 19", "station 20", "station 21",
+    "station 22", "station 23", "station 24", "station 25", "station 26", "station 27", "station 28", "station 29",
+    "station 30", "station 31", "station 32", "station 33", "station 34", "station 35", "station 36", "station 37",
+    "station 38", "station 39", "station 40", "station 41"};
 static_assert(0x002FFE96u + 4u * kStations < 0x00300000u, "the stations' ids stay below the next id block");
 static_assert(0xFF7Eu + kStations <= 0xFFFFu, "song numbers stay 16-bit");
 static_assert(sizeof(kStationName) / sizeof(kStationName[0]) == kStations, "a name per station");

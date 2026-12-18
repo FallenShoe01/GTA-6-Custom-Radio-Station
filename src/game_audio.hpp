@@ -15,7 +15,7 @@ namespace fm {
 
 // PROTOTYPE (multi-native): one buffer per native station (0 = Custom, 1..8 = the stations of your own; 8 s, about 3 MB,
 // made when first filled). Every call takes the buffer as its last argument; leaving it out means Custom's.
-inline constexpr int kFeeds = 17;   // Custom + 16 stations of your own (a ring is made only when a station plays)
+inline constexpr int kFeeds = 42;   // Custom + 41 stations of your own (a ring is made only when a station plays)
 
 // Turns the buffer on (the native radio is in place). Always true.
 bool game_audio_install(LogFn log);
