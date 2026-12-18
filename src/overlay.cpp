@@ -201,6 +201,102 @@ void fill_rect(Canvas& c, float x, float y, float w, float h, float r, float g, 
         for (int xx = x0; xx < x1; ++xx) blend(c.px[yy * c.w + xx], r, g, b, a);
 }
 
+// Text VISE's overlay fonts can't draw: they hold Latin, Cyrillic and punctuation only, so Chinese, Japanese,
+// Korean, Arabic, Greek and the like came out as "?" (issue #103). Windows draws that text (its fonts fall back to
+// ones that have the characters) into a picture, which goes on the card like the cover does.
+bool needs_system_font(const std::string& t)
+{
+    for (size_t i = 0; i < t.size();) {
+        const unsigned char c = (unsigned char)t[i];
+        uint32_t cp = c;
+        int n = 1;
+        if (c >= 0xF0) { cp = c & 0x07; n = 4; }
+        else if (c >= 0xE0) { cp = c & 0x0F; n = 3; }
+        else if (c >= 0xC0) { cp = c & 0x1F; n = 2; }
+        for (int k = 1; k < n && i + k < t.size(); ++k) cp = cp << 6 | ((unsigned char)t[i + k] & 0x3F);
+        i += n;
+        if (cp < 0x250 || (cp >= 0x400 && cp <= 0x4FF) || (cp >= 0x2000 && cp <= 0x206F)) continue;
+        return true;
+    }
+    return false;
+}
+
+struct TextPicture {
+    std::string text;
+    int px = 0;
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;   // white, with the text's coverage as alpha
+    uint32_t canvas = 0;
+    bool uploaded = false;
+    unsigned used = 0;
+};
+
+// The picture of one text at one size, made once and kept (a few at a time).
+TextPicture* system_text(const fm::UiBridge* b, const std::string& t, int px)
+{
+    static std::vector<TextPicture> cache;
+    static unsigned clock = 0;
+    ++clock;
+    for (auto& p : cache)
+        if (p.px == px && p.text == t) { p.used = clock; return p.rgba.empty() ? nullptr : &p; }
+    TextPicture pic;
+    pic.text = t;
+    pic.px = px;
+    pic.used = clock;
+    const std::wstring w = [&] {
+        const int n = MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), nullptr, 0);
+        std::wstring out(n > 0 ? n : 0, L'\0');
+        if (n > 0) MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), out.data(), n);
+        return out;
+    }();
+    if (HDC dc = CreateCompatibleDC(nullptr)) {
+        HFONT f = CreateFontW(-px, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HGDIOBJ old_font = f ? SelectObject(dc, f) : nullptr;
+        RECT r{0, 0, 0, 0};
+        DrawTextW(dc, w.c_str(), (int)w.size(), &r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        pic.w = std::min<int>(r.right + 2, 4096);
+        pic.h = std::min<int>(r.bottom, 512);
+        if (pic.w > 2 && pic.h > 0) {
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = pic.w;
+            bi.bmiHeader.biHeight = -pic.h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            void* bits = nullptr;
+            if (HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0)) {
+                HGDIOBJ old_bmp = SelectObject(dc, bmp);
+                memset(bits, 0, size_t(pic.w) * pic.h * 4);
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(255, 255, 255));
+                RECT d{1, 0, pic.w, pic.h};
+                DrawTextW(dc, w.c_str(), (int)w.size(), &d, DT_SINGLELINE | DT_NOPREFIX);
+                GdiFlush();
+                pic.rgba.resize(size_t(pic.w) * pic.h * 4);
+                const auto* src = static_cast<const uint8_t*>(bits);
+                for (size_t i = 0; i < size_t(pic.w) * pic.h; ++i) {
+                    const uint8_t a = std::max({src[i * 4], src[i * 4 + 1], src[i * 4 + 2]});
+                    pic.rgba[i * 4] = pic.rgba[i * 4 + 1] = pic.rgba[i * 4 + 2] = 255;
+                    pic.rgba[i * 4 + 3] = a;
+                }
+                SelectObject(dc, old_bmp);
+                DeleteObject(bmp);
+            }
+        }
+        if (old_font) SelectObject(dc, old_font);
+        if (f) DeleteObject(f);
+        DeleteDC(dc);
+    }
+    if (cache.size() >= 6) {
+        auto oldest = std::min_element(cache.begin(), cache.end(), [](const auto& a, const auto& b) { return a.used < b.used; });
+        if (oldest->canvas && b->destroy_canvas) b->destroy_canvas(b->ctx, oldest->canvas);
+        cache.erase(oldest);
+    }
+    cache.push_back(std::move(pic));
+    return cache.back().rgba.empty() ? nullptr : &cache.back();
+}
+
 // The "Now playing" card's cover: the picture fitted into its square (aspect kept, centred), bilinear.
 void blit_cover(Canvas& c, const hud::Card& card, float fade)
 {
@@ -1013,8 +1109,13 @@ bool bridge_draw(const fm::UiBridge* b)
                 font=faces[face];
                 float w,h;
                 text_size(t,w,h);
+                if(has_canvas && fm::needs_system_font(t))
+                    if(const fm::TextPicture* p=fm::system_text(b,t,std::max(8,(int)std::lround(h*0.78f))))
+                        w=p->w*(h/(float)p->h);
                 return fm::hud::Size{w,h};
             });
+        const bool has_canvas=b->size>=offsetof(fm::UiBridge,draw_canvas)+sizeof(void*) && b->create_canvas &&
+                              b->update_canvas && b->draw_canvas;
         auto cover=[&](const fm::hud::Card& card,float fade){
             const fm::CoverImage* img=card.art;
             if(!img || img->w<=0 || img->h<=0 || card.art_w<1.f || card.art_h<1.f)return;
@@ -1042,6 +1143,20 @@ bool bridge_draw(const fm::UiBridge* b)
             cover(card,fade);
             for(const auto& t:card.labels){
                 font=faces[t.face];
+                if(has_canvas && fm::needs_system_font(t.text)){
+                    float w,h;
+                    text_size(t.text,w,h);
+                    if(fm::TextPicture* p=fm::system_text(b,t.text,std::max(8,(int)std::lround(h*0.78f)))){
+                        if(!p->canvas)p->canvas=b->create_canvas(b->ctx,(uint32_t)p->w,(uint32_t)p->h);
+                        if(p->canvas && !p->uploaded)
+                            p->uploaded=b->update_canvas(b->ctx,p->canvas,p->rgba.data(),p->rgba.size(),(uint32_t)p->w*4)!=0;
+                        if(p->uploaded){
+                            b->draw_canvas(b->ctx,p->canvas,card.x+t.x,card.y+t.y,p->w*(h/(float)p->h),h,
+                                           t.shade,t.shade,t.shade,fade);
+                            continue;
+                        }
+                    }
+                }
                 put_text(card.x+t.x,card.y+t.y,t.text,t.shade,t.shade,t.shade,fade);
             }
             font=g_font_ctl;
