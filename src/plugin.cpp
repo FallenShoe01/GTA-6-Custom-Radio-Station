@@ -19,7 +19,6 @@
 //   radio.log     this plugin's log (also mirrored into vise.log)
 
 #include "custom_logo.hpp"
-#include "logo_probe.hpp"
 #include "logo_off.hpp"
 #include "radio_engine.hpp"
 #include "vehicle_music.hpp"
@@ -3295,7 +3294,6 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     add_missing_ini_keys(dir + L"\\radio.ini");
     g_log_file = start_radio_log(dir);
     logf("custom-radio: session started");
-    fm::logo_probe_start(&logf);   // TEMPORARY research build (logo-research)
 
     if (migrated) logf("custom-radio: moved your settings and music from plugins\\gta6-fm to plugins\\gta6-custom-radio");
     // The old plugin file must not run at the same time (both would hook the same game functions).

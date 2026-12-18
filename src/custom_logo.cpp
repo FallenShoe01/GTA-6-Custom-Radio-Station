@@ -4,11 +4,12 @@
 // (Gfx10 S4K: 16 x 16 blocks of 16 bytes per 4 KiB tile), 65536 bytes, one mip. The game reads it
 // with DirectStorage when the wheel's logos load; the plugin hands that read the encoded picture.
 #include "custom_logo.hpp"
-#include "logo_probe.hpp"
+#include "wheel_inject.hpp"
 #include "wheel_probe.hpp"
 
 #include <windows.h>
 #include <wincodec.h>
+#include <MinHook.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -271,7 +272,6 @@ bool ends_with_ui_pool(const wchar_t* path)
 HRESULT hooked_open_file(void* factory, const wchar_t* path, const GUID* iid, void** out)
 {
     const HRESULT hr = g_open_file.load()(factory, path, iid, out);
-    if (SUCCEEDED(hr) && path && out) logo_probe_ds_open(path, *out);
     if (SUCCEEDED(hr) && path && out && *out && ends_with_ui_pool(path)) {
         for (auto& slot : g_ui_files) {
             void* expected = nullptr;
@@ -296,17 +296,210 @@ int logo_request(const DsRequest& r)
     return any_known ? 0 : 2;
 }
 
+
+// ---- EXPERIMENT (branch logo-research): a logo texture of our own ------------------------------------
+// The game reads ttdb_ui.ttpf's texture index (chunk 0, stored as is) through DirectStorage: a 16-byte header with the
+// texture count N, N 16-byte descriptors, N 8-byte codes; it sorts the codes itself. Texture data is found through the
+// pack's chunk table (pack object +0x20, count +0x28, logical size +8), loaded with plain file reads when the pack opens
+// (f435f0). The plugin adds kExtra textures: extra chunks past the end of the pack (at positions past the end of the
+// file, answered from memory), and descriptors / codes in the index reads. Custom's wheel record then uses texture 0.
+constexpr uintptr_t kPackOpenRva = 0xF435F0;
+constexpr uint8_t kPackOpenHead[12] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48};
+constexpr uintptr_t kAllocRva = 0x4F97130;      // the game's allocator (size) -> memory
+constexpr uintptr_t kPoolCountRva = 0x929CF18;  // u32: texture pools
+constexpr uintptr_t kPoolsRva = 0x929CF20;      // pool pointers
+constexpr uint32_t kUiChunks = 11912;           // chunk entries, the end marker included
+constexpr uint64_t kUiEndPage = 0x52E74;        // the end marker's page (4 KiB pages)
+constexpr uint32_t kUiTextures = 10013;
+constexpr uint64_t kIndexRaw = 0x17500;         // the index in the file
+constexpr uint64_t kTemplateCode = 0x4565E7460CD71E92ull;   // Thrillbilly's logo: the descriptor new logos copy
+constexpr int kExtra = 1;
+constexpr uint64_t kFakeRaw = 0x40000000;       // where the new logos "lie" in the file (past its end), 64 KiB apart
+constexpr uint64_t kLogoPages = kTexBytes / 4096;
+
+using PackOpenFn = void* (*)(void*, const wchar_t*, void*, void*);
+PackOpenFn o_pack_open = nullptr;
+uint8_t* g_game = nullptr;
+std::vector<uint8_t> g_hdr, g_descs, g_codes;   // the index as the game gets it
+uint64_t g_extra_code[kExtra] = {};
+std::atomic<const void*> g_main_ui{nullptr};    // data\ttdb\ui\ttdb_ui.ttpf's file object, once extended
+std::atomic<bool> g_extra_active{false};        // Custom's wheel record uses the new texture
+std::atomic<int> g_index_served{0}, g_extra_served{0};
+uint8_t g_blank[kTexBytes] = {};                // until the picture is ready
+
+bool grd(const void* a, void* out, size_t n)
+{
+    if (uintptr_t(a) < 0x10000) return false;
+    __try { memcpy(out, a, n); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool gwr(void* a, const void* in, size_t n)
+{
+    if (uintptr_t(a) < 0x10000) return false;
+    __try { memcpy(a, in, n); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+uint64_t gq(const void* a) { uint64_t v = 0; grd(a, &v, 8); return v; }
+
+bool is_main_ui(const wchar_t* path)
+{
+    static constexpr wchar_t kTail[] = L"data\\ttdb\\ui\\ttdb_ui.ttpf";
+    wchar_t buf[520] = {};
+    if (!grd(path, buf, sizeof(buf) - sizeof(wchar_t))) return false;
+    const size_t len = wcslen(buf), n = wcslen(kTail);
+    return len >= n && _wcsicmp(buf + len - n, kTail) == 0;
+}
+
+// The game's index, from the file, with the new textures added. False if it is not the one expected.
+bool build_index(const wchar_t* path)
+{
+    const HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { g_log("logo-extra: cannot open the ui pack to read its index (%lu)", GetLastError()); return false; }
+    std::vector<uint8_t> idx(16 + size_t(kUiTextures) * 24);
+    LARGE_INTEGER at;
+    at.QuadPart = LONGLONG(kIndexRaw);
+    DWORD got = 0;
+    const bool ok = SetFilePointerEx(f, at, nullptr, FILE_BEGIN) && ReadFile(f, idx.data(), DWORD(idx.size()), &got, nullptr) && got == idx.size();
+    CloseHandle(f);
+    uint32_t magic = 0, n = 0;
+    memcpy(&magic, idx.data(), 4);
+    memcpy(&n, idx.data() + 8, 4);
+    if (!ok || magic != 0x46505445 || n != kUiTextures) { g_log("logo-extra: the ui index is not as expected (%08X, %u textures)", magic, n); return false; }
+    const uint8_t* descs = idx.data() + 16;
+    const uint8_t* codes = descs + size_t(n) * 16;
+    auto has = [&](uint64_t code) {
+        for (uint32_t i = 0; i < n; ++i) { uint64_t c; memcpy(&c, codes + 8ull * i, 8); if (c == code) return int(i); }
+        return -1;
+    };
+    const int tpl = has(kTemplateCode);
+    if (tpl < 0) { g_log("logo-extra: Thrillbilly's logo is not in the ui index"); return false; }
+    uint64_t lo, hi;
+    memcpy(&lo, descs + 16ull * tpl, 8);
+    memcpy(&hi, descs + 16ull * tpl + 8, 8);
+    g_hdr.assign(idx.begin(), idx.begin() + 16);
+    const uint32_t n2 = n + kExtra;
+    memcpy(g_hdr.data() + 8, &n2, 4);
+    g_descs.assign(descs, descs + size_t(n) * 16);
+    g_codes.assign(codes, codes + size_t(n) * 8);
+    for (int i = 0; i < kExtra; ++i) {
+        uint64_t code = 0xC0570C0570000000ull + uint64_t(i) * 0x101;   // "custom" logo codes, checked to be new
+        while (has(code) >= 0) ++code;
+        g_extra_code[i] = code;
+        const uint64_t h = (hi & ~0x1FFFFFull) | (kUiEndPage + uint64_t(i) * kLogoPages);
+        g_descs.insert(g_descs.end(), reinterpret_cast<const uint8_t*>(&lo), reinterpret_cast<const uint8_t*>(&lo) + 8);
+        g_descs.insert(g_descs.end(), reinterpret_cast<const uint8_t*>(&h), reinterpret_cast<const uint8_t*>(&h) + 8);
+        g_codes.insert(g_codes.end(), reinterpret_cast<const uint8_t*>(&code), reinterpret_cast<const uint8_t*>(&code) + 8);
+    }
+    g_log("logo-extra: index ready: %u + %d textures (template descriptor %016llX %016llX)", n, kExtra, (unsigned long long)lo,
+          (unsigned long long)hi);
+    return true;
+}
+
+// Called when the game opens a pack (on its thread, before it reads anything from it).
+void extend_pack(void* obj, void* file, const wchar_t* path)
+{
+    uint8_t* o = static_cast<uint8_t*>(obj);
+    uint32_t count = 0;
+    grd(o + 0x28, &count, 4);
+    const uint64_t* tab = reinterpret_cast<const uint64_t*>(gq(o + 0x20));
+    const uint64_t size = gq(o + 8), last = tab ? gq(tab + count - 1) : 0;
+    if (gq(o) != uint64_t(file) || count != kUiChunks || size != kUiEndPage * 4096 || ((last >> 30) & 0x3FFFFF) != kUiEndPage) {
+        g_log("logo-extra: the ui pack is not as expected (chunks %u, size %llX); no logos of our own", count, (unsigned long long)size);
+        return;
+    }
+    if (!build_index(path)) return;
+    auto alloc = reinterpret_cast<void* (*)(size_t)>(g_game + kAllocRva);
+    uint64_t* nt = static_cast<uint64_t*>(alloc(size_t(kUiChunks + kExtra) * 8));
+    if (!nt || !grd(tab, nt, size_t(kUiChunks - 1) * 8)) { g_log("logo-extra: cannot copy the chunk table"); return; }
+    for (int i = 0; i <= kExtra; ++i)   // the new chunks (stored as is), then the end marker
+        nt[kUiChunks - 1 + i] = ((kUiEndPage + uint64_t(i) * kLogoPages) << 30) | (((kFakeRaw + uint64_t(i) * kTexBytes) >> 8) & 0xFFFFFF);
+    const uint32_t c2 = kUiChunks + kExtra;
+    const uint64_t s2 = (kUiEndPage + kExtra * kLogoPages) * 4096;
+    if (!gwr(o + 0x20, &nt, 8) || !gwr(o + 0x28, &c2, 4) || !gwr(o + 8, &s2, 8)) { g_log("logo-extra: cannot change the pack"); return; }
+    g_main_ui = file;   // the index reads that follow get the new textures
+    g_log("logo-extra: ui pack extended: %d new logo texture(s) at page %llX on (chunks %u -> %u)", kExtra,
+          (unsigned long long)kUiEndPage, kUiChunks, c2);
+}
+
+void* d_pack_open(void* file, const wchar_t* path, void* c, void* d)
+{
+    void* obj = o_pack_open(file, path, c, d);
+    if (obj && !g_main_ui.load() && is_main_ui(path)) extend_pack(obj, file, path);
+    return obj;
+}
+
+// Our answer to a read of the main ui pack (the index, or a new logo), or null to let it through.
+const uint8_t* extra_answer(const DsRequest& r)
+{
+    const uint64_t off = r.offset, n = r.source_size;
+    if (off == kIndexRaw && n == g_hdr.size()) return g_hdr.data();
+    if (off == kIndexRaw + 16 && n == g_descs.size()) return g_descs.data();
+    if (off == kIndexRaw + 16 + g_descs.size() && n == g_codes.size()) return g_codes.data();
+    if (off >= kFakeRaw && off < kFakeRaw + kExtra * kTexBytes) {
+        const uint64_t within = (off - kFakeRaw) % kTexBytes;
+        if (within + n > kTexBytes) return nullptr;
+        const uint8_t* pic = g_picture.size() == kTexBytes ? g_picture.data() : g_blank;
+        return pic + within;
+    }
+    return nullptr;
+}
+
+// After the index is read: is the new texture really in the game's ui pool? Then Custom's record uses it.
+bool check_pool()
+{
+    const uint32_t pools = uint32_t(gq(g_game + kPoolCountRva));
+    for (uint32_t i = 0; i < (pools & 0xFF); ++i) {
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(gq(g_game + kPoolsRva + 8ull * i));
+        uint32_t n = 0;
+        if (!p || !grd(p + 0x20, &n, 4) || n != kUiTextures + kExtra) continue;
+        const uint8_t* codes = reinterpret_cast<const uint8_t*>(gq(p + 0x10));
+        uint32_t lo = 0, hi = n;
+        while (lo < hi) { const uint32_t m = (lo + hi) / 2; if (gq(codes + 8ull * m) < g_extra_code[0]) lo = m + 1; else hi = m; }
+        if (lo < n && gq(codes + 8ull * lo) == g_extra_code[0]) {
+            g_log("logo-extra: the game's ui pool (%u textures) has the new logo %016llX (entry %u)", n, (unsigned long long)g_extra_code[0], lo);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool install_pack_hook()
+{
+    g_game = find_game_base();
+    if (!g_game) return false;
+    uint8_t head[12] = {};
+    if (!grd(g_game + kPackOpenRva, head, 12) || memcmp(head, kPackOpenHead, 12) != 0) { g_log("logo-extra: pack opener not as expected; off"); return false; }
+    const MH_STATUS st = MH_Initialize();
+    if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return false;
+    void* t = g_game + kPackOpenRva;
+    if (MH_CreateHook(t, reinterpret_cast<void*>(&d_pack_open), reinterpret_cast<void**>(&o_pack_open)) != MH_OK || MH_EnableHook(t) != MH_OK) {
+        g_log("logo-extra: cannot hook the pack opener; off");
+        return false;
+    }
+    g_log("logo-extra: EXPERIMENT: adding %d logo texture(s) of our own to the game's ui pack", kExtra);
+    return true;
+}
+
 void hooked_enqueue(void* queue, const DsRequest* request)
 {
     const EnqueueFn next = g_enqueue.load();
     if (!g_seen_read.exchange(true)) g_log("logo: the game's DirectStorage reads now pass through the plugin");
-    if (request) {
-        bool ui = false;
-        for (auto& slot : g_ui_files) { void* f = slot.load(); if (!f) break; if (f == request->source) { ui = true; break; } }
-        logo_probe_ds_read(request->source, request->offset, request->source_size, request->destination_size, request->options, ui,
-                           request->offset == kLogoOffset && logo_request(*request) != 0);
-    }
-    if (request && request->offset == kLogoOffset) {
+    if (request && request->source == g_main_ui.load() && !(request->options & kMemorySource))
+        if (const uint8_t* answer = extra_answer(*request)) {
+            DsRequest mine = *request;
+            mine.options = (request->options & ~kZlib) | kMemorySource;
+            mine.source = answer;
+            mine.offset = 0;
+            mine.intermediate_size = 0;
+            const bool logo = request->offset >= kFakeRaw;
+            if (logo ? g_extra_served.fetch_add(1) < 8 : g_index_served.fetch_add(1) < 3)
+                g_log("logo-extra: %s read answered (offset %llX, %u -> %u bytes, options %llX)", logo ? "new logo" : "index",
+                      (unsigned long long)request->offset, request->source_size, request->destination_size,
+                      (unsigned long long)request->options);
+            next(queue, &mine);
+            return;
+        }
+    if (request && request->offset == kLogoOffset && !g_extra_active.load()) {
         if (const int how = logo_request(*request)) {
             DsRequest mine = *request;
             mine.options = (request->options & ~kZlib) | kMemorySource;
@@ -439,6 +632,17 @@ void worker(std::wstring path)
         error = install_hooks();
         if (error.empty()) {
             g_log("logo: your picture is ready (%zu bytes); the game will get it when it loads the logo", g_picture.size());
+            // EXPERIMENT: once the game's ui pool has the new texture, Custom's wheel record uses it.
+            for (int t = 0; !g_stop.load() && t < 1200; ++t) {   // 5 minutes
+                if (g_main_ui.load() && g_index_served.load() >= 3 && check_pool()) {
+                    g_extra_active = true;
+                    wheel_set_custom_logo_code(g_extra_code[0]);
+                    return;
+                }
+                sleep_for(0.25);
+            }
+            g_log("logo-extra: the new logo never showed up in the game's ui pool (pack %s, index reads answered %d); Custom keeps "
+                  "Thrillbilly's slot", g_main_ui.load() ? "extended" : "not extended", g_index_served.load());
             return;
         }
         if (tries >= 60) break;
@@ -471,6 +675,7 @@ bool custom_logo_start(LogFn log, const std::wstring& image_path)
     if (g_thread.joinable()) return false;
     g_log = log;
     g_stop = false;
+    install_pack_hook();   // EXPERIMENT: must be in before the game opens its ui pack (a few seconds after start)
     g_thread = std::thread(worker, image_path);
     return true;
 }

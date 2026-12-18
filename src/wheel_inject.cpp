@@ -45,6 +45,7 @@ uintptr_t g_obj = 0;
 uint8_t* g_clone = nullptr;   // 0x1000 bytes: station at +0, asset at +0x700
 bool g_built = false;
 int g_icon_slot = -1;
+uint64_t g_custom_logo_code = 0;
 uint32_t g_label = 0xFD094486u;   // text label for Custom's name (set by the plugin)
 uint8_t* g_tab = nullptr;
 bool g_silence = true;
@@ -199,7 +200,8 @@ void ui_entry(LogFn L, uint32_t wheel)
             if (rd32(tab + i * 0x18u) == hash) return rq(tab + i * 0x18u + 8);
         return 0;
     };
-    uint64_t logo = find_logo(want);
+    uint64_t logo = g_custom_logo_code ? g_custom_logo_code : find_logo(want);
+    if (g_custom_logo_code) L("wheel: Custom's logo is the new texture %016llX (logo-extra experiment)", (unsigned long long)logo);
     if (!logo && want != ICON_DONOR) {
         L("wheel: no logo for station %08X (station_icon=%d), using the default", want, g_icon_slot);
         logo = find_logo(ICON_DONOR);
@@ -341,6 +343,7 @@ void wheel_keep_genre(LogFn L)
 }
 
 void wheel_set_icon_slot(int slot) { g_icon_slot = slot; }
+void wheel_set_custom_logo_code(uint64_t code) { g_custom_logo_code = code; }
 void wheel_set_silence(bool on) { g_silence = on; }
 void wheel_set_carrier(uint32_t station_hash) { g_carrier = station_hash; }
 void wheel_set_label(uint32_t label) { g_label = label; }

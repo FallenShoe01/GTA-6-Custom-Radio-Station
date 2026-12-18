@@ -13,6 +13,8 @@ bool wheel_inject(LogFn log);
 bool wheel_custom_on_wheel();
 // 0 = default donor logo, N = use the logo of wheel station N (1-based). Applies on next inject.
 void wheel_set_icon_slot(int slot);
+// EXPERIMENT (logo-research): Custom's wheel record uses this texture code (0 = as wheel_set_icon_slot says).
+void wheel_set_custom_logo_code(uint64_t code);
 // Empty the clone's copied track lists so the game plays nothing on Custom (default on).
 void wheel_set_silence(bool on);
 // Long show: Custom takes this station's track list instead of the template's (0 = the template's).
