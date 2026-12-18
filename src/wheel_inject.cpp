@@ -176,9 +176,10 @@ void resolve_genre(LogFn L)
           name.c_str());
 }
 
-// The wheel's list view (game+5BA9920, rcx = list + 8): end = min(start + window, count) with window = [rcx + 0x218] and
-// count = [rcx + 0x128]. The radio wheel's list has a window of 30; when it holds more entries than that (the count equals
-// the wheel's entry count), the window is raised to kWheelWindow before the game uses it.
+// The wheel's list view (game+5BA9920, rcx = list + 8, edx = start, r8d = window): end = min(start + window, count) with
+// count = [rcx + 0x128]. The caller (game+230E4C0) passes the window from [rcx + 0x218]. The radio wheel's list has a
+// window of 30; when it holds more entries than that (the count equals the wheel's entry count), the window is raised to
+// kWheelWindow, both the stored one and the one passed in this call (the caller read it already).
 constexpr uintptr_t kListWindowFnRva = 0x5BA9920;
 constexpr uint8_t kListWindowFnHead[10] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40};
 using ListWindowFn = void (*)(void*, uint32_t, uint32_t, uint8_t, uint32_t);
@@ -195,12 +196,14 @@ void d_list_window(void* self, uint32_t a, uint32_t b, uint8_t c, uint32_t d)
     if (self && g_obj) {
         const uintptr_t s = (uintptr_t)self;
         const uint32_t wheel = rd32_safe(g_obj + O_WHEEL);
-        if (wheel > kWheelEntriesNoHook && wheel <= kWheelWindow && rd32_safe(s + 0x218) == kWheelEntriesNoHook &&
-            rd32_safe(s + 0x128) == wheel) {
-            __try {
-                *reinterpret_cast<volatile uint32_t*>(s + 0x218) = kWheelWindow;
-                g_window_raised.fetch_add(1);
-            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        if (wheel > kWheelEntriesNoHook && wheel <= kWheelWindow && rd32_safe(s + 0x128) == wheel) {
+            if (rd32_safe(s + 0x218) == kWheelEntriesNoHook) {
+                __try {
+                    *reinterpret_cast<volatile uint32_t*>(s + 0x218) = kWheelWindow;
+                    g_window_raised.fetch_add(1);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            }
+            if (b == kWheelEntriesNoHook) b = kWheelWindow;
         }
     }
     o_list_window(self, a, b, c, d);
