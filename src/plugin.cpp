@@ -208,6 +208,7 @@ struct Config {
     bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
     bool game_sound = true;                           // Custom is a native station of the game (real_station.cpp)
     bool separate_stations = false;                   // PROTOTYPE (multi-native): every source and stations\ folder its own station
+    int station_limit = 16;                           // TEST (S2): at most this many stations of your own on the wheel
     float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
     int  yt_cache_mb = 2048;
@@ -804,6 +805,7 @@ Config parse_config(const std::string& text)
         else if (k == "OUTSIDE_VOLUME") c.outside_volume = (float)atof(v.c_str());
         else if (k == "GAME_SOUND") c.game_sound = atoi(v.c_str()) != 0;
         else if (k == "SEPARATE_STATIONS") c.separate_stations = atoi(v.c_str()) != 0;
+        else if (k == "STATION_LIMIT") c.station_limit = std::clamp(atoi(v.c_str()), 0, (int)fm::kMaxExtraStations);
         else if (k == "PLAY_FROM_RADIOS") c.play_from_radios = atoi(v.c_str()) != 0;
         else if (k == "RADIO_RANGE") c.radio_range = bounded_setting("radio_range", v, c.radio_range);
         else if (k == "RADIO_VOLUME") c.radio_volume = (float)atof(v.c_str());
@@ -1834,9 +1836,10 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         logf("stations: %s gets the permanent id %d (written to its station.ini)", narrow(s.dir).c_str(), id);
     }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
-    if (found.size() > (size_t)fm::kMaxExtraStations) {
-        logf("stations: %zu stations; this test version takes the first %d (by id)", found.size(), fm::kMaxExtraStations);
-        found.resize(fm::kMaxExtraStations);
+    const size_t limit = (size_t)std::clamp(g_cfg.station_limit, 0, (int)fm::kMaxExtraStations);
+    if (found.size() > limit) {
+        logf("stations: %zu stations; station_limit=%zu takes the first %zu (by id), the rest play as Custom", found.size(), limit, limit);
+        found.resize(limit);
     }
     for (auto& s : found) {
         s.hash = station_joaat("VIP_RADIO_CUSTOM" + std::to_string(s.id));
