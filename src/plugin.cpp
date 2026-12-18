@@ -1647,6 +1647,10 @@ static uint64_t seek_sample(const WheelSession& session,bool car,bool menu_open,
 }
 WheelSeek wheel_seek;
 fm::RadioEngine g_engine;
+// PROTOTYPE (multi-native, step 2): the second native station's own music (its folder stations\Custom 2), played into
+// its own buffer whenever the game plays that station near you.
+fm::RadioEngine g_engine2;
+bool g_engine2_on = false;
 fm::Lyrics g_lyrics;
 fm::CoverArt g_cover;
 // Repeat the song playing now (or stop repeating it): repeat_count more times, 0 = until stopped.
@@ -2251,6 +2255,7 @@ void VISE_CALL on_tick(void*, double dt)
     if (!g_engine_started) return;
     g_last_tick_ms = GetTickCount64();
     g_engine.heartbeat();
+    if (g_engine2_on) g_engine2.heartbeat();
     if (g_game_sound) fm::real_station_tick();
 
     const vise::game::NativeInvoker inv(g_host);
@@ -2498,7 +2503,7 @@ void VISE_CALL on_tick(void*, double dt)
         if (in_vehicle) {
             // PROTOTYPE (multi-native): the second station plays Custom's music, so it counts as Custom here.
             const uint32_t h_game = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
-            const uint32_t h = fm::our_station_as_custom(h_game);
+            const uint32_t h = g_engine2_on ? h_game : fm::our_station_as_custom(h_game);
             static uint32_t s_last_game_hash = 0;
             if (h != g_last_station_hash || h_game != s_last_game_hash) {
                 logf("custom-radio: game radio station %08X%s (wheel current=clone: %d)", h_game,
@@ -3066,6 +3071,7 @@ void VISE_CALL on_tick(void*, double dt)
         if ((g_music_only_timer -= dt) <= 0.0) {
             g_music_only_timer = 5.0;
             inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, fm::kCustomHash, true);
+            inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, fm::kStation2Hash, true);   // PROTOTYPE
             static bool s_logged = false;
             if (!s_logged) { s_logged = true; logf("game-sound: Custom set to songs only (no ads or talk segments)"); }
         }
@@ -3124,6 +3130,18 @@ void VISE_CALL on_tick(void*, double dt)
         logf("custom-radio: music %s (car %d, left car %d, speaker %d, paused %d)", active ? "runs" : "stops",
              selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, g_game_paused ? 1 : 0);
         g_engine.set_playing(active);
+    }
+    // PROTOTYPE (multi-native, step 2): the second station's music runs while the game plays it near you.
+    if (g_engine2_on) {
+        const bool run2 = g_game_sound && fm::game_audio_custom_heard(1500, 1) && !g_user_paused && !g_game_paused &&
+                          (focused || !g_cfg.pause_unfocused);
+        g_engine2.set_clock_running(!g_user_paused && !g_game_paused && (focused || !g_cfg.pause_unfocused));
+        static bool s_run2 = false;
+        if (run2 != s_run2) {
+            s_run2 = run2;
+            logf("custom-radio: PROTOTYPE: the second station's music %s", run2 ? "runs" : "stops");
+            g_engine2.set_playing(run2);
+        }
     }
 
     // Keep the car's own radio silent while Custom plays (hotkey mode).
@@ -3488,6 +3506,25 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
+    if (g_cfg.wheel_mode && g_cfg.game_sound) {   // PROTOTYPE (multi-native, step 2): the second station's own music
+        const std::wstring d2 = dir + L"\\stations\\Custom 2";
+        CreateDirectoryW((dir + L"\\stations").c_str(), nullptr);
+        CreateDirectoryW(d2.c_str(), nullptr);
+        std::vector<std::wstring> f2;
+        scan_music(d2, f2);
+        if (!f2.empty()) {
+            const size_t n2 = f2.size();
+            g_engine2.set_feed(1);
+            g_engine2.set_game_feed(true);
+            g_engine2.start(&logf, {fm::Station{L"Custom 2", ""}}, std::move(f2), g_cfg.shuffle, g_cfg.volume, 0);
+            g_engine2.set_radio_clock(g_cfg.radio_clock);
+            fm::real_station_set_feed(1, 1);
+            g_engine2_on = true;
+            logf("custom-radio: PROTOTYPE: the second station plays its own music: %zu song(s) in %s", n2, narrow(d2).c_str());
+        } else {
+            logf("custom-radio: PROTOTYPE: %s has no songs; the second station plays Custom's music", narrow(d2).c_str());
+        }
+    }
     g_engine.set_radio_clock(g_cfg.radio_clock);
     g_engine.set_repeat_count(g_cfg.repeat_count);
     {
@@ -3589,6 +3626,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     if (g_watch_quit) { CloseHandle(g_watch_quit); g_watch_quit = nullptr; }
     fm::level_stop();
     if (g_engine_started) g_engine.stop();
+    if (g_engine2_on) { g_engine2.stop(); g_engine2_on = false; }
     fm::spotify_stop(); // also releases capture before returning
     g_engine_started = false;
     flush_log_to_host();

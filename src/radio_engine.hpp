@@ -61,7 +61,9 @@ public:
     void change_volume(int delta);
     void set_gain(float g) { gain_ = g; }
     // true: the music goes to the game's sound engine (game_audio.cpp) and this engine's own output is silent.
-    void set_game_feed(bool on) { game_feed_ = on; }   // extra 0..1 factor (e.g. distance to the car), smoothed
+    void set_game_feed(bool on) { game_feed_ = on; }
+    // PROTOTYPE (multi-native, step 2): which native station's buffer this engine feeds (0 = Custom's). Before start.
+    void set_feed(int f) { feed_ = f; }   // extra 0..1 factor (e.g. distance to the car), smoothed
     // Where the sound comes from, for playback heard from outside (see spatial_dsp.hpp); smoothed.
     void set_spatial(const SpatialParams& p) { std::lock_guard<std::mutex> lk(spatial_mx_); spatial_ = p; }
     void seek_by(int ms);             // scrub the current song (local files); negative = back
@@ -142,6 +144,7 @@ private:
     std::atomic<int>  volume_{90};
     std::atomic<float> gain_{1.0f};
     std::atomic<bool> game_feed_{false};
+    int feed_ = 0;
     mutable std::mutex spatial_mx_;
     SpatialParams spatial_{};
     SpatialParams spatial() const { std::lock_guard<std::mutex> lk(spatial_mx_); return spatial_; }

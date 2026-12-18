@@ -591,6 +591,7 @@ std::unique_ptr<Source> open_stream(std::string url, LogFn log, const std::atomi
 class Output {
 public:
     static constexpr int kBuffers = 6;
+    int feed = 0;   // the native station buffer flush() empties (PROTOTYPE multi-native)
 
     ~Output() { close(); }
 
@@ -648,7 +649,7 @@ public:
     void flush()
     {
         if (dev_) waveOutReset(dev_);   // marks all queued buffers done
-        game_feed_flush();              // the game's copy too: play the new audio at once
+        game_feed_flush(feed);          // the game's copy too: play the new audio at once
     }
 
     // Returns a free buffer's sample pointer, or nullptr after waiting up to wait_ms.
@@ -978,6 +979,7 @@ void RadioEngine::worker()
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Output out;
+    out.feed = feed_;
     // Playing through the game: the music is paced by the game, a local buffer replaces the device's.
     std::vector<int16_t> feed_buf;
     unsigned long long pace_clock = 0;   // no stream of the game reads Custom: real-time pacing from here
@@ -1086,11 +1088,14 @@ void RadioEngine::worker()
         // One slow frame (the game loading a part of the map) is not the game stopping: switching the feed off and on
         // for it made every stream take its place again, heard as the song jumping back and forth.
         const bool play = requested && playing_ && GetTickCount64() - hb_ms_.load() <= kAppHitchMs;
+        // The streaming apps are shared: only Custom's engine steers them (PROTOTYPE multi-native: others play files).
+        if (feed_ == 0) {
         if (!play) spotify_set_playing(false);
         spotify_set_active(requested ? media : 0);
         if (play) spotify_set_playing(true);
+        }
         if (media != spot_media) { spot_media = media; spot_song = 0; }   // coming back shows its song again
-        if (!spot) spotcap_set(false, 0.0f);
+        if (!spot && feed_ == 0) spotcap_set(false, 0.0f);
         if (spot) {
             if (st != order_station) {
                 remember();
@@ -1464,7 +1469,7 @@ void RadioEngine::worker()
             // PC's sound device. A device that stalls for a moment (a headset, a driver, Bluetooth) no
             // longer stops Custom's music in the game, and a game that reads ahead finds music ready.
             constexpr long long kFeedTarget = 48000LL * 7 / 10;   // keep about 0.7 s ready
-            const long long depth = game_feed_depth();
+            const long long depth = game_feed_depth(feed_);
             if (depth >= 0) {
                 pace_clock = 0;
                 if (depth >= kFeedTarget) { Sleep(5); continue; }
@@ -1519,7 +1524,7 @@ void RadioEngine::worker()
         if (got > 0) {
             if (through_game) {
                 const float v = volume_gain(volume_.load());
-                game_feed_push(buf, got, src->rate, v);
+                game_feed_push(buf, got, src->rate, v, feed_);
                 if (pace_clock) pace_ms += got * 1000.0 / src->rate;
             } else {
                 out.submit(got, volume_.load(), gain_.load(), spatial());

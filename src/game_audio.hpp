@@ -13,32 +13,36 @@
 
 namespace fm {
 
+// PROTOTYPE (multi-native, step 2): one buffer per native station (0 = Custom, 1 = the second station). Every call
+// takes the buffer as its last argument; leaving it out means Custom's.
+inline constexpr int kFeeds = 2;
+
 // Turns the buffer on (the native radio is in place). Always true.
 bool game_audio_install(LogFn log);
 void game_audio_uninstall();
 
 // Your music, from the radio engine's worker: interleaved stereo at `rate`, already at its volume.
-void game_feed_push(const int16_t* stereo, size_t frames, unsigned rate, float gain);
+void game_feed_push(const int16_t* stereo, size_t frames, unsigned rate, float gain, int feed = 0);
 // Extra loudness for everything fed to the game (dB), with a limiter so peaks don't clip.
 void game_feed_set_boost_db(float db);
 // Song change / skip: readers drop what they have not played yet and go straight to the new audio.
-void game_feed_flush();
+void game_feed_flush(int feed = 0);
 // How much of your music (frames at 48 kHz) the slowest of Custom's voices has left to read; -1 when none
 // reads right now (the engine then keeps time like a radio playing on).
-long long game_feed_depth();
+long long game_feed_depth(int feed = 0);
 // The native radio's readers: a start position (lead frames behind the newest), a copy from a position as
 // 16-bit stereo (frames copied; the position may jump on a skip), the slowest reader for game_feed_depth,
 // and how much a position has ready to play (from the newest song / skip on).
-uint64_t game_feed_reader_start(unsigned lead_frames);
-size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames);
-void game_feed_set_reader(uint64_t cursor, bool on);
-long long game_feed_reader_ahead(uint64_t cursor);
+uint64_t game_feed_reader_start(unsigned lead_frames, int feed = 0);
+size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames, int feed = 0);
+void game_feed_set_reader(uint64_t cursor, bool on, int feed = 0);
+long long game_feed_reader_ahead(uint64_t cursor, int feed = 0);
 // Frames written into the buffer so far (for the log: how fast music comes in).
-uint64_t game_feed_written();
+uint64_t game_feed_written(int feed = 0);
 
 // Custom's voice is playing in the game right now (the native radio, every decoder tick).
-void game_audio_note_heard();
+void game_audio_note_heard(int feed = 0);
 // True if one of Custom's voices played within the last `ms` milliseconds (a radio near you is on Custom).
-bool game_audio_custom_heard(unsigned ms);
+bool game_audio_custom_heard(unsigned ms, int feed = 0);
 
 } // namespace fm

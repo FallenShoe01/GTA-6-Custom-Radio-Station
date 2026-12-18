@@ -516,7 +516,10 @@ struct Voice {
     std::atomic<DWORD> last_pump{0};
     std::atomic<uint32_t> total{0};      // the song's length (samples, both channels): the voice would end there
     std::atomic<bool> filling{true};     // waiting for a cushion of music before it plays (start, skip, ran low)
+    std::atomic<int> feed{0};            // the music buffer it plays (game_audio: its station's, PROTOTYPE multi-native)
 };
+// PROTOTYPE (multi-native, step 2): the buffer each station plays (the second station plays Custom's until it has music).
+std::atomic<int> g_station_feed[kStations] = {};
 Voice g_voices[8];
 std::atomic<uint32_t> g_voice_n{0};
 std::atomic<DWORD> g_last_pump{0};
@@ -547,8 +550,9 @@ uint64_t __fastcall my_dtor(void* dec, void* a2, void* a3, void* a4)
 uint64_t __fastcall my_pump(void* dec, void*, void*, void*)
 {
     g_last_pump = GetTickCount();
-    game_audio_note_heard();   // Custom is heard here (the music may not be running yet: this starts it)
     Voice* t = voice_by_dec(u(dec));
+    const int feed = t ? t->feed.load() : 0;
+    game_audio_note_heard(feed);   // the station is heard here (its music may not be running yet: this starts it)
     // The game ends a streamed voice when its song position (voice +0xAC) reaches the song's length. Nothing is read
     // from the song, so the position only counts: it goes back by half the song (whole blocks) before the end.
     if (t) {
@@ -574,11 +578,11 @@ uint64_t __fastcall my_pump(void* dec, void*, void*, void*)
     thread_local int16_t buf[0x5A00 / 2];
     if (space > int32_t(sizeof buf)) space = int32_t(sizeof buf);
     const size_t frames = size_t(space / 4);
-    if (!t->cursor_set.load()) { t->cursor = game_feed_reader_start(48000 * 45 / 100); t->cursor_set = true; }
+    if (!t->cursor_set.load()) { t->cursor = game_feed_reader_start(48000 * 45 / 100, feed); t->cursor_set = true; }
     uint64_t c = t->cursor.load();
     t->last_pump = GetTickCount();
     const bool low = fill < int32_t(cap / 3);
-    const long long ready = game_feed_reader_ahead(c);
+    const long long ready = game_feed_reader_ahead(c, feed);
     if (t->filling.load()) {
         if (ready < kCushion) { g_fill_pumps.fetch_add(1); return 0; }   // building the cushion first
         t->filling = false;
@@ -591,7 +595,7 @@ uint64_t __fastcall my_pump(void* dec, void*, void*, void*)
     const long long ahead = ready - (low ? kFloor : kCushion);
     size_t allow = ahead > 0 ? size_t(ahead) : 0;
     if (allow > frames) allow = frames;
-    const size_t got = allow ? game_feed_peek(&c, buf, allow) : 0;
+    const size_t got = allow ? game_feed_peek(&c, buf, allow, feed) : 0;
     t->cursor = c + got;
     if (got < frames) g_pump_short.fetch_add(1);
     if (got) {
@@ -621,6 +625,7 @@ void take_voice(uint8_t* v, uint64_t dec, uint32_t flags)
     t.last_pump = 0;
     t.total = 0;
     t.filling = true;
+    t.feed = station >= 0 ? g_station_feed[station].load() : 0;
     uint32_t hs[6] = {};   // the slot's song header: [blocks][block size][1][name][samples][rate]
     const uint64_t hdr = rq(slot + 0xD0);
     if (hdr && rd(reinterpret_cast<void*>(uintptr_t(hdr)), hs, sizeof hs) && hs[4] > 96000u * 120) t.total = hs[4];
@@ -629,8 +634,8 @@ void take_voice(uint8_t* v, uint64_t dec, uint32_t flags)
     *obj = u(&g_myvt[1]);
     static int logs = 0;
     if (logs++ < 12)
-        g_log("native radio: %s's voice plays your music (song %X%s)", station >= 0 ? kStationName[station] : "Custom", song,
-              song == kVaultSong ? ", The Vault's" : "");
+        g_log("native radio: %s's voice plays your music (song %X%s, buffer %d)", station >= 0 ? kStationName[station] : "Custom",
+              song, song == kVaultSong ? ", The Vault's" : "", t.feed.load());
 }
 
 using VoiceStartFn = uint64_t(__fastcall*)(void* voice, void* a2, void* a3, void* a4);
@@ -670,15 +675,18 @@ void reader_thread()
     for (;;) {
         Sleep(10);
         const DWORD now = GetTickCount();
-        uint64_t slowest = ~0ull;
-        bool any = false;
+        uint64_t slowest[kFeeds];
+        bool any[kFeeds] = {};
+        for (int f = 0; f < kFeeds; ++f) slowest[f] = ~0ull;
         for (Voice& t : g_voices) {
             if (!t.dec.load() || !t.cursor_set.load() || now - t.last_pump.load() > 1000) continue;
+            const int f = t.feed.load();
+            if (f < 0 || f >= kFeeds) continue;
             const uint64_t c = t.cursor.load();
-            if (c < slowest) slowest = c;
-            any = true;
+            if (c < slowest[f]) slowest[f] = c;
+            any[f] = true;
         }
-        game_feed_set_reader(any ? slowest : 0, any);
+        for (int f = 0; f < kFeeds; ++f) game_feed_set_reader(any[f] ? slowest[f] : 0, any[f], f);
         const DWORD lp = g_last_pump.load();
         if (!lp) continue;
         if (!stopped && now - lp > 1500) {
@@ -698,7 +706,7 @@ void reader_thread()
             long long cushion = -1;
             for (Voice& t : g_voices)
                 if (t.dec.load() && t.cursor_set.load() && now - t.last_pump.load() < 1000) {
-                    const long long r = game_feed_reader_ahead(t.cursor.load());
+                    const long long r = game_feed_reader_ahead(t.cursor.load(), t.feed.load());
                     if (cushion < 0 || r < cushion) cushion = r;
                 }
             g_log("native radio: %.0f s of music played; music in %.1f/s, taken %.1f/s (%+.3f%%); cushion %.2f s, "
@@ -723,6 +731,11 @@ bool hook(uintptr_t rva, void* detour, void** orig, const char* name)
 
 std::atomic<bool> g_gave_up{false};
 bool real_station_gave_up() { return g_gave_up.load(); }
+
+void real_station_set_feed(int station, int feed)
+{
+    if (station >= 0 && station < kStations && feed >= 0 && feed < kFeeds) g_station_feed[station] = feed;
+}
 
 void real_station_tick()
 {

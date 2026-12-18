@@ -12,5 +12,8 @@ bool real_station_install(LogFn log);
 bool real_station_gave_up();
 // Once per game frame, from the plugin tick (game thread): keeps Custom's track table on its station.
 void real_station_tick();
+// PROTOTYPE (multi-native, step 2): native station `station` plays music buffer `feed` (game_audio). The second station
+// plays Custom's buffer until the plugin gives it its own music.
+void real_station_set_feed(int station, int feed);
 
 } // namespace fm
