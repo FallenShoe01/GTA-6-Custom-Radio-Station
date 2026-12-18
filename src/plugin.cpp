@@ -2259,6 +2259,17 @@ void pause_menu_frame()
     service_pause_menu(true, game_focused());
 }
 
+std::wstring g_logo_file;          // Custom's logo picture (empty: the bundled CUSTOM artwork)
+bool g_logo_hook = false;          // the plugin's own DirectStorage logo hook is running
+
+// The plugin's own logo hook, for VISE versions that can't show pictures on the wheel.
+void start_logo_hook()
+{
+    if (g_logo_hook) return;
+    g_logo_hook = true;
+    fm::custom_logo_start(&logf, g_logo_file);
+}
+
 void VISE_CALL on_tick(void*, double dt)
 {
     flush_log_to_host();
@@ -2357,6 +2368,10 @@ void VISE_CALL on_tick(void*, double dt)
     take_added_youtube();
     take_server_lists();
     fm::logo_off_tick(dt, !(g_custom_live || g_custom_here));
+    if (fm::logo_pictures_failed() && !g_logo_hook) {
+        logf("logo: VISE can't show it; the plugin puts the logo in itself");
+        start_logo_hook();
+    }
     // The music folder got its first songs and Custom had no Local Music source: add it.
     if (!g_has_local && g_local_songs.load()) {
         fm::Station local;
@@ -3556,13 +3571,15 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (choice != LogoChoice::station) {
             const bool bundled = choice == LogoChoice::bundled;
             fm::wheel_set_icon_slot(-1);
-            fm::custom_logo_start(&logf, bundled ? std::wstring{} : logo);
+            g_logo_file = bundled ? std::wstring{} : logo;
             logf("logo: using %s as Custom's logo", bundled ? "bundled CUSTOM artwork" : g_cfg.custom_logo.c_str());
             // "<logo>-off.png" beside it: the wheel shows that while Custom isn't the station that plays.
-            if (const std::wstring off = fm::logo_off_file(logo); !off.empty()) {
-                fm::logo_off_start(&logf, off);
+            const std::wstring off = fm::logo_off_file(logo);
+            if (!off.empty())
                 logf("logo: %s shows while Custom isn't tuned in", narrow(off.substr(off.find_last_of(L"\\/") + 1)).c_str());
-            }
+            // VISE 0.4+ shows pictures on the wheel itself. Only without that does the plugin change the logo in the
+            // game's DirectStorage reads, which every texture and shader goes through (issue #101).
+            if (!fm::logo_pictures_start(&logf, g_logo_file, off)) start_logo_hook();
         }
     }
 
