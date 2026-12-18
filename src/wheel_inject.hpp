@@ -30,10 +30,6 @@ bool wheel_inject(LogFn log);
 bool wheel_custom_on_wheel();
 // This station (Custom or one of yours, from wheel_native_station) is on the radio wheel now.
 bool wheel_station_on_wheel(uintptr_t station);
-// PROTOTYPE (multi-native): station i (1..) of yours hidden or shown, live. wheel_keep_hidden (from the script tick, the
-// game's thread) takes hidden ones off the wheel with the game's lock native and brings shown ones back.
-void wheel_set_extra_hidden(int i, bool hidden);
-void wheel_keep_hidden(LogFn log);
 // 0 = default donor logo, N = use the logo of wheel station N (1-based). Applies on next inject.
 void wheel_set_icon_slot(int slot);
 // EXPERIMENT (logo-research): Custom's wheel record uses this texture code (0 = as wheel_set_icon_slot says).

@@ -452,24 +452,6 @@ void inject_extras(LogFn L)
         if (!inject_extra(L, i)) return;
 }
 
-// Live hide / show: a hidden station of yours is still built and added (so it can come back at once), then taken off
-// the wheel with the game's own LOCK_RADIO_STATION (game+4BF6DC0); shown again with _UNLOCK_RADIO_STATION (game+4BFA820).
-// The game rebuilds the wheel from the unlocked stations about a second later; a station shown again comes at the end.
-constexpr uintptr_t kLockStationRva = 0x4BF6DC0, kUnlockStationRva = 0x4BFA820;
-std::atomic<bool> g_xhide[kMaxExtraStations + 1] = {};
-bool g_xlocked[kMaxExtraStations + 1] = {};
-unsigned long long g_xlock_at[kMaxExtraStations + 1] = {};
-std::atomic<bool> g_hide_dirty{false};
-bool call_station_native(uintptr_t rva, uint32_t hash)   // game thread only (the script tick)
-{
-    uint8_t* base = find_game_base();
-    if (!base || !g_window_hooked.load()) return false;   // only on the game version whose wheel code was checked
-    uint64_t args[4] = {hash, 0, 0, 0};
-    struct { uint64_t* args; uint64_t pad; int32_t argc; int32_t pad2; uint64_t more[8]; } ctx = {args, 0, 1, 0, {}};
-    __try { reinterpret_cast<void (*)(void*)>(base + rva)(&ctx); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    return true;
-}
-
 } // namespace
 
 void wheel_set_world_genre(const char* name)
@@ -569,37 +551,6 @@ void wheel_extra_own_labels(bool on) { g_xown_labels = on; }
 void* wheel_extra_settings(int i) { return i >= 1 && i <= g_xn && g_xbuilt[i] ? g_xst[i] + AS_OFF : nullptr; }
 
 bool wheel_station_on_wheel(uintptr_t st) { return station_on_wheel(st); }
-
-void wheel_set_extra_hidden(int i, bool hidden)
-{
-    if (i < 1 || i > kMaxExtraStations) return;
-    g_xhide[i] = hidden;
-    g_hide_dirty = true;
-}
-void wheel_keep_hidden(LogFn L)
-{
-    static unsigned long long last = 0;
-    const unsigned long long now = GetTickCount64();
-    if (!g_hide_dirty.load() && now - last < 1000) return;
-    last = now;
-    g_hide_dirty = false;
-    if (!g_obj || !g_built) return;
-    static int said = 0;
-    for (int i = 1; i <= g_xn; ++i) {
-        if (!g_xbuilt[i]) continue;
-        const bool on = station_on_wheel((uintptr_t)g_xst[i]);
-        if (g_xhide[i].load() && on && now - g_xlock_at[i] >= 3000) {   // (the rebuild takes about a second)
-            if (!call_station_native(kLockStationRva, g_xhash[i])) continue;
-            g_xlocked[i] = true;
-            g_xlock_at[i] = now;
-            if (said++ < 40) L("wheel: station %d (%08X) hidden: taken off the wheel", i, g_xhash[i]);
-        } else if (!g_xhide[i].load() && g_xlocked[i] && !on) {
-            if (!call_station_native(kUnlockStationRva, g_xhash[i])) continue;
-            g_xlocked[i] = false;
-            if (said++ < 40) L("wheel: station %d (%08X) shown again: back on the wheel", i, g_xhash[i]);
-        }
-    }
-}
 
 bool wheel_custom_on_wheel()
 {
