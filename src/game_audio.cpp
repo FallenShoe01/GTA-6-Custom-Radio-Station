@@ -1,5 +1,6 @@
 // game_audio.cpp  --  see game_audio.hpp.
 #include "game_audio.hpp"
+#include "real_station.hpp"
 #include "wheel_probe.hpp"   // find_game_base
 
 #include <windows.h>
@@ -517,9 +518,17 @@ void analyse(Stream& s, uint64_t skey, const uint8_t* c, uint32_t frames, uint32
                         if (g_log) g_log("game-sound: recognized Custom's song by its station (the game's length for it lagged)");
                     }
                 }
-                if (custom != s.custom && g_log)
-                    g_log("game-sound: a stream %s Custom's song (%s, %.1f s)", custom ? "plays" : "no longer plays",
+                if (custom != s.custom && g_log) {
+                    uint32_t sid = 0;
+                    memcpy(&sid, c + 4, 4);
+                    g_log("game-sound: stream %u %s Custom's song (%s, %.1f s)", sid, custom ? "plays" : "no longer plays",
                           kCatalog[item - 1].title, kCatalog[item - 1].seconds);
+                }
+                if (custom && !s.custom) {
+                    uint32_t sid2 = 0;
+                    memcpy(&sid2, c + 4, 4);
+                    real_station_custom_stream(sid2);
+                }
                 // A stream taken as Custom's next song is given back only when several packets agree it is
                 // another song: one packet pair can match another song by chance (seen at a song's start).
                 if (s.next) {
@@ -1064,8 +1073,53 @@ void game_feed_flush()
     g_quiet_until = GetTickCount64() + 4000;
 }
 
+// Real station (prototype): a reader of the music ring that isn't one of the game's file streams.
+std::atomic<bool> g_reader_on{false};
+std::atomic<uint64_t> g_reader_cursor{0};
+
+uint64_t game_feed_reader_start(unsigned lead_frames)
+{
+    std::lock_guard<std::mutex> rl(g_ring_mu);
+    const uint64_t back = g_written > lead_frames ? g_written - lead_frames : 0;
+    return back < g_flush_at ? g_flush_at : back;
+}
+
+size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames)
+{
+    std::lock_guard<std::mutex> rl(g_ring_mu);
+    if (*cursor < g_flush_at) *cursor = g_flush_at;                        // a skip: straight to the new audio
+    if (g_written > *cursor + kRing - kRate) *cursor = g_written - kLead;  // fell far behind: catch up
+    if (*cursor > g_written) *cursor = g_written;
+    size_t n = (size_t)(g_written - *cursor);
+    if (n > max_frames) n = max_frames;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t k = (size_t)((*cursor + i) % kRing) * 2;
+        for (int c = 0; c < 2; ++c) out[i * 2 + c] = (int16_t)std::lround(std::clamp(g_ring[k + c], -1.0f, 1.0f) * 32767.0f);
+    }
+    if (n) g_last_heard = GetTickCount64();
+    return n;
+}
+
+void game_feed_set_reader(uint64_t cursor, bool on)
+{
+    g_reader_cursor = cursor;
+    g_reader_on = on;
+}
+
+long long game_feed_reader_ahead(uint64_t cursor)
+{
+    std::lock_guard<std::mutex> rl(g_ring_mu);
+    return g_written > cursor ? (long long)(g_written - cursor) : 0;
+}
+
 long long game_feed_depth()
 {
+    if (g_reader_on.load()) {   // the real station reads the music: pace by it
+        std::lock_guard<std::mutex> rl(g_ring_mu);
+        uint64_t from = g_reader_cursor.load();
+        if (from < g_flush_at) from = g_flush_at;
+        return g_written > from ? (long long)(g_written - from) : 0;
+    }
     // Lock order as in the packet hook: streams, then the ring.
     std::lock_guard<std::mutex> sl(g_st_mu);
     std::lock_guard<std::mutex> rl(g_ring_mu);
