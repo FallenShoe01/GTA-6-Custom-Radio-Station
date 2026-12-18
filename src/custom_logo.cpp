@@ -4,6 +4,7 @@
 // (Gfx10 S4K: 16 x 16 blocks of 16 bytes per 4 KiB tile), 65536 bytes, one mip. The game reads it
 // with DirectStorage when the wheel's logos load; the plugin hands that read the encoded picture.
 #include "custom_logo.hpp"
+#include "logo_probe.hpp"
 #include "wheel_probe.hpp"
 
 #include <windows.h>
@@ -270,6 +271,7 @@ bool ends_with_ui_pool(const wchar_t* path)
 HRESULT hooked_open_file(void* factory, const wchar_t* path, const GUID* iid, void** out)
 {
     const HRESULT hr = g_open_file.load()(factory, path, iid, out);
+    if (SUCCEEDED(hr) && path && out) logo_probe_ds_open(path, *out);
     if (SUCCEEDED(hr) && path && out && *out && ends_with_ui_pool(path)) {
         for (auto& slot : g_ui_files) {
             void* expected = nullptr;
@@ -298,6 +300,12 @@ void hooked_enqueue(void* queue, const DsRequest* request)
 {
     const EnqueueFn next = g_enqueue.load();
     if (!g_seen_read.exchange(true)) g_log("logo: the game's DirectStorage reads now pass through the plugin");
+    if (request) {
+        bool ui = false;
+        for (auto& slot : g_ui_files) { void* f = slot.load(); if (!f) break; if (f == request->source) { ui = true; break; } }
+        logo_probe_ds_read(request->source, request->offset, request->source_size, request->destination_size, request->options, ui,
+                           request->offset == kLogoOffset && logo_request(*request) != 0);
+    }
     if (request && request->offset == kLogoOffset) {
         if (const int how = logo_request(*request)) {
             DsRequest mine = *request;
