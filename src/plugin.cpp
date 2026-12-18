@@ -69,6 +69,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <set>
 #include <unordered_set>
 #include <vector>
 
@@ -1647,10 +1648,104 @@ static uint64_t seek_sample(const WheelSession& session,bool car,bool menu_open,
 }
 WheelSeek wheel_seek;
 fm::RadioEngine g_engine;
-// PROTOTYPE (multi-native, step 2): the second native station's own music (its folder stations\Custom 2), played into
-// its own buffer whenever the game plays that station near you.
-fm::RadioEngine g_engine2;
-bool g_engine2_on = false;
+// PROTOTYPE (multi-native, chunk A): the stations of your own, one per folder in stations\ (station i + 1 on the wheel,
+// right after Custom). Each with songs has its own engine, playing into its own buffer whenever the game plays that
+// station near you; one with none plays Custom's music (and counts as Custom here).
+struct ExtraStation {
+    std::wstring dir;
+    std::string name;
+    int id = 0;              // permanent (station.ini), so a save keeps the station: its hash is joaat("VIP_RADIO_CUSTOM<id>")
+    uint32_t hash = 0;
+    std::wstring logo;       // logo.png / .jpg in its folder, or empty (Custom's picture)
+    std::vector<std::wstring> files;
+};
+std::vector<ExtraStation> g_extras;
+std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
+
+uint32_t station_joaat(const std::string& s)
+{
+    uint32_t h = 0;
+    for (char c : s) {
+        if (c >= 'A' && c <= 'Z') c = char(c + 32);
+        h += (uint8_t)c;
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    h += h << 15;
+    return h;
+}
+
+// The station folders in <dir>\stations, with their permanent ids (a folder without one gets the lowest free id from 2
+// on, written to its station.ini), names (station.ini's name=, else the folder's), logos and songs. Sorted by id.
+void find_extra_stations(const std::wstring& dir)
+{
+    const std::wstring root = dir + L"\\stations";
+    CreateDirectoryW(root.c_str(), nullptr);
+    std::vector<ExtraStation> found;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring n = fd.cFileName;
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n == L"." || n == L"..") continue;
+            ExtraStation s;
+            s.dir = root + L"\\" + n;
+            const std::wstring ini = s.dir + L"\\station.ini";
+            wchar_t buf[256] = {};
+            GetPrivateProfileStringW(L"station", L"name", n.c_str(), buf, 256, ini.c_str());
+            s.name = narrow(buf);
+            if (s.name.empty()) s.name = narrow(n);
+            s.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
+            found.push_back(std::move(s));
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.dir < b.dir; });
+    std::set<int> used;
+    for (auto& s : found) {
+        if (s.id >= 2 && s.id <= 9999 && !used.count(s.id)) used.insert(s.id);
+        else s.id = 0;
+    }
+    for (auto& s : found) {
+        if (s.id) continue;
+        int id = 2;
+        while (used.count(id)) ++id;
+        s.id = id;
+        used.insert(id);
+        WritePrivateProfileStringW(L"station", L"id", std::to_wstring(id).c_str(), (s.dir + L"\\station.ini").c_str());
+        logf("stations: %s gets the permanent id %d (written to its station.ini)", narrow(s.dir).c_str(), id);
+    }
+    std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
+    if (found.size() > (size_t)fm::kMaxExtraStations) {
+        logf("stations: %zu station folders; this test version takes the first %d (by id)", found.size(), fm::kMaxExtraStations);
+        found.resize(fm::kMaxExtraStations);
+    }
+    for (auto& s : found) {
+        s.hash = station_joaat("VIP_RADIO_CUSTOM" + std::to_string(s.id));
+        for (const wchar_t* f : {L"logo.png", L"logo.jpg", L"logo.jpeg", L"logo.bmp"}) {
+            const std::wstring p = s.dir + L"\\" + f;
+            if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) { s.logo = p; break; }
+        }
+        scan_music(s.dir, s.files);
+    }
+    g_extras = std::move(found);
+}
+
+// A station of your own without songs plays Custom's music: here it counts as Custom.
+uint32_t station_as_custom(uint32_t h)
+{
+    for (size_t i = 0; i < g_extras.size(); ++i)
+        if (h == g_extras[i].hash) return g_xeng[i] ? h : fm::kCustomHash;
+    return h;
+}
+const ExtraStation* extra_by_hash(uint32_t h)
+{
+    for (const auto& s : g_extras)
+        if (h == s.hash) return &s;
+    return nullptr;
+}
 fm::Lyrics g_lyrics;
 fm::CoverArt g_cover;
 // Repeat the song playing now (or stop repeating it): repeat_count more times, 0 = until stopped.
@@ -2255,7 +2350,8 @@ void VISE_CALL on_tick(void*, double dt)
     if (!g_engine_started) return;
     g_last_tick_ms = GetTickCount64();
     g_engine.heartbeat();
-    if (g_engine2_on) g_engine2.heartbeat();
+    for (auto& e : g_xeng)
+        if (e) e->heartbeat();
     if (g_game_sound) fm::real_station_tick();
 
     const vise::game::NativeInvoker inv(g_host);
@@ -2416,6 +2512,7 @@ void VISE_CALL on_tick(void*, double dt)
                 const bool ok = inv.call<bool>(N::HUD::DOES_TEXT_LABEL_EXIST, fm::kCustomLabel);
                 logf("custom-radio: Custom text label check: %s", ok ? "exists" : "MISSING, hook turned off");
                 if (ok) fm::wheel_set_label(fm::kCustomLabel);
+                if (ok) fm::wheel_extra_own_labels(true);   // PROTOTYPE (multi-native): each station's own name
                 else fm::text_hook_disable();
             }
             g_text_state = 2;
@@ -2470,7 +2567,8 @@ void VISE_CALL on_tick(void*, double dt)
                 if (fm::wheel_inject(&logf)) {
                     g_wheel_fails = 0;
                     fm::meta_hook_set_custom_settings(fm::wheel_custom_settings());
-                    fm::meta_hook_set_station2_settings(fm::wheel_station2_settings());
+                    for (size_t i = 0; i < g_extras.size(); ++i)
+                        fm::meta_hook_set_station_settings(g_extras[i].hash, fm::wheel_extra_settings(int(i) + 1));
                 }
                 else if (in_vehicle && ++g_wheel_fails == 5)
                     logf("custom-radio: wheel unavailable; assign or use Toggle Custom Radio in Settings");
@@ -2503,12 +2601,13 @@ void VISE_CALL on_tick(void*, double dt)
         if (in_vehicle) {
             // PROTOTYPE (multi-native): the second station plays Custom's music, so it counts as Custom here.
             const uint32_t h_game = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
-            const uint32_t h = g_engine2_on ? h_game : fm::our_station_as_custom(h_game);
+            const uint32_t h = station_as_custom(h_game);
             static uint32_t s_last_game_hash = 0;
             if (h != g_last_station_hash || h_game != s_last_game_hash) {
-                logf("custom-radio: game radio station %08X%s (wheel current=clone: %d)", h_game,
-                     h_game == fm::kCustomHash ? " = Custom" : h_game == fm::kStation2Hash ? " = the second station (plays as Custom)" : "",
-                     fm::wheel_custom_is_current() ? 1 : 0);
+                const ExtraStation* xs = extra_by_hash(h_game);
+                logf("custom-radio: game radio station %08X%s%s%s (wheel current=clone: %d)", h_game,
+                     h_game == fm::kCustomHash ? " = Custom" : xs ? " = your station " : "", xs ? xs->name.c_str() : "",
+                     xs && h == fm::kCustomHash ? " (no songs: plays as Custom)" : "", fm::wheel_custom_is_current() ? 1 : 0);
                 g_last_station_hash = h;
                 s_last_game_hash = h_game;
             }
@@ -3071,7 +3170,7 @@ void VISE_CALL on_tick(void*, double dt)
         if ((g_music_only_timer -= dt) <= 0.0) {
             g_music_only_timer = 5.0;
             inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, fm::kCustomHash, true);
-            inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, fm::kStation2Hash, true);   // PROTOTYPE
+            for (const auto& s : g_extras) inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, s.hash, true);   // PROTOTYPE
             static bool s_logged = false;
             if (!s_logged) { s_logged = true; logf("game-sound: Custom set to songs only (no ads or talk segments)"); }
         }
@@ -3131,16 +3230,20 @@ void VISE_CALL on_tick(void*, double dt)
              selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, g_game_paused ? 1 : 0);
         g_engine.set_playing(active);
     }
-    // PROTOTYPE (multi-native, step 2): the second station's music runs while the game plays it near you.
-    if (g_engine2_on) {
-        const bool run2 = g_game_sound && fm::game_audio_custom_heard(1500, 1) && !g_user_paused && !g_game_paused &&
-                          (focused || !g_cfg.pause_unfocused);
-        g_engine2.set_clock_running(!g_user_paused && !g_game_paused && (focused || !g_cfg.pause_unfocused));
-        static bool s_run2 = false;
-        if (run2 != s_run2) {
-            s_run2 = run2;
-            logf("custom-radio: PROTOTYPE: the second station's music %s", run2 ? "runs" : "stops");
-            g_engine2.set_playing(run2);
+    // PROTOTYPE (multi-native): a station of your own's music runs while the game plays it near you.
+    {
+        const bool clock_ok = !g_user_paused && !g_game_paused && (focused || !g_cfg.pause_unfocused);
+        static bool s_run[fm::kMaxExtraStations] = {};
+        for (size_t i = 0; i < g_extras.size(); ++i) {
+            const auto& e = g_xeng[i];
+            if (!e) continue;
+            const bool run = g_game_sound && fm::game_audio_custom_heard(1500, int(i) + 1) && clock_ok;
+            e->set_clock_running(clock_ok);
+            if (run != s_run[i]) {
+                s_run[i] = run;
+                logf("custom-radio: your station %s: music %s", g_extras[i].name.c_str(), run ? "runs" : "stops");
+                e->set_playing(run);
+            }
         }
     }
 
@@ -3506,24 +3609,32 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
-    if (g_cfg.wheel_mode && g_cfg.game_sound) {   // PROTOTYPE (multi-native, step 2): the second station's own music
-        const std::wstring d2 = dir + L"\\stations\\Custom 2";
-        CreateDirectoryW((dir + L"\\stations").c_str(), nullptr);
-        CreateDirectoryW(d2.c_str(), nullptr);
-        std::vector<std::wstring> f2;
-        scan_music(d2, f2);
-        if (!f2.empty()) {
-            const size_t n2 = f2.size();
-            g_engine2.set_feed(1);
-            g_engine2.set_game_feed(true);
-            g_engine2.start(&logf, {fm::Station{L"Custom 2", ""}}, std::move(f2), g_cfg.shuffle, g_cfg.volume, 0);
-            g_engine2.set_radio_clock(g_cfg.radio_clock);
-            fm::real_station_set_feed(1, 1);
-            g_engine2_on = true;
-            logf("custom-radio: PROTOTYPE: the second station plays its own music: %zu song(s) in %s", n2, narrow(d2).c_str());
-        } else {
-            logf("custom-radio: PROTOTYPE: %s has no songs; the second station plays Custom's music", narrow(d2).c_str());
+    if (g_cfg.wheel_mode && g_cfg.game_sound) {   // PROTOTYPE (multi-native, chunk A): the stations of your own
+        find_extra_stations(dir);
+        std::vector<uint32_t> hashes;
+        std::vector<std::pair<uint32_t, std::string>> names;
+        std::vector<std::wstring> logos(1);
+        for (size_t i = 0; i < g_extras.size(); ++i) {
+            ExtraStation& s = g_extras[i];
+            hashes.push_back(s.hash);
+            names.emplace_back(s.hash, s.name);
+            logos.push_back(s.logo);
+            const size_t songs = s.files.size();
+            if (songs) {
+                g_xeng[i] = std::make_unique<fm::RadioEngine>();
+                g_xeng[i]->set_feed(int(i) + 1);
+                g_xeng[i]->set_game_feed(true);
+                g_xeng[i]->start(&logf, {fm::Station{widen(s.name), ""}}, std::move(s.files), g_cfg.shuffle, g_cfg.volume, 0);
+                g_xeng[i]->set_radio_clock(g_cfg.radio_clock);
+                fm::real_station_set_feed(int(i) + 1, int(i) + 1);
+            }
+            logf("stations: your station %zu: \"%s\" (id %d, %08X): %zu song(s)%s, %s", i + 1, s.name.c_str(), s.id, s.hash, songs,
+                 songs ? "" : " (plays Custom's music)", s.logo.empty() ? "Custom's logo" : "its own logo");
         }
+        if (g_extras.empty()) logf("stations: no station folders in %s\\stations", narrow(dir).c_str());
+        fm::wheel_set_extra_stations((int)hashes.size(), hashes.data());
+        fm::text_hook_set_station_names(std::move(names));
+        fm::custom_logo_set_station_logos(std::move(logos));
     }
     g_engine.set_radio_clock(g_cfg.radio_clock);
     g_engine.set_repeat_count(g_cfg.repeat_count);
@@ -3626,7 +3737,8 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     if (g_watch_quit) { CloseHandle(g_watch_quit); g_watch_quit = nullptr; }
     fm::level_stop();
     if (g_engine_started) g_engine.stop();
-    if (g_engine2_on) { g_engine2.stop(); g_engine2_on = false; }
+    for (auto& e : g_xeng)
+        if (e) { e->stop(); e.reset(); }
     fm::spotify_stop(); // also releases capture before returning
     g_engine_started = false;
     flush_log_to_host();

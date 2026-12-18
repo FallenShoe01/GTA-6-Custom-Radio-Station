@@ -18,8 +18,8 @@
 // values 0x28 and their entry arrays, bag nodes 0x18 and bag values 0x68. So everything the game may free is made with
 // the game's allocator (4F97130), on a game thread, in exactly those sizes. The records are metadata: never freed.
 //
-// PROTOTYPE (branch multi-native, step 1): two native stations, Custom and a second one (wheel_native_station(1)). Each
-// has its own ids, refs, records, song number, track table and shuffle bag; for now both play the same music.
+// PROTOTYPE (branch multi-native): Custom and up to 8 stations of your own (wheel_native_station(1..8)). Each has its own
+// ids, refs, records, song number, track table and shuffle bag, and plays its own music buffer (game_audio).
 //
 // Safety: every hooked or called function is checked byte for byte first (another game version: off, Custom works as
 // in 1.9.1). If the game keeps restarting Custom's track (8 starts within 3 s), Custom goes back one step: first to
@@ -81,16 +81,28 @@ constexpr uint32_t kVaultSong = 0xF8D;            // The Vault's show (the last 
 constexpr uint32_t kVaultSoundId = 0x00217A96u;   // The Vault's show sound
 // Each station's ids (store 2, chunk 0, past the game's), names and song number (no game song uses them). Its refs are
 // chunk 0xFE, offset station << 12 | part: the parts are where its records lie in g_rec (station << 12 + part).
-constexpr int kStations = 2;
+// Station i: song FF7E + i, ids and names 4 * i on from Custom's.
+constexpr int kStations = 1 + kMaxExtraStations;
+static_assert(kStations <= kFeeds, "a music buffer per station");
 struct Ids { uint32_t song, sound, wave, list, track, sound_name, wave_name, list_name, track_name; };
-constexpr Ids kIds[kStations] = {
-    {0xFF7E, 0x002FFE96u, 0x002FFE97u, 0x002FFE94u, 0x002FFE95u, 0x5C0570DEu, 0x5C0570DFu, 0x5C0570E1u, 0x5C0570E0u},
-    {0xFF7F, 0x002FFE9Au, 0x002FFE9Bu, 0x002FFE98u, 0x002FFE99u, 0x5C0570E2u, 0x5C0570E3u, 0x5C0570E5u, 0x5C0570E4u},
+constexpr Ids make_ids(int i)
+{
+    const uint32_t a = 4u * uint32_t(i);
+    return {0xFF7Eu + uint32_t(i), 0x002FFE96u + a, 0x002FFE97u + a, 0x002FFE94u + a, 0x002FFE95u + a,
+            0x5C0570DEu + a, 0x5C0570DFu + a, 0x5C0570E1u + a, 0x5C0570E0u + a};
+}
+struct IdTable {
+    Ids v[kStations];
+    constexpr IdTable() : v() { for (int i = 0; i < kStations; ++i) v[i] = make_ids(i); }
 };
+constexpr IdTable kIdTable{};
+constexpr const Ids* kIds = kIdTable.v;
 constexpr uint32_t kRefChunk = 0xFE000000u;
 constexpr uint32_t kPartSound = 0x100, kPartWave = 0x119, kPartList = 0x200, kPartTrack = 0x240, kPartShow = 0x300;
 constexpr uint32_t ref_of(int i, uint32_t part) { return kRefChunk | uint32_t(i) << 12 | part; }
-const char* const kStationName[kStations] = {"Custom", "the second station"};
+const char* const kStationName[] = {"Custom", "station 1", "station 2", "station 3", "station 4", "station 5", "station 6",
+                                    "station 7", "station 8"};
+static_assert(sizeof(kStationName) / sizeof(kStationName[0]) == kStations, "a name per station");
 constexpr uint32_t kShowCategoryId = 0x002000B2u; // category 2BE42A81's id (generic, not The Vault's)
 constexpr uint32_t kBuckets = 11;
 constexpr size_t kListNode = 0x18, kListValue = 0x28, kBagNode = 0x18, kBagValue = 0x68;
@@ -491,7 +503,7 @@ uint64_t __fastcall d_track_start(void* player, uint64_t a2, uint64_t a3, uint64
 {
     const int s = station_of_player(static_cast<uint8_t*>(player));
     if (s >= 0) {
-        if (start_burst(s)) back_one_step(s ? "8 track starts of the second station within 3 s" : "8 Custom track starts within 3 s");
+        if (start_burst(s)) back_one_step(s ? "8 track starts of one of your stations within 3 s" : "8 Custom track starts within 3 s");
         if (uint32_t(a2) == kVaultSoundId && g_step.load() < 2) a2 = kIds[s].sound;   // The Vault's track: the station's sound
         static int logs[kStations] = {};
         if (logs[s]++ < 6) g_log("native radio: %s's track starts (sound %08X)", kStationName[s], uint32_t(a2));
@@ -520,7 +532,7 @@ struct Voice {
 };
 // PROTOTYPE (multi-native, step 2): the buffer each station plays (the second station plays Custom's until it has music).
 std::atomic<int> g_station_feed[kStations] = {};
-Voice g_voices[8];
+Voice g_voices[32];
 std::atomic<uint32_t> g_voice_n{0};
 std::atomic<DWORD> g_last_pump{0};
 std::atomic<uint64_t> g_pump_bytes{0};
@@ -620,7 +632,7 @@ void take_voice(uint8_t* v, uint64_t dec, uint32_t flags)
     if (station < 0 && song != kVaultSong) return;
     uint64_t* obj = reinterpret_cast<uint64_t*>(uintptr_t(dec));
     if (*obj != u(g_base + kXApuDecVtRva)) { g_log("native radio: Custom's voice has an unexpected decoder; left alone"); return; }
-    Voice& t = g_voices[g_voice_n.fetch_add(1) & 7];
+    Voice& t = g_voices[g_voice_n.fetch_add(1) & 31];
     t.cursor_set = false;
     t.last_pump = 0;
     t.total = 0;

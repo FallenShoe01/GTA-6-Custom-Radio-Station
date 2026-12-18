@@ -315,7 +315,7 @@ constexpr uint64_t kUiEndPage = 0x52E74;        // the end marker's page (4 KiB 
 constexpr uint32_t kUiTextures = 10013;
 constexpr uint64_t kIndexRaw = 0x17500;         // the index in the file
 constexpr uint64_t kTemplateCode = 0x4565E7460CD71E92ull;   // Thrillbilly's logo: the descriptor new logos copy
-constexpr int kExtra = 2;   // PROTOTYPE (multi-native): Custom's and the second station's
+constexpr int kExtra = 1 + kMaxExtraStations;   // PROTOTYPE (multi-native): Custom's, then one per station of your own
 constexpr uint64_t kFakeRaw = 0x40000000;       // where the new logos "lie" in the file (past its end), 64 KiB apart
 constexpr uint64_t kLogoPages = kTexBytes / 4096;
 
@@ -329,8 +329,9 @@ std::atomic<bool> g_tried{false};               // only the first ui pack the ga
 std::atomic<bool> g_extra_active{false};        // Custom's wheel record uses the new texture
 std::atomic<int> g_index_served{0}, g_extra_served{0};
 uint8_t g_blank[kTexBytes] = {};                // until the picture is ready
-// PROTOTYPE (multi-native): the second station's logo, the picture with its colours inverted (set before the hooks go in).
-std::vector<uint8_t> g_picture_b;
+// PROTOTYPE (multi-native): each station's own logo file ([i] for station i; empty = Custom's picture), and its picture.
+std::vector<std::wstring> g_station_logo_path;
+std::vector<uint8_t> g_station_pic[kExtra];
 
 bool grd(const void* a, void* out, size_t n)
 {
@@ -453,7 +454,8 @@ const uint8_t* extra_answer(const DsRequest& r)
     if (off >= kFakeRaw && off < kFakeRaw + kExtra * kTexBytes) {
         const uint64_t which = (off - kFakeRaw) / kTexBytes, within = (off - kFakeRaw) % kTexBytes;
         if (within + n > kTexBytes) return nullptr;
-        const std::vector<uint8_t>& want = which == 1 ? g_picture_b : g_picture;
+        const std::vector<uint8_t>& own = g_station_pic[which < uint64_t(kExtra) ? which : 0];
+        const std::vector<uint8_t>& want = which && own.size() == kTexBytes ? own : g_picture;
         const uint8_t* pic = want.size() == kTexBytes ? want.data() : g_blank;
         return pic + within;
     }
@@ -659,14 +661,13 @@ void worker(std::wstring path)
         g_log("logo: %s; Custom shows the Thrillbilly logo instead", error.c_str());
         return;
     }
-    {   // PROTOTYPE (multi-native): the second station's logo, the same picture with its colours inverted
-        std::vector<uint8_t> rgba;
+    // PROTOTYPE (multi-native): each station's own logo file (before the game reads the logos, a few seconds in).
+    for (size_t i = 1; i < g_station_logo_path.size() && i < size_t(kExtra); ++i) {
+        if (g_station_logo_path[i].empty()) continue;
         std::string e2;
-        if (load_rgba(path, rgba, e2)) {
-            for (size_t i = 0; i + 3 < rgba.size(); i += 4)
-                for (int c = 0; c < 3; ++c) rgba[i + c] = uint8_t(255 - rgba[i + c]);
-            g_picture_b = encode_rgba(rgba);
-        }
+        g_station_pic[i] = custom_logo_encode(g_station_logo_path[i], e2);
+        if (g_station_pic[i].empty()) g_log("logo: station %zu's logo: %s; it shows Custom's picture", i, e2.c_str());
+        else g_log("logo: station %zu has its own logo", i);
     }
     // DirectStorage is set up early; give it a minute in case the plugin starts first.
     for (int tries = 0; !g_stop.load(); ++tries) {
@@ -678,9 +679,7 @@ void worker(std::wstring path)
                 if (g_main_ui.load() && g_index_served.load() >= 3 && check_pool()) {
                     g_extra_active = true;
                     wheel_set_custom_logo_code(g_extra_code[0]);
-                    wheel_set_station2_logo(g_extra_code[1]);
-                    g_log("logo-extra: PROTOTYPE: the second station's logo is texture %016llX (your picture, colours inverted)",
-                          (unsigned long long)g_extra_code[1]);
+                    for (int i = 1; i < kExtra; ++i) wheel_set_extra_logo(i, g_extra_code[i]);
                     return;
                 }
                 sleep_for(0.25);
@@ -703,6 +702,8 @@ std::vector<uint8_t> custom_logo_encode(const std::wstring& image_path, std::str
     if (!load_rgba(image_path, rgba, error)) return {};
     return encode_rgba(rgba);
 }
+
+void custom_logo_set_station_logos(std::vector<std::wstring> paths) { g_station_logo_path = std::move(paths); }
 
 bool custom_logo_start(LogFn log, const std::wstring& image_path)
 {

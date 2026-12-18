@@ -43,7 +43,13 @@ bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
 int g_active = 0;                         // which name buffer the fake object points at
 
-constexpr size_t kMemSize = 0x4000;
+constexpr size_t kMemSize = 0x8000;
+// PROTOTYPE (multi-native): the names of the stations of your own: text objects at +0x3000 + 0x10 * i, their text at
+// +0x4000 + 0x400 * i; label i is the station's hash.
+constexpr int kMaxNames = 8;
+std::vector<std::pair<uint32_t, std::string>> g_pending_names;
+uint32_t g_name_label[kMaxNames] = {};
+std::atomic<int> g_nnames{0};
 constexpr size_t kNameBuf[2] = {0x400, 0x800};   // two 0x400-byte buffers (trampoline is at +0x1000)
 
 // The wheel's song lines: labels joaat("<id>S") / joaat("<id>A") for a made-up text id that changes
@@ -105,6 +111,8 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
     if (hash == kCustomLabel) {
         if (void* f = g_fake.load()) return f;
     }
+    for (int i = 0, n = g_nnames.load(std::memory_order_acquire); i < n; ++i)
+        if (hash == g_name_label[i]) return g_mem + 0x3000 + 0x10 * i;
     if (g_song_ready.load(std::memory_order_acquire)) {
         for (const SongText& s : g_song) {
             if (hash && hash == s.label.load(std::memory_order_acquire)) return g_mem + s.obj;
@@ -271,11 +279,14 @@ bool text_hook_install(LogFn L, uint32_t template_label)
     return true;
 }
 
+void text_hook_set_station_names(std::vector<std::pair<uint32_t, std::string>> names) { g_pending_names = std::move(names); }
+
 bool text_hook_have_template() { return g_template.load() != nullptr; }
 bool text_hook_ready() { return g_fake.load() != nullptr; }
 void text_hook_disable()
 {
     g_song_ready = false;
+    g_nnames = 0;
     g_fake = nullptr;
 }
 
@@ -321,6 +332,19 @@ bool text_hook_build(LogFn L, const std::string& name)
         s.label = 0;
     }
     g_song_ready.store(true, std::memory_order_release);
+    int names = 0;
+    for (const auto& [label, text] : g_pending_names) {
+        if (names >= kMaxNames) break;
+        uint8_t* o = g_mem + 0x3000 + 0x10 * names;
+        uint8_t* b = g_mem + 0x4000 + 0x400 * names;
+        memcpy(o, obj, 0x10);
+        if (!write_text(b, text)) continue;
+        const uint64_t bp = (uint64_t)(uintptr_t)b;
+        memcpy(o + field, &bp, 8);
+        g_name_label[names++] = label;
+        L("text: station label %08X reads \"%s\"", label, text.c_str());
+    }
+    g_nnames.store(names, std::memory_order_release);
     g_fake = fake;
     L("text: Custom label %08X now reads \"%s\"", kCustomLabel, name.c_str());
     return true;

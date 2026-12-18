@@ -17,6 +17,8 @@ namespace fm {
 // An explicit blank custom_logo INI entry skips the image loader altogether.
 bool custom_logo_start(LogFn log, const std::wstring& image_path);
 void custom_logo_stop();
+// PROTOTYPE (multi-native): station i's logo file ([i], i >= 1; empty = Custom's picture). Before custom_logo_start.
+void custom_logo_set_station_logos(std::vector<std::wstring> paths);
 
 // The picture (any format Windows decodes: PNG, JPG, BMP, GIF, TIFF, ...) scaled to 256x256 and
 // encoded as the game stores the texture: BC7, tiled. 65536 bytes; empty on failure (`error` says why).

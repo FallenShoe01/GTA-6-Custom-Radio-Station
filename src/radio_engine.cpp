@@ -989,7 +989,8 @@ void RadioEngine::worker()
     int src_station = -1;
     unsigned cur_rate_ = 0;
 
-    std::mt19937 rng((unsigned)GetTickCount64());
+    // Each station's engine its own order (PROTOTYPE multi-native: they may start at the same moment with the same songs).
+    std::mt19937 rng((unsigned)GetTickCount64() ^ (unsigned)(feed_ + 1) * 2654435761u ^ std::random_device{}());
     std::vector<size_t> order;
     size_t order_pos = 0;
     size_t cur_pos = 0;          // order index of the file now playing

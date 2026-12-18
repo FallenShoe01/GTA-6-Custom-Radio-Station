@@ -49,10 +49,13 @@ uint64_t g_custom_logo_code = 0;
 uint32_t g_label = 0xFD094486u;   // text label for Custom's name (set by the plugin)
 uint8_t* g_tab = nullptr;
 bool g_silence = true;
-// PROTOTYPE (multi-native, step 1): a second native station, another copy of the template, on the wheel after Custom.
-uint8_t* g_st2 = nullptr;
-bool g_st2_built = false;
-uint64_t g_st2_logo = 0;
+// PROTOTYPE (multi-native): the stations of your own, more copies of the template, on the wheel after Custom ([1..n]).
+uint8_t* g_xst[kMaxExtraStations + 1] = {};
+bool g_xbuilt[kMaxExtraStations + 1] = {};
+uint32_t g_xhash[kMaxExtraStations + 1] = {};
+uint64_t g_xlogo[kMaxExtraStations + 1] = {};
+int g_xn = 0;
+bool g_xown_labels = false;
 // Long show: the station whose track list Custom takes instead of the template's (0 = the template's).
 // The Vault, Worldwide FM and On U each hold a single show of 50 min to 2 h, so with one of those lists
 // Custom's hidden track changes about once an hour instead of every few minutes (each change starts a new
@@ -183,7 +186,7 @@ bool find_object(LogFn L)
 // Custom's own name/logo record in the wheel's UI table ({station hash, text label, logo, 0}).
 // The PS5 mod re-labelled the fd094486 (Thrillbilly) record instead; this appends a new one so
 // every existing record stays exactly as the game made it.
-void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo)
+void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo, uint32_t label)
 {
     const uintptr_t tab = (uintptr_t)rq(g_obj + O_TAB);
     uint16_t cnt = 0, cap = 0;
@@ -214,7 +217,7 @@ void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo)
 
     for (uint16_t i = 0; i < cnt; ++i)
         if (rd32(tab + i * 0x18u) == hash) {
-            const uint32_t lbl = g_label;
+            const uint32_t lbl = label;
             wr(tab + i * 0x18u + 4, &lbl, 4);
             if (logo) wr(tab + i * 0x18u + 8, &logo, 8);
             L("wheel: %08X ui record already present (%u), refreshed", hash, i);
@@ -223,14 +226,14 @@ void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo)
 
     uint8_t rec[0x18] = {};
     memcpy(rec, &hash, 4);
-    memcpy(rec + 4, &g_label, 4);
+    memcpy(rec + 4, &label, 4);
     memcpy(rec + 8, &logo, 8);
     L("wheel: ui table %llx count %u capacity %u", (unsigned long long)tab, cnt, cap);
     if (cap > cnt && cap < 1024) {
         // Room in the game's own array: append in place.
         const uint16_t c1 = cnt + 1;
         if (wr(tab + cnt * 0x18u, rec, sizeof rec) && wr(g_obj + O_TAB_CNT, &c1, 2))
-            L("wheel: %08X ui record appended (%u, label %08X)", hash, cnt, g_label);
+            L("wheel: %08X ui record appended (%u, label %08X)", hash, cnt, label);
         return;
     }
     // Full: move the table to our own (larger) copy. The game's array is left allocated.
@@ -242,7 +245,7 @@ void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo)
     const uint16_t c1 = cnt + 1;
     bool ok = wr(g_obj + O_TAB, &nt, 8) && wr(g_obj + O_TAB_CNT, &c1, 2);
     if (ok && cap >= cnt && cap < 1024) { const uint16_t nc = c1; ok = wr(g_obj + O_TAB_CNT + 2, &nc, 2); }
-    L("wheel: ui table moved to %p with a %08X record (label %08X) %s", g_tab, hash, g_label, ok ? "ok" : "FAILED");
+    L("wheel: ui table moved to %p with a %08X record (label %08X) %s", g_tab, hash, label, ok ? "ok" : "FAILED");
 }
 
 // A copy of the template station in `dst` (0x1000 bytes, made here), with the station hash `hash`. Custom's (the first)
@@ -346,29 +349,30 @@ bool station_on_wheel(uintptr_t st)
     return false;
 }
 
-// PROTOTYPE: the second station, built once and put on the wheel right after Custom (the off-wheel stations move up by
-// one, their order kept), with a ui record of its own.
-void inject_station2(LogFn L)
+// PROTOTYPE: station i of your own, built once and put at the end of the wheel (after Custom and the ones before it; the
+// off-wheel stations move up by one, their order kept), with a ui record of its own. False if it could not be added.
+bool inject_extra(LogFn L, int i)
 {
-    if (!g_tpl || !g_built) return;
-    if (g_st2_built && station_on_wheel((uintptr_t)g_st2)) return;
-    if (!g_st2_built) {
-        if (!build_station(L, g_tpl, g_st2, kStation2Hash)) return;
-        g_st2_built = true;
+    if (!g_tpl || !g_built) return false;
+    if (g_xbuilt[i] && station_on_wheel((uintptr_t)g_xst[i])) return true;
+    if (!g_xbuilt[i]) {
+        if (!build_station(L, g_tpl, g_xst[i], g_xhash[i])) return false;
+        g_xbuilt[i] = true;
     }
     const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
     if (count < 100 || count > 250 || wheel < 10 || wheel > 40) {
-        L("wheel: unexpected count/wheel (%u/%u), not adding the second station", count, wheel);
-        return;
+        L("wheel: unexpected count/wheel (%u/%u), not adding station %d", count, wheel, i);
+        return false;
     }
+    if (count >= 255) { L("wheel: the station list is full; station %d not added", i); return false; }
     uint64_t list[256] = {};
-    if (!rd(g_obj + O_LIST, list, 8ull * (count + 1))) { L("wheel: list unreadable"); return; }
-    for (uint32_t i = 0; i < count; ++i)
-        if ((uintptr_t)list[i] == (uintptr_t)g_st2) {
-            L("wheel: the second station is in the station list at %u but off the wheel (%u); not re-adding", i, wheel);
-            return;
+    if (!rd(g_obj + O_LIST, list, 8ull * (count + 1))) { L("wheel: list unreadable"); return false; }
+    for (uint32_t k = 0; k < count; ++k)
+        if ((uintptr_t)list[k] == (uintptr_t)g_xst[i]) {
+            L("wheel: station %d is in the station list at %u but off the wheel (%u); not re-adding", i, k, wheel);
+            return false;
         }
-    const uint64_t sv = (uint64_t)(uintptr_t)g_st2;
+    const uint64_t sv = (uint64_t)(uintptr_t)g_xst[i];
     const uint32_t c1 = count + 1, w1 = wheel + 1;
     bool ok = wr(g_obj + O_LIST + 8ull * (wheel + 1), &list[wheel], 8ull * (count - wheel));
     ok = ok && wr(g_obj + O_COUNT, &c1, 4);
@@ -376,10 +380,15 @@ void inject_station2(LogFn L)
     ok = ok && wr(g_obj + O_WHEEL, &w1, 4);
     const uint8_t one = 1;
     ok = ok && wr(g_obj + O_CHANGE, &one, 1);
-    if (!ok) { L("wheel: list write failed (second station)"); return; }
-    L("wheel: PROTOTYPE: the second station (%08X) added to the wheel at slot %u (wheel now %u, total %u)", kStation2Hash,
-      wheel, w1, c1);
-    ui_record(L, w1, kStation2Hash, g_st2_logo);
+    if (!ok) { L("wheel: list write failed (station %d)", i); return false; }
+    L("wheel: PROTOTYPE: station %d (%08X) added to the wheel at slot %u (wheel now %u, total %u)", i, g_xhash[i], wheel, w1, c1);
+    ui_record(L, w1, g_xhash[i], g_xlogo[i], g_xown_labels ? g_xhash[i] : g_label);
+    return true;
+}
+void inject_extras(LogFn L)
+{
+    for (int i = 1; i <= g_xn; ++i)
+        if (!inject_extra(L, i)) return;
 }
 
 } // namespace
@@ -414,10 +423,16 @@ uintptr_t wheel_clone() { return g_built ? (uintptr_t)g_clone : 0; }
 uintptr_t wheel_native_station(int i)
 {
     if (i == 0) return wheel_clone();
-    return i == 1 && g_st2_built ? (uintptr_t)g_st2 : 0;
+    return i >= 1 && i <= g_xn && g_xbuilt[i] ? (uintptr_t)g_xst[i] : 0;
 }
-void wheel_set_station2_logo(uint64_t code) { g_st2_logo = code; }
-void* wheel_station2_settings() { return g_st2_built ? g_st2 + AS_OFF : nullptr; }
+void wheel_set_extra_stations(int n, const uint32_t* hashes)
+{
+    g_xn = n < 0 ? 0 : n > kMaxExtraStations ? kMaxExtraStations : n;
+    for (int i = 1; i <= g_xn; ++i) g_xhash[i] = hashes[i - 1];
+}
+void wheel_set_extra_logo(int i, uint64_t code) { if (i >= 1 && i <= kMaxExtraStations) g_xlogo[i] = code; }
+void wheel_extra_own_labels(bool on) { g_xown_labels = on; }
+void* wheel_extra_settings(int i) { return i >= 1 && i <= g_xn && g_xbuilt[i] ? g_xst[i] + AS_OFF : nullptr; }
 
 bool wheel_custom_on_wheel()
 {
@@ -437,7 +452,7 @@ bool wheel_custom_is_current()
 bool wheel_inject(LogFn L)
 {
     if (!find_object(L)) return false;
-    if (wheel_custom_on_wheel()) { inject_station2(L); return true; }
+    if (wheel_custom_on_wheel()) { inject_extras(L); return true; }
 
     const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
     L("wheel: obj %llx count %u wheel %u", (unsigned long long)g_obj, count, wheel);
@@ -482,8 +497,8 @@ bool wheel_inject(LogFn L)
     if (!ok) { L("wheel: list write failed"); return false; }
     L("wheel: Custom added to the wheel at slot %u (wheel now %u, total %u)", wheel, w1, c1);
     hexdump(L, "wheel: obj", g_obj + 0x960, 0x40);
-    ui_record(L, w1, kCustomHash, 0);
-    inject_station2(L);
+    ui_record(L, w1, kCustomHash, 0, g_label);
+    inject_extras(L);
     return true;
 }
 

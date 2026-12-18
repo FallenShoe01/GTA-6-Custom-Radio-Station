@@ -28,7 +28,7 @@ const float kLimRelease = 1.0f - std::exp(-1.0f / (0.25f * 48000.0f));
 // One station's buffer.
 struct Feed {
     std::mutex mu;
-    std::vector<float> ring = std::vector<float>(kRing * 2);
+    std::vector<float> ring;         // kRing stereo frames, made at the first push
     uint64_t written = 0;            // frames written so far
     uint64_t flush_at = 0;           // frame where the newest song / skip starts
     unsigned in_rate = 0;
@@ -60,6 +60,7 @@ void game_feed_push(const int16_t* in, size_t frames, unsigned rate, float gain,
     if (!g_on.load() || !rate || !frames) return;
     Feed& F = feed_of(feed);
     std::lock_guard<std::mutex> lk(F.mu);
+    if (F.ring.empty()) F.ring.assign(kRing * 2, 0.0f);
     if (rate != F.in_rate) {
         F.in_rate = rate;
         F.in_pos = 1.0;
