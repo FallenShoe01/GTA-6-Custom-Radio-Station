@@ -2259,6 +2259,38 @@ void pause_menu_frame()
     service_pause_menu(true, game_focused());
 }
 
+// A connected phone call (VISE 0.7+ watches the game's call screen): Custom pauses for it like the game's own
+// stations go quiet, and carries on after (issue #100). Older VISE: no call is ever seen.
+bool phone_call_connected()
+{
+    struct CallInfo { uint32_t size, state, active_id, screen_registered, applied, is_on_call, can_launch, reserved; };
+    using CallState = vise_status_t (VISE_CALL*)(void* ctx, CallInfo* out);
+    using GetGameUi = int (VISE_CALL*)(void* out_api, uint32_t api_size);
+    constexpr size_t kCtx = 16, kCallState = 504;   // vise_gameui_api_v1: ctx, phone_call_state (VISE 0.7.1 / 0.8.0)
+    static void* ctx = nullptr;
+    static CallState call_state = nullptr;
+    static ULONGLONG retry = 0;
+    if (!call_state) {
+        const ULONGLONG now = GetTickCount64();
+        if (now < retry) return false;
+        retry = now + 5000;
+        HMODULE core = GetModuleHandleW(L"vise_core.dll");
+        const auto get = core ? reinterpret_cast<GetGameUi>(GetProcAddress(core, "vise_core_get_gameui_api")) : nullptr;
+        alignas(8) uint8_t table[1024] = {};
+        if (!get || !get(table, sizeof table)) return false;
+        uint32_t size = 0, version = 0;
+        memcpy(&size, table, 4);
+        memcpy(&version, table + 4, 4);
+        if (version != 1 || size < kCallState + sizeof(void*)) { retry = ~0ull; return false; }   // this VISE can't tell
+        memcpy(&ctx, table + kCtx, sizeof ctx);
+        memcpy(&call_state, table + kCallState, sizeof call_state);
+        if (!ctx || !call_state) { call_state = nullptr; retry = ~0ull; return false; }
+    }
+    CallInfo info{};
+    info.size = sizeof info;
+    return call_state(ctx, &info) == VISE_OK && info.screen_registered && info.is_on_call;
+}
+
 std::wstring g_logo_file;          // Custom's logo picture (empty: the bundled CUSTOM artwork)
 bool g_logo_hook = false;          // the plugin's own DirectStorage logo hook is running
 
@@ -3130,9 +3162,18 @@ void VISE_CALL on_tick(void*, double dt)
         g_cfg.world_share > 0 || g_cfg.car_share > 0 || g_cfg.place_share > 0);
     const bool heard = g_game_sound && !in_vehicle &&
         (g_custom_speaker_near || ((left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
-    const bool active = ((selected && in_vehicle) || outside || heard) && !g_user_paused && !g_game_paused &&
+    static bool s_call = false;
+    static double s_call_check = 0.0;
+    s_call_check -= dt;
+    if (s_call_check <= 0.0) {
+        s_call_check = 0.25;
+        const bool call = phone_call_connected();
+        if (call != s_call) logf("custom-radio: phone call %s", call ? "connected: Custom pauses" : "over: Custom carries on");
+        s_call = call;
+    }
+    const bool active = ((selected && in_vehicle) || outside || heard) && !g_user_paused && !g_game_paused && !s_call &&
                         (focused || !g_cfg.pause_unfocused);
-    g_engine.set_clock_running(!g_user_paused && !g_game_paused && (focused || !g_cfg.pause_unfocused));
+    g_engine.set_clock_running(!g_user_paused && !g_game_paused && !s_call && (focused || !g_cfg.pause_unfocused));
     // Custom tuned near you (your car, or a speaker), whether playing or paused.
     // (A speaker or car radio on Custom within 40 m counts too, before its song is recognized.)
     g_custom_here = (selected && in_vehicle) || outside || left_car || heard || (g_game_sound && g_custom_speaker_near);
