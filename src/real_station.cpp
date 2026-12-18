@@ -480,6 +480,7 @@ uint64_t __fastcall my_dtor(void* dec, void* a2, void* a3, void* a4)
 uint64_t __fastcall my_pump(void* dec, void*, void*, void*)
 {
     g_last_pump = GetTickCount();
+    game_audio_note_heard();   // Custom is heard here (the music may not be running yet: this starts it)
     Voice* t = voice_by_dec(u(dec));
     // The game ends a streamed voice when its song position (voice +0xAC) reaches the song's length. Nothing is read
     // from the song, so the position only counts: it goes back by half the song (whole blocks) before the end.
@@ -585,7 +586,7 @@ void reader_thread()
     bool stopped = true;
     DWORD last_sum = GetTickCount();
     for (;;) {
-        Sleep(5);
+        Sleep(10);
         const DWORD now = GetTickCount();
         uint64_t slowest = ~0ull;
         bool any = false;
@@ -631,12 +632,12 @@ void real_station_tick()
 
 bool real_station_install(LogFn L)
 {
-    static bool done = false;
+    static bool done = false;   // set once the game is found: a version check or hook that fails is final
     if (done) return g_enabled.load();
-    done = true;
     g_log = L;
     g_base = find_game_base();
-    if (!g_base) { L("native radio: game not found; off"); return false; }
+    if (!g_base) { L("native radio: game not found yet"); return false; }
+    done = true;
     for (const Check& c : kChecks) {
         uint8_t cur[12];
         if (!rd(g_base + c.rva, cur, 12) || memcmp(cur, c.b, 12) != 0) {

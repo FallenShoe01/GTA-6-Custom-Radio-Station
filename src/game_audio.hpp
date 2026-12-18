@@ -23,6 +23,10 @@ namespace fm {
 
 // Loads the fingerprint index and wraps the decoder import. False (and logs why) if it can't.
 bool game_audio_install(LogFn log, const std::wstring& index_path);
+// Native radio (real_station.cpp): only the music buffer, no packet swap, no fingerprints, no DJ silencer.
+bool game_audio_install_feed(LogFn log);
+// Native radio: Custom's voice is playing right now (for game_audio_custom_heard).
+void game_audio_note_heard();
 void game_audio_uninstall();
 bool game_audio_installed();
 

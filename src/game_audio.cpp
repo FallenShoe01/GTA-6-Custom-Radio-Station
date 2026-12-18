@@ -890,6 +890,20 @@ bool game_audio_install(LogFn log, const std::wstring& index_path)
     return true;
 }
 
+bool game_audio_install_feed(LogFn log)
+{
+    g_log = log;
+    {
+        std::lock_guard<std::mutex> lk(g_ring_mu);
+        g_work.assign(3 * 2, 0.0f);
+    }
+    g_on = true;
+    log("game-sound: on for the native radio (music buffer only: no packet swap, fingerprints or DJ silencer)");
+    return true;
+}
+
+void game_audio_note_heard() { g_last_heard = GetTickCount64(); }
+
 void game_audio_uninstall()
 {
     {   // Held packets go to the decoder unchanged.

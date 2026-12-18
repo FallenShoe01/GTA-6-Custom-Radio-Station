@@ -1203,6 +1203,7 @@ bool g_game_sound = false;             // Custom goes through the game's own sou
 constexpr uint32_t kLongShowStation = 0x914C61B6u;
 double g_music_only_timer = 0.0;       // seconds until Custom is set to songs only again
 int g_game_sound_tries = 0;            // game-sound hookup retries left
+bool g_native = false;                 // Custom is a native station (real_station.cpp): no hidden song, no packet swap
 double g_game_sound_retry = 1.0;
 std::wstring g_dir;                    // the plugin's data folder
 bool g_custom_here = false;            // Custom tuned near you, playing or paused (last tick)
@@ -1972,6 +1973,30 @@ void hold_hidden_song(const vise::game::NativeInvoker& inv, double dt)
     s_wait = 10.0;
 }
 
+// Game sound: the native radio first (Custom is a station of its own; game_audio only keeps the music buffer),
+// else the packet swap (Custom plays a hidden song whose decoded sound is replaced, found by fingerprints).
+bool hook_game_sound()
+{
+    if (g_cfg.real_station && fm::real_station_install(&logf) && fm::game_audio_install_feed(&logf)) {
+        g_native = true;
+        return true;
+    }
+    return fm::game_audio_install(&logf, g_dir + L"\\custom-index.lsix");
+}
+// What depends on how Custom is heard: the copied station's songs, its first track list, Custom in the world.
+void apply_game_sound()
+{
+    fm::wheel_set_silence(g_cfg.silence_clone && !g_game_sound);
+    // The Vault's track list on Custom: the long show for the packet swap; with the native radio only the list it
+    // starts from (replaced by Custom's own at once) and the one its fallback goes back to.
+    fm::wheel_set_carrier(g_game_sound && (g_native || g_cfg.long_show) ? kLongShowStation : 0);
+    if (g_game_sound && !g_native && g_cfg.long_show) fm::game_audio_set_long_show(kLongShowStation);
+    fm::wheel_set_world_genre(g_game_sound ? g_cfg.world_genre.c_str() : "none");
+    fm::world_mix_set_shares(g_cfg.car_share, g_cfg.place_share);
+    fm::world_mix_set_policy(&logf, g_game_sound ? g_cfg.world_genre.c_str() : "none", g_cfg.world_share,
+                             g_cfg.wheel_mode);
+}
+
 void set_vehicle_radio_volume(const vise::game::NativeInvoker& inv, const vise::NativeHandle& veh, float v)
 {
     if (!veh.valid()) return;
@@ -2268,7 +2293,7 @@ void VISE_CALL on_tick(void*, double dt)
     if (!g_engine_started) return;
     g_last_tick_ms = GetTickCount64();
     g_engine.heartbeat();
-    if (g_game_sound && g_cfg.real_station) fm::real_station_tick();
+    if (g_native) fm::real_station_tick();
 
     const vise::game::NativeInvoker inv(g_host);
 
@@ -2465,17 +2490,10 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_game_sound_tries > 0 && (g_game_sound_retry -= dt) <= 0.0) {
         g_game_sound_retry = 1.0;
         --g_game_sound_tries;
-        g_game_sound = fm::game_audio_install(&logf, g_dir + L"\\custom-index.lsix");
+        g_game_sound = hook_game_sound();
         if (g_game_sound) { g_game_sound_tries = 0; logf("game-sound: hooked on a later try"); }
         else if (g_game_sound_tries == 0) logf("game-sound: gave up; Custom uses the plugin's own player");
-        fm::wheel_set_silence(g_cfg.silence_clone && !g_game_sound);
-        fm::wheel_set_carrier(g_game_sound && g_cfg.long_show ? kLongShowStation : 0);
-        if (g_game_sound && g_cfg.long_show) fm::game_audio_set_long_show(kLongShowStation);
-        if (g_game_sound && g_cfg.real_station) fm::real_station_install(&logf);
-        fm::wheel_set_world_genre(g_game_sound ? g_cfg.world_genre.c_str() : "none");
-        fm::world_mix_set_shares(g_cfg.car_share, g_cfg.place_share);
-        fm::world_mix_set_policy(&logf, g_game_sound ? g_cfg.world_genre.c_str() : "none", g_cfg.world_share,
-                                 g_cfg.wheel_mode);
+        apply_game_sound();
     }
 
     // Radio wheel: add Custom once the name is settled (retries a few times, then gives up). Waits while
@@ -3077,15 +3095,17 @@ void VISE_CALL on_tick(void*, double dt)
         }
         fm::overlay_update(o);
     }
-    // Game sound: song lengths for game_audio.cpp, and play whenever the game decodes Custom near you.
+    // Game sound: song lengths for game_audio.cpp (packet swap only), and play whenever the game plays Custom near you.
     if (g_game_sound) {
-        float lens[32] = {};
-        const size_t n = std::min<size_t>(fm::game_audio_station_count(), 32);
-        for (size_t i = 0; i < n; ++i) lens[i] = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::game_audio_station_hash(i));
-        fm::game_audio_set_lengths(inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::kCustomHash), lens, n);
-        fm::game_audio_set_custom_left(inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_TIME_REMAINING, fm::kCustomHash));
+        if (!g_native) {
+            float lens[32] = {};
+            const size_t n = std::min<size_t>(fm::game_audio_station_count(), 32);
+            for (size_t i = 0; i < n; ++i) lens[i] = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::game_audio_station_hash(i));
+            fm::game_audio_set_lengths(inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::kCustomHash), lens, n);
+            fm::game_audio_set_custom_left(inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_TIME_REMAINING, fm::kCustomHash));
+            if (!g_cfg.long_show) hold_hidden_song(inv, dt);   // the long show (PR #82) rarely ends: nothing to take back
+        }
         g_engine.set_game_feed(true);
-        if (!g_cfg.long_show) hold_hidden_song(inv, dt);   // the long show (PR #82) rarely ends: nothing to take back
         // Custom: songs only, no DJ or ads (the copied station has its own). Repeated in case the game resets it.
         if ((g_music_only_timer -= dt) <= 0.0) {
             g_music_only_timer = 5.0;
@@ -3344,15 +3364,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     fm::wheel_set_icon_slot(g_cfg.station_icon);
     // Game sound: the copied station keeps its songs, so the game streams them on Custom; their
     // decoded sound is then replaced with yours (game_audio.cpp). Without it, the copy stays silent.
-    g_game_sound = g_cfg.wheel_mode && g_cfg.game_sound && fm::game_audio_install(&logf, dir + L"\\custom-index.lsix");
+    g_game_sound = g_cfg.wheel_mode && g_cfg.game_sound && hook_game_sound();
     g_game_sound_tries = (g_cfg.wheel_mode && g_cfg.game_sound && !g_game_sound) ? 30 : 0;   // retried once a second
-    fm::wheel_set_silence(g_cfg.silence_clone && !g_game_sound);
-    fm::wheel_set_carrier(g_game_sound && g_cfg.long_show ? kLongShowStation : 0);
-    if (g_game_sound && g_cfg.long_show) fm::game_audio_set_long_show(kLongShowStation);
-    fm::wheel_set_world_genre(g_game_sound ? g_cfg.world_genre.c_str() : "none");
-    fm::world_mix_set_shares(g_cfg.car_share, g_cfg.place_share);
-    fm::world_mix_set_policy(&logf, g_game_sound ? g_cfg.world_genre.c_str() : "none", g_cfg.world_share,
-                             g_cfg.wheel_mode);
+    apply_game_sound();
 
     std::vector<std::wstring> files;
     scan_music(dir + L"\\music", files);
@@ -3551,7 +3565,6 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (g_cfg.media_slider >= 0 && g_cfg.media_slider < 6)
         fm::radio_volume_hook_install(&logf, fm::kSliderVars[g_cfg.media_slider]);
     if (g_cfg.wheel_mode && (g_cfg.play_from_radios || g_game_sound)) fm::radio_objects_install(&logf);
-    if (g_game_sound && g_cfg.real_station) fm::real_station_install(&logf);
     logf("custom-radio: remembered: last choice %s", g_last_custom ? "Custom" : "another station");
     g_engine_started = true;
 
