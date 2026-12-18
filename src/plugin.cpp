@@ -2698,8 +2698,8 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
     }
     for (const auto& [name, dir] : g_hidden) {
         const size_t cut = dir.find_last_of(L"\\/");
-        out.emplace_back("Hidden: its station.ini has on_wheel = 0. Its folder, music and settings are kept.\n\nTo bring it back, "
-                         "remove that line (or set on_wheel = 1), then restart the game.\n\nFolder: stations\\" +
+        out.emplace_back("Hidden: not on the radio wheel. Its folder, music and settings are kept.\n\nTo bring it back, select it and "
+                         "turn on On the radio wheel, then restart the game.\n\nFolder: stations\\" +
                          narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
                          name + " (hidden)");
     }
@@ -2717,12 +2717,40 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
                          "then restart the game.", "No stations of your own yet");
     return out;
 }
+// The Stations page's places: 0 = Custom, then the stations on the wheel (g_extras), the hidden ones (g_hidden), the ones
+// with no room (g_left_out). kind: 1 = on the wheel (x = its g_extras index), 2 = hidden, 3 = no room; 0 = none.
+struct StationRef { int kind = 0; int x = -1; std::string name; std::wstring dir; };
+static StationRef station_ref(int ix)
+{
+    StationRef r;
+    int i = ix - 1;
+    if (i < 0) return r;
+    if (i < (int)g_extras.size()) { r.kind = 1; r.x = i; r.name = g_extras[i].name; r.dir = g_extras[i].dir; return r; }
+    i -= (int)g_extras.size();
+    if (i < (int)g_hidden.size()) { r.kind = 2; r.name = g_hidden[i].first; r.dir = g_hidden[i].second; return r; }
+    i -= (int)g_hidden.size();
+    if (i < (int)g_left_out.size()) { r.kind = 3; r.name = g_left_out[i].first; r.dir = g_left_out[i].second; return r; }
+    return {};
+}
+// The wheel settings every station of yours has (also hidden ones and those with no room), read from its station.ini.
+static void station_wheel_settings(const StationRef& r, std::map<std::string, std::string>& m)
+{
+    const std::wstring ini = r.dir + L"\\station.ini";
+    m["kind"] = std::to_string(r.kind);
+    m["on_wheel"] = GetPrivateProfileIntW(L"station", L"on_wheel", 1, ini.c_str()) ? "1" : "0";
+    m["position"] = std::to_string(std::clamp((int)GetPrivateProfileIntW(L"station", L"position", 0, ini.c_str()), 0, 999));
+    m["positions"] = std::to_string(g_extras.size() + g_hidden.size() + g_left_out.size());
+    m["place"] = r.kind == 1 ? std::to_string(r.x + 1) : "0";
+}
 // D2: a station of your own's settings for the Stations page (ix = its place there; 0 is Custom).
 static std::map<std::string, std::string> menu_station_get(int ix)
 {
     std::map<std::string, std::string> m;
-    const int i = ix - 1;
-    if (i < 0 || i >= (int)g_extras.size()) return m;
+    const StationRef r = station_ref(ix);
+    if (r.kind == 0) return m;
+    station_wheel_settings(r, m);
+    if (r.kind != 1) { m["name"] = r.name; return m; }
+    const int i = r.x;
     const ExtraStation& s = g_extras[i];
     const size_t cut = s.dir.find_last_of(L"\\/");
     m["name"] = s.name;
@@ -2735,8 +2763,26 @@ static std::map<std::string, std::string> menu_station_get(int ix)
 }
 static std::string menu_station_set(int ix, const std::string& key, const std::string& value)
 {
-    const int i = ix - 1;
-    if (i < 0 || i >= (int)g_extras.size()) return "This station is gone. Reopen the list.";
+    const StationRef r = station_ref(ix);
+    if (r.kind == 0) return "This station is gone. Reopen the list.";
+    if (key == "on_wheel" || key == "position") {   // wheel settings: saved now, used at the next game start
+        const std::wstring ini = r.dir + L"\\station.ini";
+        if (key == "on_wheel") {
+            const bool on = value == "1";
+            if (!WritePrivateProfileStringW(L"station", L"on_wheel", on ? nullptr : L"0", ini.c_str())) return "Could not save.";
+            logf("stations: %s: %s the wheel from the next game start", r.name.c_str(), on ? "back on" : "off");
+            const bool now_on = r.kind != 2;
+            if (on == now_on) return on ? "On the radio wheel." : "Off the radio wheel.";
+            return on ? "Saved. The station comes back on the radio wheel the next time the game starts."
+                      : "Saved. The station leaves the radio wheel the next time the game starts. Its folder, music and settings are kept.";
+        }
+        const int p = std::clamp(atoi(value.c_str()), 0, 999);
+        if (!WritePrivateProfileStringW(L"station", L"position", p ? std::to_wstring(p).c_str() : nullptr, ini.c_str())) return "Could not save.";
+        logf("stations: %s: position %d from the next game start", r.name.c_str(), p);
+        return p ? "Saved. The new order shows the next time the game starts." : "Saved: automatic place. Shows the next time the game starts.";
+    }
+    if (r.kind != 1) return "This station is not on the radio wheel now.";
+    const int i = r.x;
     ExtraStation& s = g_extras[i];
     const std::wstring ini = s.dir + L"\\station.ini";
     if (key == "name") {

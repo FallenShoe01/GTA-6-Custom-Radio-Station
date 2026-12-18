@@ -451,6 +451,19 @@ void NativePane::context_rows(){
         if(st.empty()){action(title,"list","Return to list",name+"\n\n"+key);return;}
         const std::string info=get("name")+"\n\n"+key;
         action(title,"list","Return to list",info);
+        const bool on_wheel_now=get("kind")=="1";
+        add(current_tab,title,"st.on_wheel","On the radio wheel","Show this station on the radio wheel.\n\nOff keeps its folder, music and settings. Takes effect the next time the game starts.",
+            NativeRow::toggle,get("on_wheel")=="1",1,true);
+        {
+            const int positions=std::max(1,std::atoi(get("positions").c_str()));
+            const int pos=std::clamp(std::atoi(get("position").c_str()),0,positions);
+            const std::string place=get("place");
+            add(current_tab,title,"st.position",pos?"Position: "+std::to_string(pos):"Position: automatic"+(place!="0"?" (now "+place+")":std::string()),
+                "Choose this station's place among your stations on the radio wheel. 1 = right after Custom.\n\nAutomatic: the places left, by station number. Takes effect the next time the game starts.",
+                NativeRow::slider,pos,positions,true);
+            rows.back().step=1;
+        }
+        if(!on_wheel_now)return;   // hidden, or no room: only the wheel settings
         action(title,"st.name","Name: "+get("name"),"Change the name shown on the radio wheel.\n\nKept in the station's station.ini. Reopen the radio wheel to see it.");
         const bool local=get("local")=="1",engine=get("has_engine")=="1";
         add(current_tab,title,"st.shuffle","Shuffle",local?"Play this station's songs in random order.\n\nStarts with the next song."
@@ -519,6 +532,8 @@ void NativePane::library_event(const std::string& id,int value){
                 navigate(Page::value,"save");
             }
             if(id=="st.shuffle")menu.message=a.station_set(lib.index,"shuffle",value?"1":"0");
+            if(id=="st.on_wheel")menu.message=a.station_set(lib.index,"on_wheel",value?"1":"0");
+            if(id=="st.position")menu.message=a.station_set(lib.index,"position",std::to_string(std::max(0,value)));
             if(id=="st.volume")a.station_set(lib.index,"volume",std::to_string(std::clamp((value+2)/5*5,0,100)));
         }
         return;
