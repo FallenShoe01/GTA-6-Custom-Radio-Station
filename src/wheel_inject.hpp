@@ -10,10 +10,18 @@ inline constexpr uint32_t kCustomHash = 0xF60CF1EAu;   // joaat("VIP_RADIO_CUSTO
 // PROTOTYPE (multi-native): stations of your own, one per folder in stations\, on the wheel right after Custom.
 // Station i (1..n) has the hash joaat("VIP_RADIO_CUSTOM<id>") of its permanent id (station.ini).
 inline constexpr int kMaxExtraStations = 16;   // room inside the plugin (logos, buffers, ids, text)
-// The game's radio wheel shows at most 30 entries correctly (tested 2026-12-18: 30 fine, 31 has a broken slice): with its
-// 22 stations and Custom, 7 stations of your own.
-inline constexpr uint32_t kWheelMaxEntries = 30;
-inline constexpr int kWheelStations = 7;
+// The game's radio wheel is a list view that shows a window of at most 30 entries (game+5BA9920: end = min(start +
+// window, count)); past 30 the slices get mixed up. The plugin raises that window to kWheelWindow for the wheel
+// (wheel_window_hook), so the wheel takes up to kWheelWindow entries. Without the hook (another game version): 30 entries,
+// which with the game's 22 stations and Custom leaves 7 for stations of your own.
+inline constexpr uint32_t kWheelWindow = 64;
+inline constexpr uint32_t kWheelEntriesNoHook = 30;
+inline constexpr int kWheelStationsNoHook = 7;
+// Installs the window hook (once; true if it is in place). Call before deciding how many stations go on the wheel.
+bool wheel_window_hook(LogFn log);
+// The most wheel entries / stations of your own the wheel shows correctly, with or without the hook.
+uint32_t wheel_max_entries();
+int wheel_station_room();
 
 // Adds the Custom station to the radio wheel (no-op if it is already there). Logs every step.
 bool wheel_inject(LogFn log);

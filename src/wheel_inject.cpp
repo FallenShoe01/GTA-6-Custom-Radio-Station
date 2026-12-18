@@ -25,6 +25,9 @@
 
 #include <windows.h>
 
+#include <MinHook.h>
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -171,6 +174,36 @@ void resolve_genre(LogFn L)
     else
         L("world mix: the game has no genre '%s' (see the list in radio.ini); Custom stays out of the mix",
           name.c_str());
+}
+
+// The wheel's list view (game+5BA9920, rcx = list + 8): end = min(start + window, count) with window = [rcx + 0x218] and
+// count = [rcx + 0x128]. The radio wheel's list has a window of 30; when it holds more entries than that (the count equals
+// the wheel's entry count), the window is raised to kWheelWindow before the game uses it.
+constexpr uintptr_t kListWindowFnRva = 0x5BA9920;
+constexpr uint8_t kListWindowFnHead[10] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40};
+using ListWindowFn = void (*)(void*, uint32_t, uint32_t, uint8_t, uint32_t);
+ListWindowFn o_list_window = nullptr;
+std::atomic<bool> g_window_hooked{false};
+std::atomic<int> g_window_raised{0};
+uint32_t rd32_safe(uintptr_t a)
+{
+    __try { return *reinterpret_cast<const volatile uint32_t*>(a); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+void d_list_window(void* self, uint32_t a, uint32_t b, uint8_t c, uint32_t d)
+{
+    if (self && g_obj) {
+        const uintptr_t s = (uintptr_t)self;
+        const uint32_t wheel = rd32_safe(g_obj + O_WHEEL);
+        if (wheel > kWheelEntriesNoHook && wheel <= kWheelWindow && rd32_safe(s + 0x218) == kWheelEntriesNoHook &&
+            rd32_safe(s + 0x128) == wheel) {
+            __try {
+                *reinterpret_cast<volatile uint32_t*>(s + 0x218) = kWheelWindow;
+                g_window_raised.fetch_add(1);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    }
+    o_list_window(self, a, b, c, d);
 }
 
 bool find_object(LogFn L)
@@ -365,9 +398,9 @@ bool inject_extra(LogFn L, int i)
         return false;
     }
     if (count >= 255) { L("wheel: the station list is full; station %d not added", i); return false; }
-    if (wheel >= kWheelMaxEntries) {
+    if (wheel >= wheel_max_entries()) {
         L("wheel: the wheel already has %u entries (the most it shows correctly is %u); station %d not added", wheel,
-          kWheelMaxEntries, i);
+          wheel_max_entries(), i);
         return false;
     }
     uint64_t list[256] = {};
@@ -407,6 +440,14 @@ void wheel_set_world_genre(const char* name)
 
 void wheel_keep_genre(LogFn L)
 {
+    {   // the first time the wheel's list window is raised (the wheel opened with more than 30 entries)
+        static bool said = false;
+        if (!said && g_window_raised.load() > 0) {
+            said = true;
+            L("wheel: the wheel opened with %u entries; its list window was raised from 30 to %u", g_obj ? rd32_safe(g_obj + O_WHEEL) : 0,
+              kWheelWindow);
+        }
+    }
     if (!g_built) return;
     if (!g_genre_resolved) resolve_genre(L);
     uint64_t cur = 0;
@@ -416,6 +457,39 @@ void wheel_keep_genre(LogFn L)
     if (s_said++ < 3) L("world mix: the game changed Custom's genre (%llx); set back", (unsigned long long)cur);
 }
 
+bool wheel_window_hook(LogFn L)
+{
+    static bool tried = false;
+    if (tried) return g_window_hooked.load();
+    tried = true;
+    uint8_t* base = find_game_base();
+    if (!base) { L("wheel: game image not found; the wheel keeps its 30 entries (%d stations of your own)", kWheelStationsNoHook); return false; }
+    uint8_t* t = base + kListWindowFnRva;
+    uint8_t head[sizeof kListWindowFnHead] = {};
+    if (!rd((uintptr_t)t, head, sizeof head) || memcmp(head, kListWindowFnHead, sizeof head) != 0) {
+        L("wheel: the wheel's list code is not as expected (another game version?); the wheel keeps its 30 entries (%d stations of your own)",
+          kWheelStationsNoHook);
+        return false;
+    }
+    const MH_STATUS st = MH_Initialize();
+    if ((st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) ||
+        MH_CreateHook(t, reinterpret_cast<void*>(&d_list_window), reinterpret_cast<void**>(&o_list_window)) != MH_OK ||
+        MH_EnableHook(t) != MH_OK) {
+        L("wheel: cannot hook the wheel's list code; the wheel keeps its 30 entries (%d stations of your own)", kWheelStationsNoHook);
+        return false;
+    }
+    g_window_hooked = true;
+    L("wheel: the wheel can show up to %u entries (list window raised from 30 when needed); room for %d stations of your own",
+      kWheelWindow, wheel_station_room());
+    return true;
+}
+uint32_t wheel_max_entries() { return g_window_hooked.load() ? kWheelWindow : kWheelEntriesNoHook; }
+int wheel_station_room()
+{
+    // the game's 22 stations and Custom take 23 entries
+    const int by_wheel = (int)wheel_max_entries() - 23;
+    return g_window_hooked.load() ? (std::min)(kMaxExtraStations, by_wheel) : kWheelStationsNoHook;
+}
 void wheel_set_icon_slot(int slot) { g_icon_slot = slot; }
 void wheel_set_custom_logo_code(uint64_t code) { g_custom_logo_code = code; }
 void wheel_set_silence(bool on) { g_silence = on; }
