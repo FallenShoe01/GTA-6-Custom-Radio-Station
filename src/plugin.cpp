@@ -207,6 +207,7 @@ struct Config {
     float radio_volume = 0.8f;                        // level right next to a radio object
     bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
     bool game_sound = true;                           // Custom is a native station of the game (real_station.cpp)
+    bool separate_stations = false;                   // PROTOTYPE (multi-native): every source and stations\ folder its own station
     float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
     int  yt_cache_mb = 2048;
@@ -802,6 +803,7 @@ Config parse_config(const std::string& text)
         else if (k == "OUTSIDE_RANGE") c.outside_range = bounded_setting("outside_range", v, c.outside_range);
         else if (k == "OUTSIDE_VOLUME") c.outside_volume = (float)atof(v.c_str());
         else if (k == "GAME_SOUND") c.game_sound = atoi(v.c_str()) != 0;
+        else if (k == "SEPARATE_STATIONS") c.separate_stations = atoi(v.c_str()) != 0;
         else if (k == "PLAY_FROM_RADIOS") c.play_from_radios = atoi(v.c_str()) != 0;
         else if (k == "RADIO_RANGE") c.radio_range = bounded_setting("radio_range", v, c.radio_range);
         else if (k == "RADIO_VOLUME") c.radio_volume = (float)atof(v.c_str());
@@ -1662,6 +1664,13 @@ struct ExtraStation {
     std::string source, link;
     fm::Station src;         // what its engine plays
     bool streaming = false;  // an app or a link instead of its folder's songs
+    bool is_auto = false;    // made for a source turned on for Custom (station.ini auto = 1)
+    int custom_index = -1;   // that source's place on Custom (taken off it while this station is there)
+};
+// A source turned on for Custom that becomes a station of its own with separate_stations=1.
+struct AutoSource {
+    fm::Station st;
+    int custom_index = -1;
 };
 std::vector<ExtraStation> g_extras;
 std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
@@ -1681,37 +1690,116 @@ uint32_t station_joaat(const std::string& s)
     return h;
 }
 
-// The station folders in <dir>\stations, with their permanent ids (a folder without one gets the lowest free id from 2
-// on, written to its station.ini), names (station.ini's name=, else the folder's), logos and songs. Sorted by id.
-void find_extra_stations(const std::wstring& dir)
+// What a station plays, from its station.ini source = / link = (chunk C): its songs, a streaming app or a link.
+void classify_station(ExtraStation& s)
+{
+    std::string kind;
+    for (char c : s.source) if (c != ' ' && c != '\t') kind += (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
+    s.src = {};
+    auto has = [](const std::string& u, const char* what) { return u.find(what) != std::string::npos; };
+    if (kind == "spotify") s.src.media = 1;
+    else if (kind == "apple" || kind == "applemusic") s.src.media = 2;
+    else if (kind == "tidal") s.src.media = 3;
+    else if (kind == "youtube") {
+        if (s.link.empty()) logf("stations: %s says source = youtube but has no link = ...; it plays its songs", s.name.c_str());
+        else { s.src.url = s.link; s.src.youtube = true; }
+    } else if (kind.rfind("http://", 0) == 0 || kind.rfind("https://", 0) == 0) {
+        std::string url = s.source;
+        while (!url.empty() && (url.front() == ' ' || url.front() == '\t')) url.erase(url.begin());
+        while (!url.empty() && (url.back() == ' ' || url.back() == '\t')) url.pop_back();
+        s.src.url = url;
+        s.src.youtube = has(kind, "youtube.com/") || has(kind, "youtu.be/");
+    } else if (!kind.empty() && kind != "local") {
+        logf("stations: %s has an unknown source = %s; it plays its songs", s.name.c_str(), s.source.c_str());
+    }
+    s.streaming = s.src.media != 0 || !s.src.url.empty();
+}
+
+// A source as station.ini writes it: spotify / apple / tidal, or its link.
+std::string source_key(const fm::Station& st)
+{
+    if (st.media == 1) return "spotify";
+    if (st.media == 2) return "apple";
+    if (st.media == 3) return "tidal";
+    return st.url;
+}
+
+// A folder name for a source's station: its name without the characters Windows doesn't allow, not taken yet.
+std::wstring station_folder_for(const std::wstring& root, const std::string& name)
+{
+    std::wstring base;
+    for (wchar_t c : widen(name)) base += (c < 32 || wcschr(L"\\/:*?\"<>|", c)) ? L'_' : c;
+    while (!base.empty() && (base.back() == L' ' || base.back() == L'.')) base.pop_back();
+    if (base.empty()) base = L"Station";
+    std::wstring dir = root + L"\\" + base;
+    for (int n = 2; GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES && n < 100; ++n)
+        dir = root + L"\\" + base + L" " + std::to_wstring(n);
+    return dir;
+}
+
+// The stations of your own (switch on): one per folder in <dir>\stations, and one per source turned on for Custom
+// (`autos`: Spotify, Apple Music, TIDAL, each YouTube or stream link). A source's station keeps its folder (made the
+// first time, station.ini auto = 1 and its source), found again by its source; such a folder stays hidden while its
+// source is turned off. Every station has a permanent id (a folder without one gets the lowest free id from 2 on,
+// written to its station.ini), a name (station.ini's name=, else the folder's), a logo and its songs. Sorted by id.
+void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>& autos)
 {
     const std::wstring root = dir + L"\\stations";
     CreateDirectoryW(root.c_str(), nullptr);
     std::vector<ExtraStation> found;
+    auto read_folder = [&](const std::wstring& n) {
+        ExtraStation s;
+        s.dir = root + L"\\" + n;
+        const std::wstring ini = s.dir + L"\\station.ini";
+        wchar_t buf[256] = {};
+        GetPrivateProfileStringW(L"station", L"name", n.c_str(), buf, 256, ini.c_str());
+        s.name = narrow(buf);
+        if (s.name.empty()) s.name = narrow(n);
+        s.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
+        s.is_auto = GetPrivateProfileIntW(L"station", L"auto", 0, ini.c_str()) != 0;
+        wchar_t src[1024] = {}, link[1024] = {};
+        GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
+        GetPrivateProfileStringW(L"station", L"link", L"", link, 1024, ini.c_str());
+        s.source = narrow(src);
+        s.link = narrow(link);
+        classify_station(s);
+        return s;
+    };
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
             const std::wstring n = fd.cFileName;
             if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n == L"." || n == L"..") continue;
-            ExtraStation s;
-            s.dir = root + L"\\" + n;
-            const std::wstring ini = s.dir + L"\\station.ini";
-            wchar_t buf[256] = {};
-            GetPrivateProfileStringW(L"station", L"name", n.c_str(), buf, 256, ini.c_str());
-            s.name = narrow(buf);
-            if (s.name.empty()) s.name = narrow(n);
-            s.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
-            wchar_t src[1024] = {}, link[1024] = {};
-            GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
-            GetPrivateProfileStringW(L"station", L"link", L"", link, 1024, ini.c_str());
-            s.source = narrow(src);
-            s.link = narrow(link);
-            found.push_back(std::move(s));
+            found.push_back(read_folder(n));
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.dir < b.dir; });
+    // Each source turned on: its station (its folder found by its source, or made now).
+    for (const AutoSource& a : autos) {
+        const std::string key = source_key(a.st);
+        if (key.empty()) continue;
+        size_t at = found.size();
+        for (size_t k = 0; k < found.size(); ++k)
+            if (found[k].custom_index < 0 && found[k].streaming && source_key(found[k].src) == key) { at = k; break; }
+        if (at == found.size()) {
+            const std::wstring sdir = station_folder_for(root, narrow(a.st.name));
+            CreateDirectoryW(sdir.c_str(), nullptr);
+            const std::wstring ini = sdir + L"\\station.ini";
+            WritePrivateProfileStringW(L"station", L"source", widen(key).c_str(), ini.c_str());
+            WritePrivateProfileStringW(L"station", L"auto", L"1", ini.c_str());
+            found.push_back(read_folder(sdir.substr(root.size() + 1)));
+            logf("stations: %s gets a station of its own (folder %s made)", narrow(a.st.name).c_str(), narrow(sdir).c_str());
+        }
+        found[at].custom_index = a.custom_index;
+    }
+    // A source's station whose source is turned off: hidden (its folder, id, logo and settings are kept).
+    found.erase(std::remove_if(found.begin(), found.end(), [](const ExtraStation& s) {
+        if (!s.is_auto || s.custom_index >= 0) return false;
+        logf("stations: %s is hidden: its source (%s) is turned off", s.name.c_str(), s.source.c_str());
+        return true;
+    }), found.end());
     std::set<int> used;
     for (auto& s : found) {
         if (s.id >= 2 && s.id <= 9999 && !used.count(s.id)) used.insert(s.id);
@@ -1728,7 +1816,7 @@ void find_extra_stations(const std::wstring& dir)
     }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
     if (found.size() > (size_t)fm::kMaxExtraStations) {
-        logf("stations: %zu station folders; this test version takes the first %d (by id)", found.size(), fm::kMaxExtraStations);
+        logf("stations: %zu stations; this test version takes the first %d (by id)", found.size(), fm::kMaxExtraStations);
         found.resize(fm::kMaxExtraStations);
     }
     for (auto& s : found) {
@@ -1737,27 +1825,7 @@ void find_extra_stations(const std::wstring& dir)
             const std::wstring p = s.dir + L"\\" + f;
             if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) { s.logo = p; break; }
         }
-        // What it plays: its songs, or a streaming app / link.
-        std::string kind;
-        for (char c : s.source) if (c != ' ' && c != '\t') kind += (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
         s.src.name = widen(s.name);
-        auto has = [](const std::string& u, const char* what) { return u.find(what) != std::string::npos; };
-        if (kind == "spotify") s.src.media = 1;
-        else if (kind == "apple" || kind == "applemusic") s.src.media = 2;
-        else if (kind == "tidal") s.src.media = 3;
-        else if (kind == "youtube") {
-            if (s.link.empty()) logf("stations: %s says source = youtube but has no link = ...; it plays its songs", s.name.c_str());
-            else { s.src.url = s.link; s.src.youtube = true; }
-        } else if (kind.rfind("http://", 0) == 0 || kind.rfind("https://", 0) == 0) {
-            std::string url = s.source;
-            while (!url.empty() && (url.front() == ' ' || url.front() == '\t')) url.erase(url.begin());
-            while (!url.empty() && (url.back() == ' ' || url.back() == '\t')) url.pop_back();
-            s.src.url = url;
-            s.src.youtube = has(kind, "youtube.com/") || has(kind, "youtu.be/");
-        } else if (!kind.empty() && kind != "local") {
-            logf("stations: %s has an unknown source = %s; it plays its songs", s.name.c_str(), s.source.c_str());
-        }
-        s.streaming = s.src.media != 0 || !s.src.url.empty();
         if (!s.streaming) scan_music(s.dir, s.files);
     }
     g_extras = std::move(found);
@@ -3644,10 +3712,22 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_watch_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
+    // Separate stations: the sources turned on for Custom that become stations of their own (apps and links; Plex and
+    // Subsonic stay on Custom in this test version).
+    const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
+    std::vector<AutoSource> autos;
+    if (separate)
+        for (size_t k = 0; k < stations.size(); ++k) {
+            const fm::Station& st = stations[k];
+            const bool server = st.url.rfind("plex:", 0) == 0 || st.url.rfind("subsonic:", 0) == 0;
+            if (st.media || st.youtube || (!st.url.empty() && !server)) autos.push_back({st, (int)k});
+        }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
     bool x_media[4] = {};   // a station of your own uses this app (1 Spotify, 2 Apple Music, 3 TIDAL)
-    if (g_cfg.wheel_mode && g_cfg.game_sound) {   // PROTOTYPE (multi-native, chunks A and C): the stations of your own
-        find_extra_stations(dir);
+    if (!separate && g_cfg.wheel_mode && g_cfg.game_sound)
+        logf("stations: separate_stations=0: Custom holds all your sources (as always); stations\\ folders are not on the wheel");
+    if (separate) {   // PROTOTYPE (multi-native, chunks A and C): the stations of your own
+        find_extra_stations(dir, autos);
         std::vector<uint32_t> hashes;
         std::vector<std::pair<uint32_t, std::string>> names;
         std::vector<std::wstring> logos(1);
@@ -3665,8 +3745,15 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 g_xeng[i]->set_radio_clock(g_cfg.radio_clock);
                 if (s.src.media) { x_media[s.src.media] = true; g_xeng[i]->request_media(); }
                 if (s.src.youtube) {   // its songs come from the YouTube reader (yt_start below)
-                    yt_urls.push_back(s.src.url);
-                    yt_station.push_back(-int(i) - 1);
+                    // A link of Custom's that is taken off it: its list goes to this station instead (read once).
+                    bool moved = false;
+                    if (s.custom_index >= 0 && g_has_local)
+                        for (int& to : yt_station)
+                            if (to == s.custom_index) { to = -int(i) - 1; moved = true; break; }
+                    if (!moved) {
+                        yt_urls.push_back(s.src.url);
+                        yt_station.push_back(-int(i) - 1);
+                    }
                 }
                 fm::real_station_set_feed(int(i) + 1, int(i) + 1);
             }
@@ -3679,15 +3766,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 logf("stations: your station %zu: \"%s\" (id %d, %08X): %zu song(s)%s, %s", i + 1, s.name.c_str(), s.id, s.hash,
                      songs, songs ? "" : " (plays Custom's music)", s.logo.empty() ? "Custom's logo" : "its own logo");
         }
-        if (g_extras.empty()) logf("stations: no station folders in %s\\stations", narrow(dir).c_str());
-        // Every source its own station: with stations of your own, Custom plays only your music folder (its other
-        // sources are taken off it; they come back with no station folders).
-        if (!g_extras.empty() && g_has_local) {
+        if (g_extras.empty()) logf("stations: no stations of your own (no sources besides music\\, no folders in stations\\)");
+        // Every source its own station: a source that has its station is taken off Custom (it comes back with the
+        // switch off). Custom without songs in music\ keeps them (it would have nothing to play).
+        if (g_has_local) {
             int off = 0;
-            for (int k = 1; k < (int)g_engine.station_count(); ++k) { g_engine.set_station_off(k, true); ++off; }
-            if (off) logf("stations: Custom plays only your music folder now (%d other source(s) taken off it; make station folders for them)", off);
+            for (const auto& s : g_extras)
+                if (s.custom_index > 0) { g_engine.set_station_off(s.custom_index, true); ++off; }
+            if (off) logf("stations: %d source(s) moved from Custom to stations of their own; Custom plays your music folder", off);
         } else if (!g_extras.empty()) {
-            logf("stations: Custom has no songs in music\\, so it keeps its other sources");
+            logf("stations: Custom has no songs in music\\, so it keeps its other sources too");
         }
         fm::wheel_set_extra_stations((int)hashes.size(), hashes.data());
         fm::text_hook_set_station_names(std::move(names));
