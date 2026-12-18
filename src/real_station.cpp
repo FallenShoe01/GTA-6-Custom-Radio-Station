@@ -495,11 +495,28 @@ void* __fastcall d_bag_check(void* station, uint8_t* track)
 // ---- track start: the fallback watch, and Custom's sound when it plays The Vault's track ---------------
 using TrackStartFn = uint64_t(__fastcall*)(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 TrackStartFn o_track_start = nullptr;
+// Separate stations (many stations of yours on the wheel): scrolling back and forth over a station tunes it in again
+// and again (2 to 4 track starts each time), which looked like a loop to the old watch. Then only the station your
+// car is tuned to counts, a loop takes 20 track starts within 3 s, and each step starts the count afresh.
+std::atomic<bool> g_many{false};
+std::atomic<int> g_tuned{-1};
 bool start_burst(int s)   // 8 track starts of one station within 3 s (a tune-in normally makes 2 to 4)
 {
     static uint64_t t[kStations][8];
     static int n[kStations] = {};
     const uint64_t now = GetTickCount64();
+    if (g_many.load(std::memory_order_relaxed)) {
+        constexpr int kLoop = 20;
+        static uint64_t tm[kStations][kLoop];
+        static int nm[kStations] = {};
+        if (s != g_tuned.load(std::memory_order_relaxed)) return false;
+        const int i = nm[s]++;
+        const uint64_t old = tm[s][i % kLoop];
+        tm[s][i % kLoop] = now;
+        if (i < kLoop - 1 || now - old >= 3000) return false;
+        for (int k = 0; k < kStations; ++k) nm[k] = 0;   // one burst, one step
+        return true;
+    }
     const int i = n[s]++;
     const uint64_t old = t[s][i & 7];
     t[s][i & 7] = now;
@@ -510,7 +527,9 @@ uint64_t __fastcall d_track_start(void* player, uint64_t a2, uint64_t a3, uint64
 {
     const int s = station_of_player(static_cast<uint8_t*>(player));
     if (s >= 0) {
-        if (start_burst(s)) back_one_step(s ? "8 track starts of one of your stations within 3 s" : "8 Custom track starts within 3 s");
+        if (start_burst(s))
+            back_one_step(g_many.load(std::memory_order_relaxed) ? "20 track starts of the station you're tuned to within 3 s"
+                          : s ? "8 track starts of one of your stations within 3 s" : "8 Custom track starts within 3 s");
         if (uint32_t(a2) == kVaultSoundId && g_step.load() < 2) a2 = kIds[s].sound;   // The Vault's track: the station's sound
         static int logs[kStations] = {};
         if (logs[s]++ < 6) g_log("native radio: %s's track starts (sound %08X)", kStationName[s], uint32_t(a2));
@@ -750,6 +769,9 @@ bool hook(uintptr_t rva, void* detour, void** orig, const char* name)
 
 std::atomic<bool> g_gave_up{false};
 bool real_station_gave_up() { return g_gave_up.load(); }
+
+void real_station_set_many(bool many) { g_many.store(many); }
+void real_station_set_tuned(int station) { g_tuned.store(station, std::memory_order_relaxed); }
 
 void real_station_set_feed(int station, int feed)
 {

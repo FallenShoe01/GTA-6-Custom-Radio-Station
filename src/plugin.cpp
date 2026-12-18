@@ -3052,6 +3052,14 @@ void VISE_CALL on_tick(void*, double dt)
                 }
             }
             const bool radio_off = !on;
+            {   // the loop watch (Separate stations) counts only the station tuned here
+                int tuned = -1;
+                if (on && h_game == fm::kCustomHash) tuned = 0;
+                else if (on)
+                    for (size_t i = 0; i < g_extras.size(); ++i)
+                        if (h_game == g_extras[i].hash) { tuned = int(i) + 1; break; }
+                fm::real_station_set_tuned(tuned);
+            }
             // Chunk B: one of your stations (with its own music) tuned here: the controls follow it.
             {
                 int cur = -1;
@@ -3117,7 +3125,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     g_custom_live = selected && in_vehicle;
-    if (!in_vehicle) { g_x_live = false; g_cur_x = -1; }
+    if (!in_vehicle) { g_x_live = false; g_cur_x = -1; fm::real_station_set_tuned(-1); }
     else if (!g_rename_notes.empty()) {   // a folder rename that failed at startup: told once you're in a car
         std::string all;
         for (const auto& n : g_rename_notes) all += (all.empty() ? "" : "\n") + n;
@@ -4054,6 +4062,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!separate && g_cfg.wheel_mode && g_cfg.game_sound)
         logf("stations: separate_stations=0: Custom holds all your sources (as always); stations\\ folders are not on the wheel");
     g_started_separate = separate;
+    fm::real_station_set_many(separate);
     if (separate) {   // PROTOTYPE (multi-native, chunks A and C): the stations of your own
         find_extra_stations(dir, autos);
         std::vector<uint32_t> hashes;

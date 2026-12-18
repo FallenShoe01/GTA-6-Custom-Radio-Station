@@ -15,5 +15,9 @@ void real_station_tick();
 // PROTOTYPE (multi-native, step 2): native station `station` plays music buffer `feed` (game_audio). The second station
 // plays Custom's buffer until the plugin gives it its own music.
 void real_station_set_feed(int station, int feed);
+// PROTOTYPE (multi-native): Separate stations is on (many stations of yours on the wheel): the loop watch then counts
+// only the station your car is tuned to (set_tuned: 0 = Custom, 1.. = yours, -1 = none) and needs 20 starts in 3 s.
+void real_station_set_many(bool many);
+void real_station_set_tuned(int station);
 
 } // namespace fm
