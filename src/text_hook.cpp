@@ -43,11 +43,13 @@ bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
 int g_active = 0;                         // which name buffer the fake object points at
 
-constexpr size_t kMemSize = 0x28000;
-// PROTOTYPE (multi-native): the names of the stations of your own: text objects at +0x3000 + 0x10 * i (up to +0x3100),
-// their two text buffers at +0x20000 + 0x800 * i (+0x400 for the second); label i is the station's hash.
-constexpr int kMaxNames = 16;
-constexpr size_t name_buf(int i, int which) { return 0x20000 + 0x800 * size_t(i) + 0x400 * size_t(which); }
+constexpr size_t kMemSize = 0x49000;
+// PROTOTYPE (multi-native): the names of the stations of your own (up to 41, as many as the wheel takes): text objects at
+// +0x3000 + 0x10 * i (up to +0x3290), their two text buffers at +0x34000 + 0x800 * i (+0x400 for the second); label i is
+// the station's hash.
+constexpr int kMaxNames = 41;
+constexpr size_t kNameBufBase = 0x34000;
+constexpr size_t name_buf(int i, int which) { return kNameBufBase + 0x800 * size_t(i) + 0x400 * size_t(which); }
 std::vector<std::pair<uint32_t, std::string>> g_pending_names;
 uint32_t g_name_label[kMaxNames] = {};
 int g_name_active[kMaxNames] = {};   // which of its two buffers a name's object points at (name_buf)
@@ -63,13 +65,14 @@ struct SongText {
     int active;
     std::atomic<uint32_t> label;
 };
-// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..8 of your own: objects
-// at +0x3200 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400): with 17
-// stations up to +0x19000, below the name buffers.
-constexpr int kSongStations = 17;
-static_assert(0x8000 + 0x800 * (2 * kSongStations) <= 0x20000, "song buffers below the name buffers");
-static_assert(0x3200 + 0x10 * (2 * kSongStations) <= 0x4000 && 0x3000 + 0x10 * kMaxNames <= 0x3200, "text objects apart");
-static_assert(0x20000 + 0x800 * kMaxNames <= kMemSize, "name buffers inside the block");
+// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..41 of your own: objects
+// at +0x3400 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400): with 42
+// stations up to +0x32000, below the name buffers.
+constexpr int kSongStations = 42;
+constexpr size_t kSongObjBase = 0x3400;
+static_assert(0x8000 + 0x800 * (2 * kSongStations) <= kNameBufBase, "song buffers below the name buffers");
+static_assert(kSongObjBase + 0x10 * (2 * kSongStations) <= 0x4000 && 0x3000 + 0x10 * kMaxNames <= kSongObjBase, "text objects apart");
+static_assert(kNameBufBase + 0x800 * kMaxNames <= kMemSize, "name buffers inside the block");
 SongText g_song[kSongStations][2] = {{{0x20, {0x2000, 0x2400}, 0, {0}}, {0x30, {0x2800, 0x2C00}, 0, {0}}}};
 std::atomic<bool> g_song_ready{false};
 uint32_t g_song_n[kSongStations] = {};
@@ -78,7 +81,7 @@ void song_layout()
     for (int st = 1; st < kSongStations; ++st)
         for (int w = 0; w < 2; ++w) {
             const size_t k = size_t(2 * st + w);
-            g_song[st][w].obj = 0x3200 + 0x10 * k;
+            g_song[st][w].obj = kSongObjBase + 0x10 * k;
             g_song[st][w].buf[0] = 0x8000 + 0x800 * k;
             g_song[st][w].buf[1] = 0x8000 + 0x800 * k + 0x400;
         }

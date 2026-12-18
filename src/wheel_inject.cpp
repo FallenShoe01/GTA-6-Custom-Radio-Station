@@ -379,7 +379,7 @@ bool station_on_wheel(uintptr_t st)
 {
     if (!g_obj || !st) return false;
     const uint32_t wheel = rd32(g_obj + O_WHEEL);
-    if (wheel == 0 || wheel > 64) return false;
+    if (wheel == 0 || wheel > kWheelWindow) return false;
     for (uint32_t i = 0; i < wheel; ++i)
         if ((uintptr_t)rq(g_obj + O_LIST + 8ull * i) == st) return true;
     return false;
@@ -396,7 +396,7 @@ bool inject_extra(LogFn L, int i)
         g_xbuilt[i] = true;
     }
     const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
-    if (count < 100 || count > 250 || wheel < 10 || wheel > 60) {
+    if (count < 100 || count > 250 || wheel < 10 || wheel > kWheelWindow) {
         L("wheel: unexpected count/wheel (%u/%u), not adding station %d", count, wheel, i);
         return false;
     }
@@ -520,7 +520,7 @@ bool wheel_custom_on_wheel()
 {
     if (!g_obj || !g_built) return false;
     const uint32_t wheel = rd32(g_obj + O_WHEEL);
-    if (wheel == 0 || wheel > 64) return false;
+    if (wheel == 0 || wheel > kWheelWindow) return false;
     for (uint32_t i = 0; i < wheel; ++i)
         if ((uintptr_t)rq(g_obj + O_LIST + 8ull * i) == (uintptr_t)g_clone) return true;
     return false;
@@ -538,7 +538,7 @@ bool wheel_inject(LogFn L)
 
     const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
     L("wheel: obj %llx count %u wheel %u", (unsigned long long)g_obj, count, wheel);
-    if (count < 100 || count > 250 || wheel < 10 || wheel > 40) {
+    if (count < 100 || count > 250 || wheel < 10 || wheel > kWheelWindow) {
         L("wheel: unexpected count/wheel, not touching anything");
         return false;
     }
