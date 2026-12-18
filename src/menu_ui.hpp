@@ -17,6 +17,8 @@ struct Actions {
     std::function<std::vector<std::pair<std::string,std::string>>()> local_files; // relative path, file name
     std::function<LocalMove(const std::string&)> prepare_local_move;
     std::function<std::vector<std::pair<std::string, std::string>>()> links; // URL, label
+    std::function<std::vector<std::pair<std::string, std::string>>()> stations; // details, station name (Stations page)
+    std::function<std::string()> stations_folder;                              // opens the stations folder
     std::function<std::string(const std::string &)> remove, link_status, retry;
     std::function<AudioPath()> audio;
     std::function<bool()> spotify_capture_failed, apple_capture_failed, xbox_prompts;

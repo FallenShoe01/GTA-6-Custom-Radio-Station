@@ -287,6 +287,8 @@ bool Menu::show_field(const Field &f, Tier tier) const {
             && !opened_without_spotify_capture;
     }
     if (f.key == "hide_uninstalled") return get("spotify") == "1" || get("tidal") == "1";
+    // Stations of their own play through the game's speakers, on the wheel.
+    if (f.key == "separate_stations") return get("game_sound") == "1" && upper(get("mode")) == "WHEEL";
     if (f.key == "apple_music_player" || f.key == "apple_music_launch" || f.key == "apple_music_boost") {
         if (get("apple_music") != "1") return false;
         if (f.key == "apple_music_launch") return upper(get("apple_music_player")) != "BROWSER";

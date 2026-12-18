@@ -147,6 +147,7 @@ void NativePane::open(const Actions& a){
 }
 void NativePane::cancel(){
     files.cancel(); links.cancel();
+    station_list=false;
     page=Page::root;focus_id.clear();return_id.clear();
     ++edit_token;
     menu.spec=nullptr;
@@ -159,7 +160,7 @@ void NativePane::cancel(){
 void NativePane::close(){
     menu.close();
     cancel();
-    files.load({});links.load({});
+    files.load({});links.load({});stations.load({});
     rows.clear();
     current_tab=-1;
 }
@@ -199,6 +200,7 @@ void NativePane::refresh(){
         bool modified=false;
         if(t==sources_tab){
             add(t,"Library","files.open","Local Files","Browse your songs, open the music folder or remove a song from your library.",NativeRow::action,0,1,true);
+            add(t,"Library","stations.open","Stations","See the stations on your radio wheel: Custom and the stations of your own.\n\nTurn on Separate stations below to give every source its own station.",NativeRow::action,0,1,true);
             add(t,"Library","links.open","YouTube Links","Add or remove YouTube and YouTube Music links, or retry a failed link.\n\n"+youtube_access,NativeRow::action,0,1,true);
         }
         for(const auto f:pages[t]){
@@ -265,6 +267,10 @@ void NativePane::refresh(){
                     paragraph("Turn on Apple Music in Sources.");
                 else if(key.starts_with("apple_music_") && upper(value("apple_music_player"))=="BROWSER")
                     paragraph("Set Player to Automatic, Desktop app or App window.");
+                else if(key=="separate_stations")
+                    paragraph(value("game_sound")!="1"
+                        ?"Needs music through the game's speakers: set game_sound=1 in radio.ini and restart the game."
+                        :"Needs the radio wheel mode: set mode=wheel in radio.ini.");
                 else if(key=="key_toggle" || key=="pad_toggle")
                     paragraph("Custom Radio already plays when the car radio is off.");
                 else if(menu.audio_path()!=AudioPath::game)
@@ -365,7 +371,7 @@ void NativePane::navigate(Page next,std::string focus){
 void NativePane::back(){
     if(page==Page::remove){files.cancel();links.cancel();navigate(Page::item,"item.remove");}
     else if(page==Page::item){
-        auto& lib=youtube?links:files;
+        auto& lib=lib_now();
         navigate(Page::library,"entry."+std::to_string(lib.index));
     }else{
         auto id=return_id;
@@ -406,8 +412,9 @@ void NativePane::restore(const Field* f,std::string from){
         (f?"Default restored.":"Defaults restored for this tab.");
 }
 void NativePane::load_library(){
-    auto& lib=youtube?links:files;
+    auto& lib=lib_now();
     lib.cancel();
+    if(station_list){if(menu.act.stations)lib.load(menu.act.stations());status.clear();status_due=0;return;}
     if(youtube && menu.act.links)lib.load(menu.act.links());
     if(!youtube && menu.act.local_files)lib.load(menu.act.local_files());
     status.clear();status_due=0;
@@ -416,6 +423,23 @@ void NativePane::load_library(){
 static constexpr int library_window=128;
 void NativePane::context_rows(){
     if(page==Page::value){draft_rows();return;}
+    if(station_list){   // Stations: a list to look at (D1); settings per station come later
+        const std::string title="Stations";
+        if(page==Page::library){
+            action(title,"stations.folder","Open stations folder","Each folder in it is a station of its own: put songs and a logo.png in it.\n\nNew folders appear after a restart.");
+            action(title,"refresh","Refresh list","Show the stations again.");
+            const int total=int(stations.items.size());
+            for(int i=0;i<total && i<library_window;++i){
+                const auto& [key,name]=stations.items[i];
+                action(title,"entry."+std::to_string(i),name,key);
+            }
+            return;
+        }
+        if(stations.items.empty())return;
+        const auto& [key,name]=stations.items[stations.index];
+        action(title,"list","Return to list",name+"\n\n"+key);
+        return;
+    }
     auto& lib=youtube?links:files;
     const std::string title=youtube?"YouTube links":"Local files";
     if(page==Page::library){
@@ -453,9 +477,18 @@ void NativePane::context_rows(){
     }
 }
 void NativePane::library_event(const std::string& id){
-    auto& lib=youtube?links:files;
+    auto& lib=lib_now();
     auto& a=menu.act;
     if(id=="list" || id=="no"){back();return;}
+    if(station_list){
+        if(id=="stations.folder" && a.stations_folder)menu.message=a.stations_folder();
+        if(id=="refresh"){menu.message="List refreshed.";load_library();navigate(Page::library,id);}
+        if(id.starts_with("entry.")){
+            lib.index=std::stoi(id.substr(6));
+            navigate(Page::item,"list");
+        }
+        return;
+    }
     if(id=="files.folder" && a.folder)menu.message=a.folder();
     if(id=="refresh" || id=="links.add"){
         if(id=="links.add" && a.add)menu.message=a.add();
@@ -655,7 +688,10 @@ bool NativePane::apply(unsigned ix,int value,uint32_t token){
 
     if(page==Page::value)draft_event(id,value);
     else if(page!=Page::root)library_event(id);
-    else if(id=="files.open" || id=="links.open"){
+    else if(id=="stations.open"){
+        cancel();return_id=id;youtube=false;station_list=true;
+        load_library();navigate(Page::library,"stations.folder");
+    }else if(id=="files.open" || id=="links.open"){
         cancel();return_id=id;youtube=id=="links.open";
         load_library();navigate(Page::library,youtube?"links.add":"files.folder");
     }else if(f && menu.loaded && menu.show_field(*f,f->tier)){

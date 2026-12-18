@@ -1674,6 +1674,7 @@ struct AutoSource {
     int custom_index = -1;
 };
 std::vector<ExtraStation> g_extras;
+bool g_started_separate = false;   // Separate stations was on when the game started (it takes effect then)
 std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
 std::thread g_xwatch[fm::kMaxExtraStations];   // a local station's folder watch (new songs while the game runs)
 // Chunk B: the station of your own tuned in the car you sit in (its index, -1 = none / Custom / a game station): the
@@ -1944,7 +1945,7 @@ bool file_ready(const std::wstring& p)
 std::atomic<bool> g_local_songs{false};   // the music folder has songs (set by watch_music)
 bool g_has_local = false;                 // Custom has a Local Music source
 
-void watch_music(std::wstring dir, std::vector<std::wstring> known, fm::RadioEngine* eng)
+void watch_folder(std::wstring dir, std::vector<std::wstring> known, fm::RadioEngine* eng)
 {
     HANDLE ch = FindFirstChangeNotificationW(dir.c_str(), TRUE,
                                              FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
@@ -1986,6 +1987,8 @@ void watch_music(std::wstring dir, std::vector<std::wstring> known, fm::RadioEng
     }
     FindCloseChangeNotification(ch);
 }
+// Custom's music folder.
+void watch_music(std::wstring dir, std::vector<std::wstring> known) { watch_folder(std::move(dir), std::move(known), &g_engine); }
 
 // "RB + A", "D-pad Left", ... for the controls box.
 // Which names the screen uses: the setting, or the controller in use (a PlayStation controller read
@@ -2418,6 +2421,38 @@ void announce()
 int g_game_w = 0, g_game_h = 0;   // the game's output size (0 = unknown)
 
 #include "menu_spotify_live.inc"
+// The menu's Stations page: Custom, then the stations of your own (as found when the game started).
+static std::vector<std::pair<std::string, std::string>> menu_stations()
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
+    std::string custom = separate ? "Plays your music folder." : "Plays all your sources; the source button switches between them.";
+    if (!g_cfg.game_sound) custom += "\n\nStations of your own need music through the game's speakers (game_sound=1).";
+    else if (!g_started_separate) custom += "\n\nSeparate stations is off" + std::string(separate ? " until you restart the game." : ".");
+    else if (!separate) custom += "\n\nSeparate stations turns off when you restart the game.";
+    out.emplace_back(custom, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name);
+    for (size_t i = 0; i < g_extras.size(); ++i) {
+        const ExtraStation& s = g_extras[i];
+        std::string what;
+        if (s.src.media == 1) what = "Plays Spotify.";
+        else if (s.src.media == 2) what = "Plays Apple Music.";
+        else if (s.src.media == 3) what = "Plays TIDAL.";
+        else if (s.src.youtube) what = "Plays a YouTube link:\n" + s.src.url;
+        else if (!s.src.url.empty()) what = "Plays a stream:\n" + s.src.url;
+        else if (g_xeng[i]) what = "Plays the songs in its folder.";
+        else what = "No songs in its folder yet: plays Custom's music. Add songs and restart the game.";
+        const size_t cut = s.dir.find_last_of(L"\\/");
+        const std::wstring folder = cut == std::wstring::npos ? s.dir : s.dir.substr(cut + 1);
+        what += "\n\nFolder: stations\\" + narrow(folder) + "\nNumber: " + std::to_string(s.id);
+        what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in its folder)" : "\nLogo: its own";
+        if (s.is_auto) what += "\nMade for you from a source you turned on.";
+        out.emplace_back(what, s.name);
+    }
+    if (g_started_separate && g_extras.empty())
+        out.emplace_back("Turn on Spotify, Apple Music or TIDAL, add a YouTube link, or make a folder in the stations folder, "
+                         "then restart the game.", "No stations of your own yet");
+    return out;
+}
 #include "menu_integration.inc"
 
 // The Custom Radio Settings page is served on the script tick. VISE 0.6 runs script ticks only while the
@@ -3749,7 +3784,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     {   // Watch the music folder for new songs (also when it's empty: then Local Music appears with them)
         CreateDirectoryW((dir + L"\\music").c_str(), nullptr);
         g_watch_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        g_watch = std::thread(watch_music, dir + L"\\music", files, &g_engine);
+        g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
     // Separate stations: the sources turned on for Custom that become stations of their own (apps and links; Plex and
     // Subsonic stay on Custom in this test version).
@@ -3765,6 +3800,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     bool x_media[4] = {};   // a station of your own uses this app (1 Spotify, 2 Apple Music, 3 TIDAL)
     if (!separate && g_cfg.wheel_mode && g_cfg.game_sound)
         logf("stations: separate_stations=0: Custom holds all your sources (as always); stations\\ folders are not on the wheel");
+    g_started_separate = separate;
     if (separate) {   // PROTOTYPE (multi-native, chunks A and C): the stations of your own
         find_extra_stations(dir, autos);
         std::vector<uint32_t> hashes;
@@ -3798,7 +3834,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 fm::real_station_set_feed(int(i) + 1, int(i) + 1);
                 // Songs added to (or taken from) its folder while the game runs (chunk B).
                 if (!s.streaming && songs)
-                    g_xwatch[i] = std::thread(watch_music, s.dir, known, g_xeng[i].get());
+                    g_xwatch[i] = std::thread(watch_folder, s.dir, known, g_xeng[i].get());
             }
             const char* what = s.src.media == 1 ? "Spotify" : s.src.media == 2 ? "Apple Music" : s.src.media == 3 ? "TIDAL"
                              : s.src.youtube ? "a YouTube link" : !s.src.url.empty() ? "a stream link" : nullptr;

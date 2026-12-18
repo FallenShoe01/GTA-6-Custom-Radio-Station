@@ -43,12 +43,14 @@ private:
         LocalMove move;
         void cancel(){move={};}
         void load(Entries entries);
-    } files,links;
+    } files,links,stations;
     std::vector<NativeRow> rows;
     std::array<std::vector<const Field*>,6> pages;
     enum class Page { root, library, item, remove, value };
     Page page=Page::root;
     bool youtube=false;
+    bool station_list=false;   // the Stations page (read-only list of your stations)
+    Library& lib_now(){return station_list?stations:youtube?links:files;}
     std::string return_id,focus_id;
     unsigned roots=0;
     void navigate(Page,std::string focus={});

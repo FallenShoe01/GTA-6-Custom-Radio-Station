@@ -290,6 +290,13 @@ void setup_radio_menu() {
     };
     a.paste = clipboard_text;
     a.local_files=[] {return menu_local_files(g_dir);};
+    a.stations=[] {return menu_stations();};
+    a.stations_folder=[]() -> std::string {
+        const auto folder=g_dir+L"\\stations";
+        CreateDirectoryW(folder.c_str(),nullptr);
+        auto result=ShellExecuteW(nullptr,L"open",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+        return (INT_PTR)result>32?"Opened your stations folder.":"Could not open the stations folder.";
+    };
     a.prepare_local_move=[](const std::string &path) {return prepare_local_move(g_dir,path);};
     a.folder = []() -> std::string {
         auto folder = g_dir + L"\\music";
