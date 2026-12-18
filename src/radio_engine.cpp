@@ -802,7 +802,14 @@ void RadioEngine::stop()
     if (thread_.joinable()) thread_.join();
 }
 
-void RadioEngine::set_playing(bool p) { playing_ = p; }
+namespace { std::atomic<int> g_media_owner{0}; }
+void engine_set_media_owner(int feed) { g_media_owner = feed; }
+
+void RadioEngine::set_playing(bool p)
+{
+    playing_ = p;
+    if (p && is_spotify(station_.load())) g_media_owner = feed_;   // this engine plays an app now: it steers the apps
+}
 
 int RadioEngine::add_station(Station s)
 {
@@ -1089,14 +1096,16 @@ void RadioEngine::worker()
         // One slow frame (the game loading a part of the map) is not the game stopping: switching the feed off and on
         // for it made every stream take its place again, heard as the song jumping back and forth.
         const bool play = requested && playing_ && GetTickCount64() - hb_ms_.load() <= kAppHitchMs;
-        // The streaming apps are shared: only Custom's engine steers them (PROTOTYPE multi-native: others play files).
-        if (feed_ == 0) {
+        // The streaming apps are shared: one engine steers them (PROTOTYPE multi-native, see engine_set_media_owner).
+        const bool media_owner = g_media_owner.load() == feed_;
+        if (spot && !media_owner) { Sleep(50); continue; }   // another station's engine has the apps now
+        if (media_owner) {
         if (!play) spotify_set_playing(false);
         spotify_set_active(requested ? media : 0);
         if (play) spotify_set_playing(true);
         }
         if (media != spot_media) { spot_media = media; spot_song = 0; }   // coming back shows its song again
-        if (!spot && feed_ == 0) spotcap_set(false, 0.0f);
+        if (!spot && media_owner) spotcap_set(false, 0.0f);
         if (spot) {
             if (st != order_station) {
                 remember();
@@ -1115,6 +1124,7 @@ void RadioEngine::worker()
             const SpotifyState sp = spotify_state();
             const bool feed = play && game_feed_.load() && (media == 1 || media == 2 || media == 3) && sp.target == media &&
                               sp.found && sp.desktop_app;
+            spotcap_set_feed(feed_);   // the recording goes into this engine's station
             spotcap_set(feed, v, media);
             spotify_set_volume(feed && !spotcap_failed(media) ? kSpotifyQuietVolume : std::min(1.0f, v * gain_.load()));
             const char* app = media == 2 ? "Apple Music" : media == 3 ? "TIDAL" : "Spotify";

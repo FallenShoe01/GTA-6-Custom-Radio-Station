@@ -37,6 +37,7 @@ std::atomic<int> g_target{1};
 std::atomic<bool> g_ok[4]{{false}, {false}, {false}, {false}};
 std::atomic<bool> g_failed[4]{{false}, {false}, {false}, {false}};
 std::atomic<float> g_gain{1.0f};
+std::atomic<int> g_cap_feed{0};   // PROTOTYPE (multi-native): the station buffer the recording goes into
 std::atomic<float> g_boost{1.0f};         // Spotify extra loudness on top of automatic level (1 = none)
 std::atomic<float> g_apple_boost{1.0f};   // Apple Music extra loudness on top of automatic level (1 = none)
 std::thread g_thread;
@@ -275,7 +276,7 @@ void run_linux_bridge()
             const size_t n = std::min({(size_t)(end - read), (size_t)kBridgeFrames - at, in.size() / 2});
             memcpy(in.data(), s->ring + at * 2, n * 2 * sizeof(float));
             level.apply(in.data(), n, pcm.data());
-            game_feed_push(pcm.data(), n, 48000, g_gain.load());
+            game_feed_push(pcm.data(), n, 48000, g_gain.load(), g_cap_feed.load());
             read += n;
         }
     }
@@ -434,7 +435,7 @@ void run()
                 }
             }
             cap->ReleaseBuffer(frames);
-            if (frames) game_feed_push(pcm.data(), frames, 48000, g_gain.load());
+            if (frames) game_feed_push(pcm.data(), frames, 48000, g_gain.load(), g_cap_feed.load());
         }
         if (client && pkt == 0) {
             // Spotify closed? Its process is gone: start over.
@@ -466,6 +467,8 @@ void spotcap_stop()
     if (!g_run.exchange(false)) return;
     if (g_thread.joinable()) g_thread.join();
 }
+
+void spotcap_set_feed(int feed) { g_cap_feed = feed; }
 
 void spotcap_set(bool on, float gain, int target)
 {

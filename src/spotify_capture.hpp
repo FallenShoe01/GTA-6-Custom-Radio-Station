@@ -16,6 +16,8 @@ void spotcap_stop();
 // on: record the target app into the game feed now; gain: Custom's volume factor (0..1);
 // target: 1 = Spotify, 2 = Apple Music, 3 = TIDAL.
 void spotcap_set(bool on, float gain, int target = 1);
+// PROTOTYPE (multi-native): the native station buffer the recording goes into (game_audio; 0 = Custom's).
+void spotcap_set_feed(int feed);
 // True once a recording of the target app works (false: not available, app plays directly instead).
 bool spotcap_ok(int target = 1);
 // Extra loudness for Spotify / Apple Music through the game, in dB.

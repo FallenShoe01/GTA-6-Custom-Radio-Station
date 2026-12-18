@@ -21,6 +21,11 @@ namespace fm {
 
 using LogFn = void (*)(const char* fmt, ...);
 
+// PROTOTYPE (multi-native, chunk C): the streaming apps (Spotify, Apple Music, TIDAL) and their recording are steered by
+// one engine at a time: the one feeding this buffer (0 = Custom's, the default). An engine with an app source takes
+// over when it starts playing. -1 = none yet.
+void engine_set_media_owner(int feed);
+
 struct Station {
     std::wstring name;   // shown in the log
     std::string  url;    // empty = local music station

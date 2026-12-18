@@ -1658,6 +1658,10 @@ struct ExtraStation {
     uint32_t hash = 0;
     std::wstring logo;       // logo.png / .jpg in its folder, or empty (Custom's picture)
     std::vector<std::wstring> files;
+    // Chunk C: station.ini source = local (default) / spotify / apple / tidal / youtube (+ link = ...) / a link.
+    std::string source, link;
+    fm::Station src;         // what its engine plays
+    bool streaming = false;  // an app or a link instead of its folder's songs
 };
 std::vector<ExtraStation> g_extras;
 std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
@@ -1698,6 +1702,11 @@ void find_extra_stations(const std::wstring& dir)
             s.name = narrow(buf);
             if (s.name.empty()) s.name = narrow(n);
             s.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
+            wchar_t src[1024] = {}, link[1024] = {};
+            GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
+            GetPrivateProfileStringW(L"station", L"link", L"", link, 1024, ini.c_str());
+            s.source = narrow(src);
+            s.link = narrow(link);
             found.push_back(std::move(s));
         } while (FindNextFileW(h, &fd));
         FindClose(h);
@@ -1728,7 +1737,28 @@ void find_extra_stations(const std::wstring& dir)
             const std::wstring p = s.dir + L"\\" + f;
             if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) { s.logo = p; break; }
         }
-        scan_music(s.dir, s.files);
+        // What it plays: its songs, or a streaming app / link.
+        std::string kind;
+        for (char c : s.source) if (c != ' ' && c != '\t') kind += (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
+        s.src.name = widen(s.name);
+        auto has = [](const std::string& u, const char* what) { return u.find(what) != std::string::npos; };
+        if (kind == "spotify") s.src.media = 1;
+        else if (kind == "apple" || kind == "applemusic") s.src.media = 2;
+        else if (kind == "tidal") s.src.media = 3;
+        else if (kind == "youtube") {
+            if (s.link.empty()) logf("stations: %s says source = youtube but has no link = ...; it plays its songs", s.name.c_str());
+            else { s.src.url = s.link; s.src.youtube = true; }
+        } else if (kind.rfind("http://", 0) == 0 || kind.rfind("https://", 0) == 0) {
+            std::string url = s.source;
+            while (!url.empty() && (url.front() == ' ' || url.front() == '\t')) url.erase(url.begin());
+            while (!url.empty() && (url.back() == ' ' || url.back() == '\t')) url.pop_back();
+            s.src.url = url;
+            s.src.youtube = has(kind, "youtube.com/") || has(kind, "youtu.be/");
+        } else if (!kind.empty() && kind != "local") {
+            logf("stations: %s has an unknown source = %s; it plays its songs", s.name.c_str(), s.source.c_str());
+        }
+        s.streaming = s.src.media != 0 || !s.src.url.empty();
+        if (!s.streaming) scan_music(s.dir, s.files);
     }
     g_extras = std::move(found);
 }
@@ -2350,8 +2380,11 @@ void VISE_CALL on_tick(void*, double dt)
     if (!g_engine_started) return;
     g_last_tick_ms = GetTickCount64();
     g_engine.heartbeat();
-    for (auto& e : g_xeng)
-        if (e) e->heartbeat();
+    for (size_t i = 0; i < fm::kMaxExtraStations; ++i)
+        if (g_xeng[i]) {
+            g_xeng[i]->heartbeat();
+            if (i < g_extras.size() && g_extras[i].src.media) g_xeng[i]->request_media();   // its app: it is the source
+        }
     if (g_game_sound) fm::real_station_tick();
 
     const vise::game::NativeInvoker inv(g_host);
@@ -3609,7 +3642,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
-    if (g_cfg.wheel_mode && g_cfg.game_sound) {   // PROTOTYPE (multi-native, chunk A): the stations of your own
+    bool x_media[4] = {};   // a station of your own uses this app (1 Spotify, 2 Apple Music, 3 TIDAL)
+    if (g_cfg.wheel_mode && g_cfg.game_sound) {   // PROTOTYPE (multi-native, chunks A and C): the stations of your own
         find_extra_stations(dir);
         std::vector<uint32_t> hashes;
         std::vector<std::pair<uint32_t, std::string>> names;
@@ -3620,18 +3654,38 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             names.emplace_back(s.hash, s.name);
             logos.push_back(s.logo);
             const size_t songs = s.files.size();
-            if (songs) {
+            if (songs || s.streaming) {
                 g_xeng[i] = std::make_unique<fm::RadioEngine>();
                 g_xeng[i]->set_feed(int(i) + 1);
                 g_xeng[i]->set_game_feed(true);
-                g_xeng[i]->start(&logf, {fm::Station{widen(s.name), ""}}, std::move(s.files), g_cfg.shuffle, g_cfg.volume, 0);
+                g_xeng[i]->start(&logf, {s.src}, std::move(s.files), g_cfg.shuffle, g_cfg.volume, 0);
                 g_xeng[i]->set_radio_clock(g_cfg.radio_clock);
+                if (s.src.media) { x_media[s.src.media] = true; g_xeng[i]->request_media(); }
+                if (s.src.youtube) {   // its songs come from the YouTube reader (yt_start below)
+                    yt_urls.push_back(s.src.url);
+                    yt_station.push_back(-int(i) - 1);
+                }
                 fm::real_station_set_feed(int(i) + 1, int(i) + 1);
             }
-            logf("stations: your station %zu: \"%s\" (id %d, %08X): %zu song(s)%s, %s", i + 1, s.name.c_str(), s.id, s.hash, songs,
-                 songs ? "" : " (plays Custom's music)", s.logo.empty() ? "Custom's logo" : "its own logo");
+            const char* what = s.src.media == 1 ? "Spotify" : s.src.media == 2 ? "Apple Music" : s.src.media == 3 ? "TIDAL"
+                             : s.src.youtube ? "a YouTube link" : !s.src.url.empty() ? "a stream link" : nullptr;
+            if (what)
+                logf("stations: your station %zu: \"%s\" (id %d, %08X): plays %s, %s", i + 1, s.name.c_str(), s.id, s.hash, what,
+                     s.logo.empty() ? "Custom's logo" : "its own logo");
+            else
+                logf("stations: your station %zu: \"%s\" (id %d, %08X): %zu song(s)%s, %s", i + 1, s.name.c_str(), s.id, s.hash,
+                     songs, songs ? "" : " (plays Custom's music)", s.logo.empty() ? "Custom's logo" : "its own logo");
         }
         if (g_extras.empty()) logf("stations: no station folders in %s\\stations", narrow(dir).c_str());
+        // Every source its own station: with stations of your own, Custom plays only your music folder (its other
+        // sources are taken off it; they come back with no station folders).
+        if (!g_extras.empty() && g_has_local) {
+            int off = 0;
+            for (int k = 1; k < (int)g_engine.station_count(); ++k) { g_engine.set_station_off(k, true); ++off; }
+            if (off) logf("stations: Custom plays only your music folder now (%d other source(s) taken off it; make station folders for them)", off);
+        } else if (!g_extras.empty()) {
+            logf("stations: Custom has no songs in music\\, so it keeps its other sources");
+        }
         fm::wheel_set_extra_stations((int)hashes.size(), hashes.data());
         fm::text_hook_set_station_names(std::move(names));
         fm::custom_logo_set_station_logos(std::move(logos));
@@ -3645,7 +3699,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         sc.apple_player = g_cfg.apple_music_player;
         sc.apple_launch = g_cfg.apple_music_launch;
         sc.tidal_launch = g_cfg.tidal_launch;
-        fm::spotify_set_available(spotify_on, g_cfg.apple_music, tidal_on);
+        fm::spotify_set_available(spotify_on || x_media[1], g_cfg.apple_music || x_media[2], tidal_on || x_media[3]);
         fm::spotify_start(&logf, sc);
         fm::spotcap_set_boost_db(g_cfg.spotify_boost);
         fm::spotcap_set_apple_boost_db(g_cfg.apple_music_boost);
@@ -3653,7 +3707,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     }
     if (!yt_urls.empty()) {
         fm::yt_start(&logf, yt_config(), yt_urls, [yt_station](int i, std::vector<fm::YtTrack> t) {
-            if (i >= 0 && i < (int)yt_station.size()) g_engine.set_tracks(yt_station[i], std::move(t));
+            if (i < 0 || i >= (int)yt_station.size()) return;
+            const int to = yt_station[i];
+            if (to >= 0) g_engine.set_tracks(to, std::move(t));
+            else if (-to - 1 < fm::kMaxExtraStations && g_xeng[-to - 1]) g_xeng[-to - 1]->set_tracks(0, std::move(t));   // a station's
         });
     }
     if (plex.on()) {
