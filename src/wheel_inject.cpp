@@ -59,6 +59,10 @@ uint32_t g_xhash[kMaxExtraStations + 1] = {};
 uint64_t g_xlogo[kMaxExtraStations + 1] = {};
 int g_xn = 0;
 bool g_xown_labels = false;
+// Their genres (station.ini world_genre; "" = the general world_genre): the genre object each should carry (0 = none).
+std::string g_xgenre_name[kMaxExtraStations + 1];
+uint64_t g_xgenre_want[kMaxExtraStations + 1] = {};
+bool g_xgenre_resolved[kMaxExtraStations + 1] = {};
 // Long show: the station whose track list Custom takes instead of the template's (0 = the template's).
 // The Vault, Worldwide FM and On U each hold a single show of 50 min to 2 h, so with one of those lists
 // Custom's hidden track changes about once an hour instead of every few minutes (each change starts a new
@@ -173,6 +177,22 @@ void resolve_genre(LogFn L)
           name.c_str());
     else
         L("world mix: the game has no genre '%s' (see the list in radio.ini); Custom stays out of the mix",
+          name.c_str());
+}
+
+// A station of yours: the genre object for its world_genre (or the general one), 0 for none / any / unknown.
+void resolve_extra_genre(LogFn L, int i)
+{
+    g_xgenre_resolved[i] = true;
+    g_xgenre_want[i] = 0;
+    std::string name;
+    for (char ch : g_xgenre_name[i].empty() ? g_genre_name : g_xgenre_name[i])
+        name += (ch >= 'A' && ch <= 'Z') ? char(ch - 'A' + 'a') : ch;
+    if (name.empty() || name == "none" || name == "off" || name == "0" || name == "any") return;
+    const uint64_t from = known_genre();
+    if (from) g_xgenre_want[i] = find_genre(from, world_genre_hash(name.c_str()));
+    if (!g_xgenre_name[i].empty())
+        L(g_xgenre_want[i] ? "world mix: station %d has the genre '%s'" : "world mix: station %d: the game has no genre '%s'", i,
           name.c_str());
 }
 
@@ -439,6 +459,13 @@ void wheel_set_world_genre(const char* name)
     g_genre_name = name ? name : "";
     g_genre_want = 0;
     g_genre_resolved = false;
+    for (bool& r : g_xgenre_resolved) r = false;
+}
+void wheel_set_extra_genre(int i, const char* name)
+{
+    if (i < 1 || i > kMaxExtraStations) return;
+    g_xgenre_name[i] = name ? name : "";
+    g_xgenre_resolved[i] = false;
 }
 
 void wheel_keep_genre(LogFn L)
@@ -453,6 +480,13 @@ void wheel_keep_genre(LogFn L)
     }
     if (!g_built) return;
     if (!g_genre_resolved) resolve_genre(L);
+    for (int i = 1; i <= g_xn; ++i) {   // the stations of yours keep their genres too
+        if (!g_xbuilt[i]) continue;
+        if (!g_xgenre_resolved[i]) resolve_extra_genre(L, i);
+        uint64_t have = 0;
+        if (rd((uintptr_t)g_xst[i] + ST_GENRE, &have, 8) && have != g_xgenre_want[i])
+            wr((uintptr_t)g_xst[i] + ST_GENRE, &g_xgenre_want[i], 8);
+    }
     uint64_t cur = 0;
     if (!rd((uintptr_t)g_clone + ST_GENRE, &cur, 8) || cur == g_genre_want) return;
     wr((uintptr_t)g_clone + ST_GENRE, &g_genre_want, 8);
@@ -515,6 +549,8 @@ void wheel_set_extra_stations(int n, const uint32_t* hashes)
 void wheel_set_extra_logo(int i, uint64_t code) { if (i >= 1 && i <= kMaxExtraStations) g_xlogo[i] = code; }
 void wheel_extra_own_labels(bool on) { g_xown_labels = on; }
 void* wheel_extra_settings(int i) { return i >= 1 && i <= g_xn && g_xbuilt[i] ? g_xst[i] + AS_OFF : nullptr; }
+
+bool wheel_station_on_wheel(uintptr_t st) { return station_on_wheel(st); }
 
 bool wheel_custom_on_wheel()
 {

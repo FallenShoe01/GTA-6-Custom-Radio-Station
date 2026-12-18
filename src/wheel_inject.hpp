@@ -28,6 +28,8 @@ int wheel_station_room();
 // Adds the Custom station to the radio wheel (no-op if it is already there). Logs every step.
 bool wheel_inject(LogFn log);
 bool wheel_custom_on_wheel();
+// This station (Custom or one of yours, from wheel_native_station) is on the radio wheel now.
+bool wheel_station_on_wheel(uintptr_t station);
 // 0 = default donor logo, N = use the logo of wheel station N (1-based). Applies on next inject.
 void wheel_set_icon_slot(int slot);
 // EXPERIMENT (logo-research): Custom's wheel record uses this texture code (0 = as wheel_set_icon_slot says).
@@ -41,6 +43,8 @@ void wheel_set_carrier(uint32_t station_hash);
 void wheel_set_world_genre(const char* name);
 // Puts Custom's genre back if the game changed it (cheap; the plugin calls it every 2 seconds).
 void wheel_keep_genre(LogFn log);
+// PROTOTYPE (multi-native): station i (1..) of yours carries this genre (its world_genre; "" = the general one).
+void wheel_set_extra_genre(int i, const char* name);
 // Text label for Custom's name on the wheel.
 void wheel_set_label(uint32_t label);
 bool wheel_custom_is_current();

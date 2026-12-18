@@ -10,6 +10,8 @@
 #include "radio_engine.hpp"
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace fm {
 
@@ -27,6 +29,12 @@ void world_mix_set_policy(LogFn log, const char* world_genre, int share, bool ho
 // world_genre=any: separate chances for cars (a driver's taste, and the "any station" pick) and for
 // places (shops, bars, clubs: a place's genre list). -1 = world_share for that one (issue #55).
 void world_mix_set_shares(int cars, int places);
+// PROTOTYPE (multi-native): the stations of your own, in wheel order (station 1, 2, ...), from their station.ini:
+// genre = world_genre (empty: the general world_genre) and share = world_share (-1: none of its own). world_share is
+// the total for Custom and every station without a share of its own, split evenly among them. Call after
+// world_mix_set_policy / world_mix_set_shares.
+struct WorldOwn { std::string name; std::string genre; int share = -1; };
+void world_mix_set_own(LogFn log, const std::vector<WorldOwn>& own);
 void world_mix_uninstall();
 
 } // namespace fm

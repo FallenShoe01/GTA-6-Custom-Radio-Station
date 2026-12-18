@@ -306,6 +306,8 @@ const char kDefaultIni[] =
     "; (only with game_sound=1: without it the game has nothing of yours to play on those radios)\n"
     "world_genre=any\n"
     "; with world_genre=any: percent of the stations picked for cars and places that become Custom (0-100)\n"
+    "; (with separate_stations=1: shared by Custom and your stations without a world_share in their station.ini;\n"
+    ";  a station.ini can also set world_genre = a genre / any / none for that station)\n"
     "world_share=10\n"
     "; with world_genre=any: a chance for cars and one for places (shops, bars, clubs), 0-100, instead of\n"
     "; world_share for each. Remove the ; to use one.\n"
@@ -1672,6 +1674,10 @@ struct ExtraStation {
     // D2: its own settings (station.ini shuffle = / volume =); -1 = Custom's.
     int shuffle = -1;
     int volume = -1;
+    // Its place in the world (station.ini world_genre = / world_share =): "" / -1 = the general setting (world_share is
+    // then shared with Custom and the other stations without one).
+    std::string world_genre;
+    int world_share = -1;
     std::string rename_to;   // the folder gets this name at the next game start (station.ini rename_folder = 1)
 };
 // A source turned on for Custom that becomes a station of its own with separate_stations=1.
@@ -1861,6 +1867,13 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         s.volume = (int)GetPrivateProfileIntW(L"station", L"volume", -1, ini.c_str());
         if (GetPrivateProfileIntW(L"station", L"rename_folder", 0, ini.c_str()) && widen(s.name) != n) s.rename_to = s.name;
         if (s.volume > 100) s.volume = 100;
+        {
+            wchar_t g[128] = {};
+            GetPrivateProfileStringW(L"station", L"world_genre", L"", g, 128, ini.c_str());
+            s.world_genre = trim(narrow(g));
+            s.world_share = (int)GetPrivateProfileIntW(L"station", L"world_share", -1, ini.c_str());
+            if (s.world_share > 100) s.world_share = 100;
+        }
         wchar_t src[1024] = {}, link[1024] = {};
         GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
         GetPrivateProfileStringW(L"station", L"link", L"", link, 1024, ini.c_str());
@@ -2304,6 +2317,17 @@ bool same(const vise::NativeHandle& a, const vise::NativeHandle& b) { return a.l
 // game is not one the native station knows, Custom falls back to the plugin's own player.
 bool hook_game_sound() { return fm::real_station_install(&logf) && fm::game_audio_install(&logf); }
 // What depends on how Custom is heard: the copied station's songs, its first track list, Custom in the world.
+// The stations of yours in the world: their genres and shares (after the general world settings).
+void apply_world_own()
+{
+    std::vector<fm::WorldOwn> own;
+    for (size_t i = 0; i < g_extras.size(); ++i) {
+        const ExtraStation& s = g_extras[i];
+        fm::wheel_set_extra_genre(int(i) + 1, s.world_genre.c_str());
+        own.push_back({s.name, s.world_genre, s.world_share});
+    }
+    fm::world_mix_set_own(&logf, own);
+}
 void apply_game_sound()
 {
     fm::wheel_set_silence(!g_game_sound);   // own player: the copied station is silent, the plugin plays your music
@@ -2312,6 +2336,7 @@ void apply_game_sound()
     fm::world_mix_set_shares(g_cfg.car_share, g_cfg.place_share);
     fm::world_mix_set_policy(&logf, g_game_sound ? g_cfg.world_genre.c_str() : "none", g_cfg.world_share,
                              g_cfg.wheel_mode);
+    if (g_game_sound) apply_world_own();
 }
 
 void set_vehicle_radio_volume(const vise::game::NativeInvoker& inv, const vise::NativeHandle& veh, float v)
@@ -4120,6 +4145,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             logf("stations: Custom has no songs in music\\, so it keeps its other sources too");
         }
         fm::wheel_set_extra_stations((int)hashes.size(), hashes.data());
+        if (g_game_sound) apply_world_own();
         {   // The wheel's song lines: a station with its own music answers with its lines, the others with Custom's.
             std::vector<std::pair<uint32_t, int>> own;
             for (size_t i = 0; i < g_extras.size(); ++i) own.emplace_back(g_extras[i].hash, g_xeng[i] ? int(i) + 1 : 0);
