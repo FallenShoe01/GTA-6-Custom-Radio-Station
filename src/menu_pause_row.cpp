@@ -33,6 +33,7 @@ extern "C" {
     bool cr_uses_dictionary();
     bool cr_active();
     bool cr_shared_ui();
+    bool cr_sidebar_failed();
     bool cr_poll(Event*);
     void cr_shutdown();
 }
@@ -245,6 +246,14 @@ bool service(menu::NativePane& model,const menu::Actions& actions,bool paused,bo
     }
     if(result==api15::PausePage::Result::added)
         cr_log("Custom Radio Settings registered via VISE pause_menu API on first script tick");
+    // The pause sidebar couldn't take the Custom Radio Settings row (a runner's own pause menu, issue #93): the
+    // native page can't be reached, so the settings panel at the lower left (click or F7) stands in while it lasts.
+    if(cr_sidebar_failed() && !cr_active()){
+        static bool said=false;
+        if(!said){said=true;cr_log("pause sidebar unusable; Custom Radio Settings panel at the lower left (F7)");}
+        return companion.tick(model,actions,paused && pause_hud_visible(),focused);
+    }
+    if(companion.open)companion.tick(model,actions,false,focused);   // the sidebar works again: put the panel away
     bool refresh=false;
     Event e{};
     while(cr_poll(&e)){
