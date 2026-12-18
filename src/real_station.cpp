@@ -262,7 +262,8 @@ IdRecFn o_id_rec = nullptr;
 // The part of one of the stations' records an id names (0 = none of ours); `name` gets its name.
 uint32_t part_of_id(uint32_t id, int& station, uint32_t* name = nullptr)
 {
-    if ((id & 0xFFFFFF00u) != 0x002FFE00u) return 0;   // (quick: all our ids lie there)
+    // (quick: all our ids lie in 002FFE94 .. 002FFE96 + 4 * kStations; past 26 stations they reach 002FFFxx)
+    if (id < 0x002FFE94u || id >= 0x002FFE96u + 4u * kStations) return 0;
     for (int i = 0; i < kStations; ++i) {
         const Ids& k = kIds[i];
         station = i;
