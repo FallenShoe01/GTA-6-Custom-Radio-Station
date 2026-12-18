@@ -15,6 +15,7 @@
 #include "text_hook.hpp"
 #include <vise_game.hpp>
 #include "wheel_probe.hpp"
+#include "wheel_inject.hpp"
 
 #include <windows.h>
 
@@ -73,6 +74,9 @@ constexpr size_t kSongObjBase = 0x3400;
 static_assert(0x8000 + 0x800 * (2 * kSongStations) <= kNameBufBase, "song buffers below the name buffers");
 static_assert(kSongObjBase + 0x10 * (2 * kSongStations) <= 0x4000 && 0x3000 + 0x10 * kMaxNames <= kSongObjBase, "text objects apart");
 static_assert(kNameBufBase + 0x800 * kMaxNames <= kMemSize, "name buffers inside the block");
+// Raising kMaxExtraStations must raise these too (a smaller number left stations without names / song lines).
+static_assert(kMaxNames >= kMaxExtraStations, "a wheel name for every station of yours");
+static_assert(kSongStations >= 1 + kMaxExtraStations, "song lines for Custom and every station of yours");
 SongText g_song[kSongStations][2] = {{{0x20, {0x2000, 0x2400}, 0, {0}}, {0x30, {0x2800, 0x2C00}, 0, {0}}}};
 std::atomic<bool> g_song_ready{false};
 uint32_t g_song_n[kSongStations] = {};
