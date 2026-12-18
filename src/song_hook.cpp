@@ -74,11 +74,11 @@ uint32_t station_of(const uint64_t* entity)
 
 // PROTOTYPE (multi-native): the stations of your own: their hashes and whose song lines each shows (its own, or
 // Custom's for one that plays Custom's music).
-constexpr int kOwnStations = 16;
+constexpr int kOwnStations = kMaxExtraStations;   // every station of yours (was 16: stations past 16 had no song lines)
 std::atomic<uint32_t> g_own_hash[kOwnStations] = {};
 std::atomic<int> g_own_lines[kOwnStations] = {};
 
-// Whose song lines a radio shows: 0 = Custom's, 1..8 = a station of your own, -1 = none of ours. Its radio's station
+// Whose song lines a radio shows: 0 = Custom's, 1..kMaxExtraStations = a station of your own, -1 = none of ours. Its radio's station
 // is Custom (or one of yours), or (without the station lookup) it is the vehicle / a radio the plugin knows plays Custom.
 int plays_custom(const uint64_t* entity, uint32_t game_line)
 {
