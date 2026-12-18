@@ -1694,7 +1694,8 @@ std::vector<ExtraStation> g_extras;
 // game is told they're Custom, so a car tuned to one plays Custom instead of finding no station.
 std::vector<uint32_t> g_absent_hashes;
 std::vector<std::pair<std::string, std::wstring>> g_left_out;   // stations that don't fit on the wheel: name, folder
-std::vector<std::pair<std::string, std::wstring>> g_hidden;     // stations hidden by station.ini on_wheel = 0: name, folder
+std::vector<std::pair<std::string, std::wstring>> g_hidden;     // (unused now: hidden stations stay in g_extras)
+std::atomic<bool> g_wheel_vis_dirty{false};   // a station of yours was hidden / shown on the Stations page
 std::vector<std::string> g_rename_notes;   // folder renames that failed at startup: shown once you're in a car
 
 // A station name that also works as a folder name, or why not ("" = fine). Checked when you save it in the menu and
@@ -1951,14 +1952,11 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         logf("stations: %s gets the permanent id %d (written to its station.ini)", narrow(s.dir).c_str(), id);
     }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
-    // Hidden by its station.ini (on_wheel = 0): kept, and listed on the Stations page.
+    // Hidden (station.ini on_wheel = 0): set up like the others, so it can come back while the game runs, and kept off the
+    // wheel with the game's lock (wheel_keep_hidden). It still takes one of the places for stations of yours.
     g_hidden.clear();
-    found.erase(std::remove_if(found.begin(), found.end(), [](const ExtraStation& s) {
-        if (s.on_wheel) return false;
-        g_hidden.emplace_back(s.name, s.dir);
-        logf("stations: \"%s\" is hidden (on_wheel = 0 in its station.ini)", s.name.c_str());
-        return true;
-    }), found.end());
+    for (const ExtraStation& s : found)
+        if (!s.on_wheel) logf("stations: \"%s\" is hidden (on_wheel = 0 in its station.ini); the Stations page can show it again", s.name.c_str());
     // The order on the wheel: a station with position = N takes the Nth place among yours (the first free one from there
     // if two ask for it), the others fill the places left, by number.
     {
@@ -2694,7 +2692,9 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
                 "\nNumber: " + std::to_string(s.id);
         what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in its folder)" : "\nLogo: its own";
         if (s.is_auto) what += "\nMade for you from a source you turned on.";
-        out.emplace_back(what, s.name);
+        if (!s.on_wheel)
+            what = "Hidden: not on the radio wheel. Turn on On the radio wheel to show it again (right away).\n\n" + what;
+        out.emplace_back(what, s.on_wheel ? s.name : s.name + " (hidden)");
     }
     for (const auto& [name, dir] : g_hidden) {
         const size_t cut = dir.find_last_of(L"\\/");
@@ -2706,9 +2706,8 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
     for (const auto& [name, dir] : g_left_out) {
         const size_t cut = dir.find_last_of(L"\\/");
         out.emplace_back("Not on the wheel: the game's radio wheel has room for " + std::to_string(fm::wheel_station_room()) +
-                         " stations of your own, and this one comes after those (by position, then number).\n\nHide another station "
-                         "(on_wheel = 0 in its station.ini), give this one a lower position, or move out another station's "
-                         "folder, then restart the game.\n\nFolder: stations\\" +
+                         " stations of your own (hidden ones included), and this one comes after those (by position, then number).\n\n"
+                         "Give this one a lower position, or move out another station's folder, then restart the game.\n\nFolder: stations\\" +
                          narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
                          name + " (not on the wheel)");
     }
@@ -2767,6 +2766,16 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
     if (r.kind == 0) return "This station is gone. Reopen the list.";
     if (key == "on_wheel" || key == "position") {   // wheel settings: saved now, used at the next game start
         const std::wstring ini = r.dir + L"\\station.ini";
+        if (key == "on_wheel" && r.kind == 1) {   // a station set up at the start: hidden / shown right away
+            const bool on = value == "1";
+            if (!WritePrivateProfileStringW(L"station", L"on_wheel", on ? nullptr : L"0", ini.c_str())) return "Could not save.";
+            if (g_extras[r.x].on_wheel == on) return on ? "On the radio wheel." : "Off the radio wheel.";
+            g_extras[r.x].on_wheel = on;
+            g_wheel_vis_dirty = true;   // applied on the next script tick
+            logf("stations: %s: %s", r.name.c_str(), on ? "shown on the wheel again" : "hidden from the wheel");
+            return on ? "Back on the radio wheel. It shows at the end of your stations until the next restart."
+                      : "Hidden from the radio wheel. Its folder, music and settings are kept.";
+        }
         if (key == "on_wheel") {
             const bool on = value == "1";
             if (!WritePrivateProfileStringW(L"station", L"on_wheel", on ? nullptr : L"0", ini.c_str())) return "Could not save.";
@@ -2887,6 +2896,16 @@ void VISE_CALL on_tick(void*, double dt)
             if (i < g_extras.size() && g_extras[i].src.media) g_xeng[i]->request_media();   // its app: it is the source
         }
     if (g_game_sound) fm::real_station_tick();
+    // Stations of yours hidden / shown (Stations page): on the wheel or off it, and their sources back to Custom while hidden.
+    if (g_started_separate) {
+        if (g_wheel_vis_dirty.exchange(false))
+            for (size_t i = 0; i < g_extras.size(); ++i) {
+                const ExtraStation& s = g_extras[i];
+                fm::wheel_set_extra_hidden(int(i) + 1, !s.on_wheel);
+                if (s.custom_index > 0 && g_has_local) g_engine.set_station_off(s.custom_index, s.on_wheel);
+            }
+        fm::wheel_keep_hidden(&logf);
+    }
 
     const vise::game::NativeInvoker inv(g_host);
 
@@ -4270,12 +4289,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (g_has_local) {
             int off = 0;
             for (const auto& s : g_extras)
-                if (s.custom_index > 0) { g_engine.set_station_off(s.custom_index, true); ++off; }
+                if (s.custom_index > 0 && s.on_wheel) { g_engine.set_station_off(s.custom_index, true); ++off; }
             if (off) logf("stations: %d source(s) moved from Custom to stations of their own; Custom plays your music folder", off);
         } else if (!g_extras.empty()) {
             logf("stations: Custom has no songs in music\\, so it keeps its other sources too");
         }
         fm::wheel_set_extra_stations((int)hashes.size(), hashes.data());
+        for (size_t i = 0; i < g_extras.size(); ++i) fm::wheel_set_extra_hidden(int(i) + 1, !g_extras[i].on_wheel);
         if (g_game_sound) apply_world_own();
         {   // The wheel's song lines: a station with its own music answers with its lines, the others with Custom's.
             std::vector<std::pair<uint32_t, int>> own;
