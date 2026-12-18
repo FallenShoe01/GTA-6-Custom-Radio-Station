@@ -543,8 +543,9 @@ abi_mismatch in vise.log
 No settings row
   On VISE 0.5.0, update Custom Radio to 1.7.3 or newer and let your save finish
   loading. If the row is still missing, pause and look for Custom Radio Settings
-  at the lower left. This alternate panel works best with a mouse. Try borderless
-  mode if you can't see it.
+  at the lower left. Click it or press F7: it opens with the keyboard in it
+  (arrows to move, Left / Right to change, Enter to select, Tab between parts,
+  F7 or Esc to go back). Try borderless mode if you can't see it.
 
 No Custom station
   Get out of the car and back in. Check wheel: lines in radio.log and look for an

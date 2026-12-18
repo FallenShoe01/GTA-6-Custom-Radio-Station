@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <MinHook.h>
 #include <array>
+#include <cstring>
 #include <atomic>
 #include <vector>
 #include "menu_shared_pause.hpp"
@@ -38,6 +39,36 @@ extern "C" {
 std::atomic<LogFn> report{};
 std::array<void*,5> callbacks{};
 unsigned count=0;
+// A callback MinHook can't take, placed with a direct jump instead (issue #93). MinHook needs free memory within
+// 1 GB of the game's code; on runners that fill that space (Larpcity 1.4) it refuses. These need memory anywhere.
+struct DirectHook { uint8_t* target=nullptr; uint8_t saved[32]{}; size_t len=0; void* detour=nullptr; bool on=false; };
+std::array<DirectHook,5> direct{};
+void write_code(uint8_t* at,const uint8_t* bytes,size_t len){
+    DWORD old=0,tmp=0;
+    if(!VirtualProtect(at,len,PAGE_EXECUTE_READWRITE,&old))return;
+    memcpy(at,bytes,len);
+    FlushInstructionCache(GetCurrentProcess(),at,len);
+    VirtualProtect(at,len,old,&tmp);
+}
+// jmp [rip+0] / abs64 (14 bytes, nothing clobbered), or mov rax,imm64 / jmp rax (12 bytes; rax is free at a
+// function's first instruction) where the entry is shorter.
+size_t put_jump(uint8_t* p,size_t room,uintptr_t to){
+    if(room>=14){
+        const uint8_t j[6]={0xFF,0x25,0,0,0,0};
+        memcpy(p,j,6);memcpy(p+6,&to,8);
+        return 14;
+    }
+    p[0]=0x48;p[1]=0xB8;memcpy(p+2,&to,8);p[10]=0xFF;p[11]=0xE0;
+    return 12;
+}
+bool enable_direct(DirectHook& h){
+    uint8_t patch[32];
+    memset(patch,0x90,sizeof patch);
+    put_jump(patch,h.len,reinterpret_cast<uintptr_t>(h.detour));
+    write_code(h.target,patch,h.len);
+    h.on=true;
+    return true;
+}
 bool ready=false, shared=false, via_vise=false;
 SharedPause companion;
 api15::PausePage official;
@@ -80,13 +111,37 @@ extern "C" uintptr_t cr_vise_route(const unsigned char* entry) noexcept {
 }
 // Only the prevalidated native Settings callbacks are registered.
 // Defer activation until all of them and the sidebar are ready.
-extern "C" uintptr_t cr_prepare(uintptr_t target,uintptr_t hook){
-    if(count==callbacks.size())return 0;
+extern "C" uintptr_t cr_prepare(uintptr_t target,uintptr_t hook,const uint8_t* entry,size_t entry_len){
+    if(count==callbacks.size()){cr_log("UI callback table full");return 0;}
     void* original=nullptr;
     void* ui=reinterpret_cast<void*>(target);
-    if(MH_CreateHook(ui,reinterpret_cast<void*>(hook),&original)!=MH_OK)return 0;
+    const MH_STATUS status=MH_CreateHook(ui,reinterpret_cast<void*>(hook),&original);
+    if(status==MH_OK){
+        direct[count]={};
+        callbacks[count++]=ui;
+        return reinterpret_cast<uintptr_t>(original);
+    }
+    // The entry is the function's own first instructions, checked by the caller: whole instructions that don't
+    // depend on where they run, so they can run from the copy and jump back.
+    auto* code=reinterpret_cast<uint8_t*>(target);
+    if(!entry || entry_len<12 || entry_len>sizeof(DirectHook::saved) || memcmp(code,entry,entry_len)!=0){
+        if(auto log=report.load())log("native radio: hooking game+%llX failed (%s)",
+            (unsigned long long)(target-reinterpret_cast<uintptr_t>(find_game_base())),MH_StatusToString(status));
+        return 0;
+    }
+    auto* copy=static_cast<uint8_t*>(VirtualAlloc(nullptr,0x1000,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE));
+    if(!copy)return 0;
+    memcpy(copy,entry,entry_len);
+    put_jump(copy+entry_len,14,target+entry_len);
+    FlushInstructionCache(GetCurrentProcess(),copy,entry_len+14);
+    DirectHook& h=direct[count];
+    h={};
+    h.target=code;h.len=entry_len;h.detour=reinterpret_cast<void*>(hook);
+    memcpy(h.saved,code,entry_len);
     callbacks[count++]=ui;
-    return reinterpret_cast<uintptr_t>(original);
+    if(auto log=report.load())log("native radio: game+%llX hooked with a direct jump (%s)",
+        (unsigned long long)(target-reinterpret_cast<uintptr_t>(find_game_base())),MH_StatusToString(status));
+    return reinterpret_cast<uintptr_t>(copy);
 }
 bool publish(const menu::NativePane& model){
     if(shared){companion.refresh=true;return true;}
@@ -107,9 +162,18 @@ void shutdown(){
     companion.stop();
     radio_menu_dictionary(false);
     cr_shutdown();
-    for(unsigned i=0;i<count;++i)MH_QueueDisableHook(callbacks[i]);
+    for(unsigned i=0;i<count;++i){
+        if(direct[i].target){
+            if(direct[i].on)write_code(direct[i].target,direct[i].saved,direct[i].len);
+            direct[i].on=false;
+        }else MH_QueueDisableHook(callbacks[i]);
+    }
     if(count)MH_ApplyQueued();
-    while(count)MH_RemoveHook(callbacks[--count]);
+    while(count){
+        --count;
+        if(!direct[count].target)MH_RemoveHook(callbacks[count]);
+        direct[count]={};   // the copy of the entry stays allocated: a game thread may still be running through it
+    }
     report=nullptr;
 }
 void install(LogFn log,const menu::Actions& actions,const vise_host_api_v1* host){
@@ -134,7 +198,8 @@ void install(LogFn log,const menu::Actions& actions,const vise_host_api_v1* host
         log("native radio: Settings already in use. Using the pause-only compatibility panel.");
         return;
     }
-    for(unsigned i=0;ok && i<count;++i)ok=MH_QueueEnableHook(callbacks[i])==MH_OK;
+    for(unsigned i=0;ok && i<count;++i)
+        ok=direct[i].target ? enable_direct(direct[i]) : MH_QueueEnableHook(callbacks[i])==MH_OK;
     if(!ok || MH_ApplyQueued()!=MH_OK){
         const bool use_panel=via_vise || use_api;
         cr_log("game UI check or registration failed; original Settings unchanged");

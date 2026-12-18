@@ -91,6 +91,9 @@ private:
     HWND panel{},list{},description{},tabs{};
     std::vector<Row> view;
     bool full=false,editing=false;
+    // F7 opens the panel from the keyboard and gives it the keyboard; closing gives it back to the game. On runners
+    // with their own 1:1 mouse (Larpcity) the Windows pointer can't click it (issue #93).
+    bool key_down=false,take_focus=false,gave_focus=false;
     unsigned rendered=0;
     static std::wstring wide(const std::string& s){
         int n=MultiByteToWideChar(CP_UTF8,0,s.c_str(),-1,nullptr,0);
@@ -164,6 +167,7 @@ private:
             return;
         }
         const bool entering=!full && large;
+        if(full && !large && gave_focus){gave_focus=false;SetForegroundWindow(game);}
         if(full!=large || changed){
             full=large;
             for(HWND c=GetWindow(panel,GW_CHILD);c;c=GetWindow(c,GW_HWNDNEXT))
@@ -204,7 +208,20 @@ private:
         if(!IsWindowVisible(panel) || before.left!=left || before.top!=top ||
            before.right-left!=width || before.bottom-top!=height)
             SetWindowPos(panel,HWND_TOP,left,top,width,height,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        if(entering && take_focus){
+            take_focus=false;gave_focus=true;
+            SetForegroundWindow(panel);
+        }
         if(entering)SetFocus(list);
+    }
+    void hotkey(HWND game){
+        const bool down=(GetAsyncKeyState(VK_F7)&0x8000)!=0;
+        const HWND front=GetForegroundWindow();
+        if(down && !key_down && IsWindowVisible(panel) && (front==game || front==panel)){
+            if(!full){take_focus=true;send(launch);}
+            else if(!editing)send(back);
+        }
+        key_down=down;
     }
     void run(HWND game){
         WNDCLASSW wc{};
@@ -222,7 +239,7 @@ private:
             SendMessageW(wnd,WM_SETFONT,WPARAM(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
             return wnd;
         };
-        add(launch,L"BUTTON",L"Custom Radio Settings",WS_VISIBLE|WS_TABSTOP,0,0,221,39);
+        add(launch,L"BUTTON",L"Custom Radio Settings  (F7)",WS_VISIBLE|WS_TABSTOP,0,0,221,39);
         tabs=add(tab,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,12,12,612,232);
         for(auto& t:menu::stock::tabs)SendMessageW(tabs,CB_ADDSTRING,0,LPARAM(wide(std::string(t.title)).c_str()));
         list=add(40,L"LISTBOX",L"",LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|WS_VSCROLL|WS_BORDER|WS_TABSTOP,12,46,612,212);
@@ -239,7 +256,7 @@ private:
                 }
                 if(!IsDialogMessageW(panel,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
             }
-            draw(game);Sleep(20);
+            hotkey(game);draw(game);Sleep(20);
         }
         DestroyWindow(panel);UnregisterClassW(wc.lpszClassName,wc.hInstance);
     }

@@ -18,7 +18,7 @@ use std::sync::{
 #[cfg(not(test))]
 unsafe extern "C" {
     fn cr_log(s: *const c_char);
-    fn cr_prepare(target: usize, hook: usize) -> usize;
+    fn cr_prepare(target: usize, hook: usize, entry: *const u8, entry_len: usize) -> usize;
 }
 fn log(s: &str) {
     #[cfg(not(test))]
@@ -186,8 +186,9 @@ pub extern "C" fn cr_active() -> bool {
 }
 
 #[cfg(not(test))]
-fn prepare(target: usize, hook: usize, original: &AtomicUsize) -> Result<(), String> {
-    let p = unsafe { cr_prepare(target, hook) };
+fn prepare(target: usize, entry: &[u8], hook: usize, original: &AtomicUsize) -> Result<(), String> {
+    // The entry bytes let the host place a direct jump where its hook library has no room (issue #93).
+    let p = unsafe { cr_prepare(target, hook, entry.as_ptr(), entry.len()) };
     if p == 0 {
         return Err("UI callback unavailable".into());
     }
@@ -218,6 +219,6 @@ pub extern "C" fn cr_shutdown() {
 }
 
 #[cfg(test)]
-fn prepare(_: usize, _: usize, _: &AtomicUsize) -> Result<(), String> {
+fn prepare(_: usize, _: &[u8], _: usize, _: &AtomicUsize) -> Result<(), String> {
     Err("no game in offline tests".into())
 }
