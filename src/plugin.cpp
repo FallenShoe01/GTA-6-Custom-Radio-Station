@@ -1672,6 +1672,7 @@ struct ExtraStation {
     // D2: its own settings (station.ini shuffle = / volume =); -1 = Custom's.
     int shuffle = -1;
     int volume = -1;
+    std::string rename_to;   // the folder gets this name at the next game start (station.ini rename_folder = 1)
 };
 // A source turned on for Custom that becomes a station of its own with separate_stations=1.
 struct AutoSource {
@@ -1683,6 +1684,85 @@ std::vector<ExtraStation> g_extras;
 // game is told they're Custom, so a car tuned to one plays Custom instead of finding no station.
 std::vector<uint32_t> g_absent_hashes;
 std::vector<std::pair<std::string, std::wstring>> g_left_out;   // stations that don't fit on the wheel: name, folder
+std::vector<std::string> g_rename_notes;   // folder renames that failed at startup: shown once you're in a car
+
+// A station name that also works as a folder name, or why not ("" = fine). Checked when you save it in the menu and
+// again before a folder is renamed.
+std::string station_name_problem(const std::string& name)
+{
+    if (name.empty()) return "Enter a station name.";
+    size_t chars = 0;
+    for (unsigned char c : name) chars += (c & 0xC0) != 0x80;
+    if (chars > 40) return "Keep the name to 40 characters or fewer.";
+    std::string bad;
+    for (unsigned char c : name) {
+        if (c < 0x20) return "Station names can't contain control characters.";
+        if (strchr("<>:\"/\\|?*", c) && bad.find((char)c) == std::string::npos) { if (!bad.empty()) bad += ' '; bad += (char)c; }
+    }
+    if (!bad.empty()) return "Station names can't contain " + bad + ". Remove them and save again.";
+    if (name.back() == '.' || name.back() == ' ') return "A station name can't end with a dot or a space.";
+    std::string up;
+    for (char c : name.substr(0, name.find('.'))) up += (char)toupper((unsigned char)c);
+    while (!up.empty() && up.back() == ' ') up.pop_back();
+    static const char* const kReserved[] = {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+                                            "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"};
+    for (const char* r : kReserved)
+        if (up == r) return "Windows keeps the name " + std::string(r) + " for itself. Choose another name.";
+    return "";
+}
+bool same_name(const std::string& a, const std::string& b) { return _wcsicmp(widen(a).c_str(), widen(b).c_str()) == 0; }
+std::wstring folder_name(const std::wstring& dir)
+{
+    const size_t cut = dir.find_last_of(L"\\/");
+    return cut == std::wstring::npos ? dir : dir.substr(cut + 1);
+}
+
+// At startup, before the folders are read: a station renamed in the menu gets its folder renamed to match. A rename
+// that can't be done leaves the folder as it is (the station keeps its new name) and is tried again next time.
+void rename_station_folders(const std::wstring& root)
+{
+    std::vector<std::wstring> dirs;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        const std::wstring n = fd.cFileName;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n != L"." && n != L"..") dirs.push_back(n);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    for (const std::wstring& n : dirs) {
+        const std::wstring from = root + L"\\" + n, ini = from + L"\\station.ini";
+        if (!GetPrivateProfileIntW(L"station", L"rename_folder", 0, ini.c_str())) continue;
+        wchar_t buf[256] = {};
+        GetPrivateProfileStringW(L"station", L"name", L"", buf, 256, ini.c_str());
+        const std::string name = narrow(buf);
+        const std::string problem = station_name_problem(name);
+        if (!problem.empty() || buf == n) {
+            if (!problem.empty()) logf("stations: folder %s not renamed to \"%s\": %s", narrow(n).c_str(), name.c_str(), problem.c_str());
+            WritePrivateProfileStringW(L"station", L"rename_folder", nullptr, ini.c_str());
+            continue;
+        }
+        const std::wstring to = root + L"\\" + buf;
+        const bool case_only = _wcsicmp(buf, n.c_str()) == 0;
+        if (!case_only && GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            g_rename_notes.push_back("Couldn't rename the folder " + narrow(n) + " to " + name +
+                                     ": another folder already has that name. Rename or move one of them.");
+            logf("stations: %s", g_rename_notes.back().c_str());
+            continue;
+        }
+        if (MoveFileExW(from.c_str(), to.c_str(), 0)) {
+            WritePrivateProfileStringW(L"station", L"rename_folder", nullptr, (to + L"\\station.ini").c_str());
+            logf("stations: folder %s renamed to %s (as the station's name)", narrow(n).c_str(), name.c_str());
+        } else {
+            const DWORD e = GetLastError();
+            g_rename_notes.push_back("Couldn't rename the folder " + narrow(n) + " to " + name +
+                                     (e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED
+                                          ? " (it's open somewhere). It will try again next time."
+                                          : ". It will try again next time."));
+            logf("stations: %s (error %lu)", g_rename_notes.back().c_str(), e);
+        }
+    }
+}
 bool g_started_separate = false;   // Separate stations was on when the game started (it takes effect then)
 std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
 std::thread g_xwatch[fm::kMaxExtraStations];   // a local station's folder watch (new songs while the game runs)
@@ -1764,6 +1844,7 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
 {
     const std::wstring root = dir + L"\\stations";
     CreateDirectoryW(root.c_str(), nullptr);
+    rename_station_folders(root);
     std::vector<ExtraStation> found;
     auto read_folder = [&](const std::wstring& n) {
         ExtraStation s;
@@ -1778,6 +1859,7 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         s.shuffle = (int)GetPrivateProfileIntW(L"station", L"shuffle", -1, ini.c_str());
         if (s.shuffle > 1) s.shuffle = 1;
         s.volume = (int)GetPrivateProfileIntW(L"station", L"volume", -1, ini.c_str());
+        if (GetPrivateProfileIntW(L"station", L"rename_folder", 0, ini.c_str()) && widen(s.name) != n) s.rename_to = s.name;
         if (s.volume > 100) s.volume = 100;
         wchar_t src[1024] = {}, link[1024] = {};
         GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
@@ -2511,7 +2593,8 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
         else what = "No songs in its folder yet: plays Custom's music. Add songs and restart the game.";
         const size_t cut = s.dir.find_last_of(L"\\/");
         const std::wstring folder = cut == std::wstring::npos ? s.dir : s.dir.substr(cut + 1);
-        what += "\n\nFolder: stations\\" + narrow(folder) + "\nNumber: " + std::to_string(s.id);
+        what += "\n\nFolder: stations\\" + narrow(folder) + (s.rename_to.empty() ? std::string() : " (becomes " + s.rename_to + " at the next start)") +
+                "\nNumber: " + std::to_string(s.id);
         what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in its folder)" : "\nLogo: its own";
         if (s.is_auto) what += "\nMade for you from a source you turned on.";
         out.emplace_back(what, s.name);
@@ -2556,11 +2639,39 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
         const std::string name = a == std::string::npos ? std::string() : value.substr(a, b - a + 1);
         if (name.empty()) return "Enter a station name.";
         if (name == s.name) return "No changes.";
+        if (const std::string problem = station_name_problem(name); !problem.empty()) return problem;
+        // Not taken: by Custom, another station (on the wheel or not), or another folder in stations\.
+        const std::wstring own = folder_name(s.dir);
+        if (same_name(name, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name))
+            return "Custom is already called " + name + ". Choose another name.";
+        for (size_t k = 0; k < g_extras.size(); ++k)
+            if ((int)k != i && same_name(name, g_extras[k].name)) return "Another station is already called " + g_extras[k].name + ". Choose another name.";
+        for (const auto& lo : g_left_out)
+            if (same_name(name, lo.first)) return "Another station is already called " + lo.first + ". Choose another name.";
+        {
+            const std::wstring root = s.dir.substr(0, s.dir.size() - own.size() - 1);
+            WIN32_FIND_DATAW fd;
+            HANDLE fh = FindFirstFileW((root + L"\\*").c_str(), &fd);
+            bool taken = false;
+            if (fh != INVALID_HANDLE_VALUE) {
+                do {
+                    const std::wstring n = fd.cFileName;
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n != L"." && n != L".." && _wcsicmp(n.c_str(), own.c_str()) != 0 &&
+                        _wcsicmp(n.c_str(), widen(name).c_str()) == 0) taken = true;
+                } while (!taken && FindNextFileW(fh, &fd));
+                FindClose(fh);
+            }
+            if (taken) return "Another folder in stations is already called " + name + ". Choose another name.";
+        }
         if (!WritePrivateProfileStringW(L"station", L"name", widen(name).c_str(), ini.c_str())) return "Could not save the name.";
+        const bool move = widen(name) != own;
+        WritePrivateProfileStringW(L"station", L"rename_folder", move ? L"1" : nullptr, ini.c_str());
+        s.rename_to = move ? name : std::string();
         logf("stations: \"%s\" renamed \"%s\"", s.name.c_str(), name.c_str());
         s.name = name;
         fm::text_hook_rename_station(s.hash, name);
-        return "Saved. Reopen the radio wheel to see the new name.";
+        return move ? "Saved. Reopen the radio wheel to see the new name. The folder gets the new name the next time the game starts."
+                    : "Saved. Reopen the radio wheel to see the new name.";
     }
     if (key == "shuffle") {
         s.shuffle = value == "1";
@@ -3006,6 +3117,12 @@ void VISE_CALL on_tick(void*, double dt)
 
     g_custom_live = selected && in_vehicle;
     if (!in_vehicle) { g_x_live = false; g_cur_x = -1; }
+    else if (!g_rename_notes.empty()) {   // a folder rename that failed at startup: told once you're in a car
+        std::string all;
+        for (const auto& n : g_rename_notes) all += (all.empty() ? "" : "\n") + n;
+        g_rename_notes.clear();
+        note(all);
+    }
     const auto seen=std::max(fm::song_hook_last_call_ms(),fm::text_hook_wheel_open_ms());
     const auto radio_seen=fm::song_hook_last_radio_answer_ms();
     const auto now=GetTickCount64();

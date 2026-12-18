@@ -679,7 +679,7 @@ void NativePane::draft_event(const std::string& id,int value){
     if(id=="more" || id=="less")menu.adjust_number(id=="more"?1:-1);
     if(id=="save" && f->key==station_rename_field.key){
         const auto msg=menu.act.station_set?menu.act.station_set(stations.index,"name",menu.draft):std::string("Settings unavailable.");
-        if(msg=="Enter a station name."){menu.message=msg;return;}
+        if(!msg.starts_with("Saved") && msg!="No changes."){menu.message=msg;return;}   // refused: fix it here
         back();menu.message=msg;feedback="st.name";
         return;
     }
