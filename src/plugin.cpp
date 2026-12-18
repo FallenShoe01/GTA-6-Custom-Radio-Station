@@ -1678,6 +1678,10 @@ struct ExtraStation {
     // then shared with Custom and the other stations without one).
     std::string world_genre;
     int world_share = -1;
+    // On the wheel or not (station.ini on_wheel = 0 hides it, keeping everything) and its place among your stations
+    // (position = 1, 2, ...; 0 = after those, by number).
+    bool on_wheel = true;
+    int position = 0;
     std::string rename_to;   // the folder gets this name at the next game start (station.ini rename_folder = 1)
 };
 // A source turned on for Custom that becomes a station of its own with separate_stations=1.
@@ -1690,6 +1694,7 @@ std::vector<ExtraStation> g_extras;
 // game is told they're Custom, so a car tuned to one plays Custom instead of finding no station.
 std::vector<uint32_t> g_absent_hashes;
 std::vector<std::pair<std::string, std::wstring>> g_left_out;   // stations that don't fit on the wheel: name, folder
+std::vector<std::pair<std::string, std::wstring>> g_hidden;     // stations hidden by station.ini on_wheel = 0: name, folder
 std::vector<std::string> g_rename_notes;   // folder renames that failed at startup: shown once you're in a car
 
 // A station name that also works as a folder name, or why not ("" = fine). Checked when you save it in the menu and
@@ -1813,11 +1818,22 @@ void classify_station(ExtraStation& s)
         while (!url.empty() && (url.back() == ' ' || url.back() == '\t')) url.pop_back();
         s.src.url = url;
         s.src.youtube = has(kind, "youtube.com/") || has(kind, "youtu.be/");
+    } else if (kind.rfind("plex:", 0) == 0 || kind.rfind("subsonic:", 0) == 0) {
+        // A Plex / Subsonic source (as source_key writes it): its songs come from the server's list (take_server_lists).
+        std::string url = s.source;
+        while (!url.empty() && (url.front() == ' ' || url.front() == '\t')) url.erase(url.begin());
+        while (!url.empty() && (url.back() == ' ' || url.back() == '\t')) url.pop_back();
+        s.src.url = url;
+        s.src.youtube = true;   // songs come in a list, like a YouTube playlist's
     } else if (!kind.empty() && kind != "local") {
         logf("stations: %s has an unknown source = %s; it plays its songs", s.name.c_str(), s.source.c_str());
     }
     s.streaming = s.src.media != 0 || !s.src.url.empty();
 }
+
+bool server_source(const fm::Station& st) { return st.url.rfind("plex:", 0) == 0 || st.url.rfind("subsonic:", 0) == 0; }
+// Plex / Subsonic sources of Custom's that are stations of their own: Custom's source -> the station (g_extras index).
+std::map<int, int> g_server_x;
 
 // A source as station.ini writes it: spotify / apple / tidal, or its link.
 std::string source_key(const fm::Station& st)
@@ -1874,6 +1890,9 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
             s.world_share = (int)GetPrivateProfileIntW(L"station", L"world_share", -1, ini.c_str());
             if (s.world_share > 100) s.world_share = 100;
         }
+        s.on_wheel = GetPrivateProfileIntW(L"station", L"on_wheel", 1, ini.c_str()) != 0;
+        s.position = (int)GetPrivateProfileIntW(L"station", L"position", 0, ini.c_str());
+        if (s.position < 0 || s.position > 999) s.position = 0;
         wchar_t src[1024] = {}, link[1024] = {};
         GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
         GetPrivateProfileStringW(L"station", L"link", L"", link, 1024, ini.c_str());
@@ -1932,11 +1951,50 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         logf("stations: %s gets the permanent id %d (written to its station.ini)", narrow(s.dir).c_str(), id);
     }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
+    // Hidden by its station.ini (on_wheel = 0): kept, and listed on the Stations page.
+    g_hidden.clear();
+    found.erase(std::remove_if(found.begin(), found.end(), [](const ExtraStation& s) {
+        if (s.on_wheel) return false;
+        g_hidden.emplace_back(s.name, s.dir);
+        logf("stations: \"%s\" is hidden (on_wheel = 0 in its station.ini)", s.name.c_str());
+        return true;
+    }), found.end());
+    // The order on the wheel: a station with position = N takes the Nth place among yours (the first free one from there
+    // if two ask for it), the others fill the places left, by number.
+    {
+        const size_t n = found.size();
+        std::vector<int> slot(n, -1);
+        std::vector<size_t> placed;
+        for (size_t k = 0; k < n; ++k) if (found[k].position > 0) placed.push_back(k);
+        std::stable_sort(placed.begin(), placed.end(), [&](size_t a, size_t b) { return found[a].position < found[b].position; });
+        for (size_t k : placed) {
+            size_t p = std::min<size_t>((size_t)found[k].position - 1, n - 1);
+            while (p < n && slot[p] >= 0) ++p;
+            if (p == n) { p = 0; while (slot[p] >= 0) ++p; }
+            slot[p] = (int)k;
+        }
+        size_t next = 0;
+        for (size_t k = 0; k < n; ++k) {
+            if (found[k].position > 0) continue;
+            while (slot[next] >= 0) ++next;
+            slot[next] = (int)k;
+        }
+        if (!placed.empty()) {
+            std::vector<ExtraStation> ordered;
+            ordered.reserve(n);
+            for (int k : slot) ordered.push_back(std::move(found[(size_t)k]));
+            found = std::move(ordered);
+            for (size_t p = 0; p < n; ++p)
+                if (found[p].position > 0)
+                    logf("stations: \"%s\" is number %zu of your stations on the wheel (position = %d)", found[p].name.c_str(), p + 1,
+                         found[p].position);
+        }
+    }
     fm::wheel_window_hook(&logf);
     const size_t limit = (size_t)std::clamp(g_cfg.station_limit, 0, fm::wheel_station_room());
     g_left_out.clear();
     if (found.size() > limit) {
-        logf("stations: %zu stations; the wheel takes %zu (the lowest numbers), the rest play as Custom", found.size(), limit);
+        logf("stations: %zu stations; the wheel takes %zu (the first in wheel order), the rest are left out", found.size(), limit);
         for (size_t k = limit; k < found.size(); ++k) {
             g_left_out.emplace_back(found[k].name, found[k].dir);
             logf("stations: \"%s\" (number %d) is not on the wheel: no room", found[k].name.c_str(), found[k].id);
@@ -2565,6 +2623,16 @@ void take_server_lists()
                 if(source_ids[j]==a.id){ a.slot=j; break; }
         }
         if(a.slot>=0){
+            // A Plex / Subsonic source that is a station of its own: its songs go to the station (Custom keeps a copy
+            // only while it has no songs of its own in music\ and so keeps its other sources).
+            if(const auto x=g_server_x.find(a.slot);x!=g_server_x.end() && x->second<fm::kMaxExtraStations && g_xeng[x->second]){
+                const size_t n=a.tracks.size();
+                if(g_has_local) g_xeng[x->second]->set_tracks(0,std::move(a.tracks));
+                else g_xeng[x->second]->set_tracks(0,a.tracks);
+                static bool told[fm::kMaxExtraStations]={};
+                if(!told[x->second]){ told[x->second]=true; logf("%s: '%s' plays on your station %s (%zu songs)",a.server,a.name.c_str(),g_extras[x->second].name.c_str(),n); }
+                if(g_has_local){ if(!a.id.empty())source_arrived(a.slot,a.id); continue; }
+            }
             g_engine.set_tracks(a.slot,std::move(a.tracks));
             if(!a.id.empty())source_arrived(a.slot,a.id);
             continue;
@@ -2613,6 +2681,9 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
         if (s.src.media == 1) what = "Plays Spotify.";
         else if (s.src.media == 2) what = "Plays Apple Music.";
         else if (s.src.media == 3) what = "Plays TIDAL.";
+        else if (s.src.url.rfind("plex:", 0) == 0) what = "Plays from Plex: " + s.src.url.substr(5);
+        else if (s.src.url.rfind("subsonic:", 0) == 0)
+            what = "Plays from Subsonic: " + (s.src.url.rfind("subsonic:name:", 0) == 0 ? s.src.url.substr(14) : s.name);
         else if (s.src.youtube) what = "Plays a YouTube link:\n" + s.src.url;
         else if (!s.src.url.empty()) what = "Plays a stream:\n" + s.src.url;
         else if (g_xeng[i]) what = "Plays the songs in its folder.";
@@ -2625,11 +2696,19 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
         if (s.is_auto) what += "\nMade for you from a source you turned on.";
         out.emplace_back(what, s.name);
     }
+    for (const auto& [name, dir] : g_hidden) {
+        const size_t cut = dir.find_last_of(L"\\/");
+        out.emplace_back("Hidden: its station.ini has on_wheel = 0. Its folder, music and settings are kept.\n\nTo bring it back, "
+                         "remove that line (or set on_wheel = 1), then restart the game.\n\nFolder: stations\\" +
+                         narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
+                         name + " (hidden)");
+    }
     for (const auto& [name, dir] : g_left_out) {
         const size_t cut = dir.find_last_of(L"\\/");
         out.emplace_back("Not on the wheel: the game's radio wheel has room for " + std::to_string(fm::wheel_station_room()) +
-                         " stations of your own, and this one has a higher number than those.\n\nRemove or move out "
-                         "another station's folder to make room, then restart the game.\n\nFolder: stations\\" +
+                         " stations of your own, and this one comes after those (by position, then number).\n\nHide another station "
+                         "(on_wheel = 0 in its station.ini), give this one a lower position, or move out another station's "
+                         "folder, then restart the game.\n\nFolder: stations\\" +
                          narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
                          name + " (not on the wheel)");
     }
@@ -2674,6 +2753,8 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
             if ((int)k != i && same_name(name, g_extras[k].name)) return "Another station is already called " + g_extras[k].name + ". Choose another name.";
         for (const auto& lo : g_left_out)
             if (same_name(name, lo.first)) return "Another station is already called " + lo.first + ". Choose another name.";
+        for (const auto& hd : g_hidden)
+            if (same_name(name, hd.first)) return "Another station is already called " + hd.first + ". Choose another name.";
         {
             const std::wstring root = s.dir.substr(0, s.dir.size() - own.size() - 1);
             WIN32_FIND_DATAW fd;
@@ -4072,15 +4153,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_watch_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
-    // Separate stations: the sources turned on for Custom that become stations of their own (apps and links; Plex and
-    // Subsonic stay on Custom in this test version).
+    // Separate stations: the sources turned on for Custom that become stations of their own (apps, links, and each
+    // Plex / Subsonic playlist named in plex.txt / subsonic.ini; the server's "*" playlists, added later, stay on Custom).
     const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
     std::vector<AutoSource> autos;
     if (separate)
         for (size_t k = 0; k < stations.size(); ++k) {
             const fm::Station& st = stations[k];
-            const bool server = st.url.rfind("plex:", 0) == 0 || st.url.rfind("subsonic:", 0) == 0;
-            if (st.media || st.youtube || (!st.url.empty() && !server)) autos.push_back({st, (int)k});
+            if (st.media || st.youtube || !st.url.empty()) autos.push_back({st, (int)k});
         }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
     bool x_media[4] = {};   // a station of your own uses this app (1 Spotify, 2 Apple Music, 3 TIDAL)
@@ -4108,7 +4188,11 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                                  s.volume < 0 ? g_cfg.volume : s.volume, 0);
                 g_xeng[i]->set_radio_clock(g_cfg.radio_clock);
                 if (s.src.media) { x_media[s.src.media] = true; g_xeng[i]->request_media(); }
-                if (s.src.youtube) {   // its songs come from the YouTube reader (yt_start below)
+                if (server_source(s.src)) {   // its songs come from the server's list (take_server_lists)
+                    if (s.custom_index >= 0) g_server_x[s.custom_index] = (int)i;
+                    else logf("stations: %s plays %s, which is not turned on in plex.txt / subsonic.ini: no songs", s.name.c_str(),
+                              s.src.url.c_str());
+                } else if (s.src.youtube) {   // its songs come from the YouTube reader (yt_start below)
                     // A link of Custom's that is taken off it: its list goes to this station instead (read once).
                     bool moved = false;
                     if (s.custom_index >= 0 && g_has_local)
@@ -4125,7 +4209,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                     g_xwatch[i] = std::thread(watch_folder, s.dir, known, g_xeng[i].get());
             }
             const char* what = s.src.media == 1 ? "Spotify" : s.src.media == 2 ? "Apple Music" : s.src.media == 3 ? "TIDAL"
-                             : s.src.youtube ? "a YouTube link" : !s.src.url.empty() ? "a stream link" : nullptr;
+                             : s.src.url.rfind("plex:", 0) == 0 ? "a Plex playlist" : s.src.url.rfind("subsonic:", 0) == 0
+                             ? "a Subsonic playlist" : s.src.youtube ? "a YouTube link" : !s.src.url.empty() ? "a stream link" : nullptr;
             if (what)
                 logf("stations: your station %zu: \"%s\" (id %d, %08X): plays %s, %s", i + 1, s.name.c_str(), s.id, s.hash, what,
                      s.logo.empty() ? "Custom's logo" : "its own logo");
