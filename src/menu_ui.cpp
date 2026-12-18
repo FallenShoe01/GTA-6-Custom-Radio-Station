@@ -101,7 +101,7 @@ static std::string number(double n) {
 }
 static std::string unit(const Field &f) {
     const auto &k = f.key;
-    if (k == "volume" || k == "game_radio_volume" || k == "world_share" || k == "volume_step")
+    if (k == "volume" || k == "game_radio_volume" || k == "world_share" || k == "volume_step" || k == "soloist_game_volume")
         return "%";
     if (k == "music_boost" || k == "spotify_boost" || k == "apple_music_boost")
         return " dB";
@@ -251,6 +251,11 @@ static std::string named_choice(const Field &f, const std::string &s) {
     return choice_name(s);
 }
 static std::string shown(const Field &f, const std::string &s) {
+    if (f.key == "soloist_volume_mode") {
+        if (upper(s) == "UNMANAGED") return "Unmanaged";
+        if (upper(s) == "FIXED") return "Fixed";
+        if (upper(s) == "LIMIT") return "Limit";
+    }
     if (s.empty())
         return shortcut(f) ? "Unassigned" : "(empty)";
     if (f.kind == "key") {
@@ -280,6 +285,12 @@ bool Menu::show_field(const Field &f, Tier tier) const {
         if (f.key == "world_share") return upper(get("world_genre")) == "ANY";
     }
     if (f.key == "level_target" || f.key == "level_mode") return get("level_songs") == "1";
+    if (f.key.starts_with("soloist_") && (get("game_sound")!="1" || upper(get("mode"))!="WHEEL")) return false;
+    if (f.key.starts_with("soloist_") && f.key != "soloist_prepare_early") {
+        if (get("spotify") != "1" || upper(get("spotify_player")) == "BROWSER") return false;
+        if (get("soloist_prepare_early") != "1") return false;
+        if (f.key != "soloist_volume_mode" && upper(get("soloist_volume_mode")) == "UNMANAGED") return false;
+    }
     if (f.key == "spotify_player" || f.key == "spotify_launch" || f.key == "spotify_boost") {
         if (get("spotify") != "1") return false;
         if (f.key == "spotify_launch") return upper(get("spotify_player")) != "BROWSER";

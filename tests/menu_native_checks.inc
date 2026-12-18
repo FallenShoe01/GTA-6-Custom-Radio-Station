@@ -114,7 +114,7 @@ static int check_native_radio(){
         REQUIRE(help.find("Saves automatically.")==std::string::npos);
     }
     REQUIRE(!field("pad_scrub_hold") && ix("pad_scrub_hold")==n.items().size());
-    REQUIRE(expected==77 && hidden==34);
+    REQUIRE(expected==81 && hidden==34);
     REQUIRE(row("volume").label=="Custom Radio (%)" && row("game_radio_volume").label=="Built-in stations (%)");
     REQUIRE(row("volume").help.find("100%")!=std::string::npos);
     REQUIRE(row("key_pause").label=="Play / pause: Pause");
@@ -123,7 +123,7 @@ static int check_native_radio(){
     REQUIRE(row("now_playing").help.find("\nEvery song:")!=std::string::npos);
     REQUIRE(row("spotify_player").help.find("\nWeb player:")!=std::string::npos);
     REQUIRE(row("world_genre").help.find("\nOff:")!=std::string::npos);
-    std::cout<<"PASS menu copy: 73 settings; separate defaults, controls, options and tips.\n";
+    std::cout<<"PASS menu copy: 81 settings; separate defaults, controls, options and tips.\n";
     REQUIRE(row("volume").current==78 && row("volume").help.find("90%")!=std::string::npos);
     REQUIRE(change("volume",62) && change("volume",63) && !saves);
     REQUIRE(n.update(UINT64_MAX) && saves==1 && data["volume"]=="63");
@@ -249,9 +249,9 @@ static int check_native_radio(){
             REQUIRE(item.kind==NativeRow::slider && (item.flags & NativeRow::exact));
     }
     REQUIRE(controls==std::vector<std::string>({"PRESET","CONTROLLER - RADIO WHEEL","KEYBOARD SHORTCUTS"}));
-    REQUIRE(advanced==std::vector<std::string>({"AUDIO","PLAYBACK","YOUTUBE","SPOTIFY","APPLE MUSIC","TIDAL","CONTROLLER - ANYTIME"}));
-    if(n.items().size()!=79)std::fprintf(stderr,"native rows: %zu\n",n.items().size());
-    REQUIRE(n.items().size()==79);
+    REQUIRE(advanced==std::vector<std::string>({"AUDIO","PLAYBACK","YOUTUBE","SPOTIFY","SPOTIFAST / SOLOIST","APPLE MUSIC","TIDAL","CONTROLLER - ANYTIME"}));
+    if(n.items().size()!=83)std::fprintf(stderr,"native rows: %zu\n",n.items().size());
+    REQUIRE(n.items().size()==83);
     REQUIRE(change("key_vol_down") && change("record") && n.input("[",false,true) && change("save"));
     REQUIRE(change("key_vol_up") && change("record") && n.input("]",false,true) && change("save"));
     REQUIRE(command(8,"key_vol_up") && data["key_vol_up"]=="=" && data["key_vol_down"]=="[");
@@ -397,6 +397,14 @@ static int check_native_radio(){
     REQUIRE(row("music_boost").current==60 && row("music_boost").label=="Music boost: +6 dB");
     REQUIRE(row("level_target").current==80 && row("level_target").label=="Target loudness: -12 LUFS");
     REQUIRE(row("spotify_boost").current==40 && row("spotify_boost").label=="Spotify boost: 0 dB");
+    REQUIRE(row("soloist_game_volume").kind==NativeRow::slider && row("soloist_game_volume").current==75);
+    REQUIRE(row("soloist_game_volume").maximum==100 && row("soloist_game_volume").minimum==0);
+    REQUIRE(row("soloist_game_volume").help.find("damage hearing")!=std::string::npos);
+    REQUIRE(change("soloist_game_volume",61) && n.update(UINT64_MAX) && data["soloist_game_volume"]=="61");
+    REQUIRE(row("spotify_boost").current==40);
+    REQUIRE(change("soloist_volume_mode",1) && !row("soloist_game_volume").enabled);
+    REQUIRE(change("soloist_volume_mode",0) && row("soloist_game_volume").enabled);
+    REQUIRE(command(8,"soloist_game_volume") && data["soloist_game_volume"]=="75");
     REQUIRE(row("spotify_player").help.find("direction")!=std::string::npos);
     REQUIRE(row("spotify_player").help.find("browser")!=std::string::npos);
     REQUIRE(change("music_boost",0) && n.update(UINT64_MAX) && data["music_boost"]=="-12");

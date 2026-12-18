@@ -124,9 +124,20 @@ through Spotify, not the mod. The mod uses Windows media controls.
   Volume changes affect the whole browser, so keep other tabs quiet.
 - Microsoft Store and Spotifast: The Spotify app from the Microsoft Store and
   Spotifast count as the desktop app too.
+- Spotifast with Soloist on Windows / Vodka. Start Spotifast with local Soloist
+  selected before starting the game. Use wheel mode, game sound and the Automatic
+  or Desktop app player. Under Advanced > Spotifast / Soloist, Prepare early
+  lowers the extra Windows session and holds it through pauses. Restart after
+  changing this switch. Separate playback (game_sound=0) skips this helper.
+  In-app volume is a saved target. Limit only lowers a higher app level.
+  Fixed may raise it. Unmanaged leaves it alone. 75% is a quality reference.
+  Start low. High levels can distort audio and damage hearing. Pause before
+  exiting. The worker can wait up to 60 seconds for safe restoration.
+  Manual changes take priority. See soloist-mixer.log next to radio.ini.
 
-When you switch sources or close the game normally, the mod restores the mixer
-levels it changed. It respects later manual adjustments.
+The Soloist worker keeps the desktop level low across source changes. For other
+Spotify players the mod restores the mixer levels it changed when you switch
+sources or close the game normally. It respects later manual adjustments.
 
 Advanced > Spotify > Player defaults to Automatic, which prefers the desktop app.
 Open Spotify if closed can launch the app when you select Spotify. Loading a save

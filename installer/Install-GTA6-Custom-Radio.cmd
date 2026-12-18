@@ -586,6 +586,12 @@ function Copy-ModFiles([string]$src, [string]$dir, [string]$profilePath) {
     New-Item -ItemType Directory -Force -Path $data | Out-Null
     Copy-Item -LiteralPath (Join-Path $src "plugins\$DATA_NAME.asi") -Destination (Join-Path $plugins "$DATA_NAME.asi") -Force
     $srcData = Join-Path $src "plugins\$DATA_NAME"
+    # Only Vodka uses the optional Soloist worker. Older release ZIPs do not include it.
+    $soloist = Join-Path $srcData 'Soloist.Native.exe'
+    if ((Test-Path -LiteralPath (Join-Path $dir 'vodka.exe') -PathType Leaf) -and
+        (Test-Path -LiteralPath $soloist -PathType Leaf)) {
+        Copy-Item -LiteralPath $soloist -Destination $data -Force
+    }
     # The HUD loads its theme next to the plugin, not from an integrated host's shared profile.
     # Fill gaps on updates without replacing a player's own font or button artwork.
     $srcTheme = Join-Path $srcData 'radio-menu-theme'
@@ -751,6 +757,10 @@ function Invoke-Uninstall([string]$preselected) {
     }
     if (-not (Wait-RunnerClosed $dir)) { return 3 }
     if (Test-Path -LiteralPath $asi) { Remove-Item -LiteralPath $asi -Force; Write-Ok "Removed plugins\$DATA_NAME.asi" }
+    $soloist = Join-Path $data 'Soloist.Native.exe'
+    if (!$layout.Integrated -and (Test-Path -LiteralPath $soloist -PathType Leaf)) {
+        Remove-Item -LiteralPath $soloist -Force
+    }
     if ($layout.Integrated) {
         Write-Ok 'Shared profile kept. You can now re-enable the built-in radio.'
         return 0

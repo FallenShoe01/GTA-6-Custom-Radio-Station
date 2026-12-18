@@ -536,6 +536,32 @@ int wmain(int argc, wchar_t **argv) {
         fm::yt_set_preload(g_cfg.yt_preload,g_cfg.yt_preload_songs,g_cfg.yt_preload_mb);
         std::cout<<"PASS YouTube preload: saves live, stays within the cache and follows a smaller cache.\n";
     }
+    // Test both real Windows event names, live fields and failed-save isolation.
+    {
+        const auto ini=root/L"radio.ini";
+        const auto before=get(ini);
+        const auto kept=g_cfg;
+        const auto pid=std::to_wstring(GetCurrentProcessId());
+        HANDLE vol=CreateEventW(nullptr,FALSE,FALSE,(L"Local\\CustomRadio.Soloist.Level."+pid).c_str());
+        HANDLE restore=CreateEventW(nullptr,FALSE,FALSE,(L"Local\\CustomRadio.Soloist.Restore."+pid).c_str());
+        REQUIRE(vol && restore);
+        put(ini,kDefaultIni);
+        REQUIRE(defaults.at("soloist_prepare_early")=="1" && defaults.at("soloist_game_volume")=="75");
+        REQUIRE(save_option(*fm::menu::field("soloist_game_volume"),"75","64").empty());
+        REQUIRE(g_cfg.soloist_game_volume==64 && WaitForSingleObject(vol,0)==WAIT_OBJECT_0);
+        REQUIRE(WaitForSingleObject(restore,0)==WAIT_TIMEOUT);
+        REQUIRE(save_option(*fm::menu::field("soloist_restore_volume"),"1","0").empty());
+        REQUIRE(!g_cfg.soloist_restore_volume && WaitForSingleObject(restore,0)==WAIT_OBJECT_0);
+        REQUIRE(WaitForSingleObject(vol,0)==WAIT_TIMEOUT);
+        REQUIRE(!save_option(*fm::menu::field("soloist_game_volume"),"75","99").empty());
+        REQUIRE(g_cfg.soloist_game_volume==64 && WaitForSingleObject(vol,0)==WAIT_TIMEOUT);
+        REQUIRE(save_option(*fm::menu::field("soloist_volume_mode"),"limit","unmanaged").empty());
+        REQUIRE(g_cfg.soloist_volume_mode=="unmanaged" && WaitForSingleObject(vol,0)==WAIT_OBJECT_0);
+        CloseHandle(vol);
+        CloseHandle(restore);
+        put(ini,before);
+        g_cfg=kept;
+    }
     // Settings save updates the live value but not other pending or unrelated keys.
     REQUIRE(save_option(*fm::menu::field("volume"), "35", "64").empty());
     REQUIRE(g_engine.volume() == 64);
