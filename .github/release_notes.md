@@ -1,6 +1,29 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC, WMA), YouTube / YouTube Music playlists, SoundCloud links, your Plex or Subsonic server, Spotify, Apple Music or TIDAL on it.
 
+### New in 1.9.2
+
+**Built for VISE 0.8.0.** Still runs on VISE 0.4.0 and newer.
+
+**Fixes**
+
+- **Stuck at "loading shaders" on Larp City.** The mod put your station logo on the wheel by hooking how the game reads its files, which is also how its shaders load. Where VISE can show pictures (VISE 0.4 and newer) the logo now goes through VISE, and the mod no longer touches the game's file reads. Fixes issue #101, reported by timmmyyyyyyy.
+- **Music over phone calls.** Custom now pauses while a call is connected and carries on when it ends (needs VISE 0.7 or newer). Fixes issue #100, reported by enenlxs.
+- **No sound on a bicycle, again.** Besides bicycles, any vehicle the game says has no radio now counts as being on foot, so headphones keep playing Custom. Fixes issue #96, reported by VariAres325.
+- **Chinese, Japanese and Korean song titles** showed as "?" in the Now Playing card. Text that VISE's fonts don't have is now drawn by Windows. Fixes issue #103, reported by Leo131Reo.
+- **Kerosene's menu closing by itself and scrolling too fast.** Kerosene was loading twice: through VISE and from its own copy in `mods`. When Kerosene runs through VISE, the installer now offers to move the copy in `mods` aside, so it loads once. Fixes issue #104, reported by PrinceRegen.
+- **Custom Radio Settings on Larpcity.** Larpcity's pause menu has no room for the Custom Radio Settings row. When that happens, the settings panel opens at the lower left of the pause menu instead, or with **F7**, and `radio.log` says why. Issue #93, reported by MrRobotA.
+- **Spotifast Soloist plays through the in-game radio** (thanks to batbatb, PR #99), with the car's volume, muffling and distance, instead of straight from Windows.
+
+**New**
+
+- **Remember song position.** Turn on **Sources → Remember song position** (`remember_position=1`) and after a restart Custom starts on the song you were on, where you left it. Works for your music folder, YouTube and SoundCloud, Plex and Subsonic. Off by default. Issue #94, requested by stableneo.
+
+**Updating:** Close the game and run this release's installer. Choose **[1] Install / Update**. If you already have **VISE 0.4.0 or newer**, choose **[2] Custom Radio only** at the VISE prompt. Your music, settings and links stay in place; the new settings are added to `radio.ini` with their defaults. [Installation guide](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/v1.9.2/README.md#install-or-update)
+
+<details>
+<summary>Previous release (1.9.1)</summary>
+
 ### New in 1.9.1
 
 **Built for VISE 0.7.1.** Still runs on VISE 0.4.0 and newer.
@@ -23,6 +46,8 @@ Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC, WMA), YouTube / YouTu
 - **Kerosene and Custom Radio together.** The installer can now install Kerosene through VISE, so both load from the same launcher: answer **y** when it asks (it's no unless you do), or use `/kerosene`. If Kerosene's own installer already replaced VISE's loader, which stops VISE and Custom Radio from loading, the installer offers to put VISE's back. Issue #59, requested by willbasic, and issue #79, reported by CladInShadows99.
 
 **Updating:** Close the game and run this release's installer. Choose **[1] Install / Update**. If you already have **VISE 0.4.0 or newer**, choose **[2] Custom Radio only** at the VISE prompt. Your music, settings and links stay in place; the new settings are added to `radio.ini` with their defaults. [Installation guide](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/v1.9.1/README.md#install-or-update)
+
+</details>
 
 <details>
 <summary>Previous release (1.9.0)</summary>
