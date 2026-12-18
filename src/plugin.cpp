@@ -2361,15 +2361,33 @@ void VISE_CALL on_tick(void*, double dt)
     // A bicycle has no radio: on one you hear what you heard on foot (headphones, speakers), and the radio wheel
     // works as it does on foot. Counting it as a car stopped Custom on a BMX with headphones on (#87, #85).
     static vise::NativeHandle s_bike_checked{};
-    static bool s_bike = false;
+    static bool s_bike = false, s_bicycle = false;
+    static int s_radioless = 0;        // checks in a row the game said this vehicle has no radio
+    static double s_radio_check = 0.0;
     if (veh.valid() && !same(veh, s_bike_checked)) {
         s_bike_checked = veh;
         const auto model = inv.call<uint32_t>(N::ENTITY::GET_ENTITY_MODEL, veh);
-        s_bike = model && inv.call<bool>(N::VEHICLE::IS_THIS_MODEL_A_BICYCLE, model);
+        s_bicycle = model && inv.call<bool>(N::VEHICLE::IS_THIS_MODEL_A_BICYCLE, model);
+        s_radioless = 0;
+        s_radio_check = 0.0;
+        s_bike = s_bicycle;
         if (s_bike) logf("custom-radio: on a bicycle (no radio of its own): Custom plays as on foot");
     } else if (!veh.valid()) {
         s_bike_checked = {};
-        s_bike = false;
+        s_bike = s_bicycle = false;
+        s_radioless = 0;
+    }
+    // The game's own "does it have a radio" covers what the model check misses (#96). Asked again every second and
+    // only once fully seated, so a car's answer while still getting in never takes its radio away.
+    if (veh.valid() && !s_bicycle && (s_radio_check -= dt) <= 0.0) {
+        s_radio_check = 1.0;
+        const bool seated = inv.call<bool>(N::PED::IS_PED_IN_VEHICLE, ped, veh, false);
+        const auto has_radio = seated ? inv.try_call<bool>(N::AUDIO::DOES_PLAYER_VEH_HAVE_RADIO) : std::nullopt;
+        s_radioless = has_radio.has_value() && !*has_radio ? std::min(s_radioless + 1, 2) : 0;
+        const bool none = s_radioless >= 2;
+        if (none != s_bike) logf("custom-radio: %s", none ? "this vehicle has no radio of its own: Custom plays as on foot"
+                                                          : "this vehicle has a radio after all");
+        s_bike = none;
     }
     const bool in_vehicle = veh.valid() && !s_bike;
 
