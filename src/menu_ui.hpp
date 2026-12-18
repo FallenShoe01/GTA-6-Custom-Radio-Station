@@ -19,6 +19,10 @@ struct Actions {
     std::function<std::vector<std::pair<std::string, std::string>>()> links; // URL, label
     std::function<std::vector<std::pair<std::string, std::string>>()> stations; // details, station name (Stations page)
     std::function<std::string()> stations_folder;                              // opens the stations folder
+    // A station's settings by its place on the Stations page (0 = Custom): name, folder, shuffle, volume, local,
+    // has_engine; empty = none to change. Setting one returns the message to show.
+    std::function<std::map<std::string, std::string>(int)> station_get;
+    std::function<std::string(int, const std::string &, const std::string &)> station_set;
     std::function<std::string(const std::string &)> remove, link_status, retry;
     std::function<AudioPath()> audio;
     std::function<bool()> spotify_capture_failed, apple_capture_failed, xbox_prompts;

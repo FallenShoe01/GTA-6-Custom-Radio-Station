@@ -24,6 +24,8 @@ bool text_hook_build(LogFn log, const std::string& name);
 bool text_hook_ready();
 // PROTOTYPE (multi-native): the names of the stations of your own ({label, name}; up to 8). Before text_hook_build.
 void text_hook_set_station_names(std::vector<std::pair<uint32_t, std::string>> names);
+// A station of your own renamed while the game runs (label = its hash): the wheel shows it from its next opening.
+bool text_hook_rename_station(uint32_t label, const std::string& name);
 // Changes Custom's label text after text_hook_build succeeded (game thread). The game may keep
 // showing the old text until the radio wheel is opened again.
 bool text_hook_set(const std::string& text);

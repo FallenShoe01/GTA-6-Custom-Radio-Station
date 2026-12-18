@@ -49,6 +49,7 @@ constexpr size_t kMemSize = 0x12000;
 constexpr int kMaxNames = 8;
 std::vector<std::pair<uint32_t, std::string>> g_pending_names;
 uint32_t g_name_label[kMaxNames] = {};
+int g_name_active[kMaxNames] = {};   // which of its two buffers a name's object points at (+0x4000 / +0x6000 + 0x400 * i)
 std::atomic<int> g_nnames{0};
 constexpr size_t kNameBuf[2] = {0x400, 0x800};   // two 0x400-byte buffers (trampoline is at +0x1000)
 
@@ -294,6 +295,25 @@ bool text_hook_install(LogFn L, uint32_t template_label)
 
 void text_hook_set_station_names(std::vector<std::pair<uint32_t, std::string>> names) { g_pending_names = std::move(names); }
 
+bool text_hook_rename_station(uint32_t label, const std::string& name)
+{
+    if (name.empty()) return false;
+    for (auto& p : g_pending_names)
+        if (p.first == label) p.second = name;   // (before the names are built: they're built with it)
+    if (!g_fake.load() || !g_kind) return true;
+    for (int i = 0, n = g_nnames.load(std::memory_order_acquire); i < n; ++i) {
+        if (g_name_label[i] != label) continue;
+        // Fill the buffer the game is not reading, then switch the text pointer in one store.
+        const int next = g_name_active[i] ^ 1;
+        uint8_t* b = g_mem + (next ? 0x6000 : 0x4000) + 0x400 * i;
+        if (!write_text(b, name)) return false;
+        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + 0x3000 + 0x10 * i + 8), (LONG64)(uintptr_t)b);
+        g_name_active[i] = next;
+        return true;
+    }
+    return false;
+}
+
 bool text_hook_have_template() { return g_template.load() != nullptr; }
 bool text_hook_ready() { return g_fake.load() != nullptr; }
 void text_hook_disable()
@@ -356,6 +376,7 @@ bool text_hook_build(LogFn L, const std::string& name)
         if (!write_text(b, text)) continue;
         const uint64_t bp = (uint64_t)(uintptr_t)b;
         memcpy(o + field, &bp, 8);
+        g_name_active[names] = 0;
         g_name_label[names++] = label;
         L("text: station label %08X reads \"%s\"", label, text.c_str());
     }

@@ -58,7 +58,7 @@ private:
     void restore(const Field*,std::string);
     void context_rows();
     void load_library();
-    void library_event(const std::string&);
+    void library_event(const std::string&,int value=1);
     void draft_rows();
     void binding_rows(const Field&);
     void mark_input();

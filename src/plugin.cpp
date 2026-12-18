@@ -1667,6 +1667,9 @@ struct ExtraStation {
     bool streaming = false;  // an app or a link instead of its folder's songs
     bool is_auto = false;    // made for a source turned on for Custom (station.ini auto = 1)
     int custom_index = -1;   // that source's place on Custom (taken off it while this station is there)
+    // D2: its own settings (station.ini shuffle = / volume =); -1 = Custom's.
+    int shuffle = -1;
+    int volume = -1;
 };
 // A source turned on for Custom that becomes a station of its own with separate_stations=1.
 struct AutoSource {
@@ -1766,6 +1769,10 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         if (s.name.empty()) s.name = narrow(n);
         s.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
         s.is_auto = GetPrivateProfileIntW(L"station", L"auto", 0, ini.c_str()) != 0;
+        s.shuffle = (int)GetPrivateProfileIntW(L"station", L"shuffle", -1, ini.c_str());
+        if (s.shuffle > 1) s.shuffle = 1;
+        s.volume = (int)GetPrivateProfileIntW(L"station", L"volume", -1, ini.c_str());
+        if (s.volume > 100) s.volume = 100;
         wchar_t src[1024] = {}, link[1024] = {};
         GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
         GetPrivateProfileStringW(L"station", L"link", L"", link, 1024, ini.c_str());
@@ -2430,6 +2437,7 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
     if (!g_cfg.game_sound) custom += "\n\nStations of your own need music through the game's speakers (game_sound=1).";
     else if (!g_started_separate) custom += "\n\nSeparate stations is off" + std::string(separate ? " until you restart the game." : ".");
     else if (!separate) custom += "\n\nSeparate stations turns off when you restart the game.";
+    custom += "\n\nCustom's name, shuffle and volume are in Appearance and Playback.";
     out.emplace_back(custom, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name);
     for (size_t i = 0; i < g_extras.size(); ++i) {
         const ExtraStation& s = g_extras[i];
@@ -2452,6 +2460,55 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
         out.emplace_back("Turn on Spotify, Apple Music or TIDAL, add a YouTube link, or make a folder in the stations folder, "
                          "then restart the game.", "No stations of your own yet");
     return out;
+}
+// D2: a station of your own's settings for the Stations page (ix = its place there; 0 is Custom).
+static std::map<std::string, std::string> menu_station_get(int ix)
+{
+    std::map<std::string, std::string> m;
+    const int i = ix - 1;
+    if (i < 0 || i >= (int)g_extras.size()) return m;
+    const ExtraStation& s = g_extras[i];
+    const size_t cut = s.dir.find_last_of(L"\\/");
+    m["name"] = s.name;
+    m["folder"] = narrow(cut == std::wstring::npos ? s.dir : s.dir.substr(cut + 1));
+    m["local"] = g_xeng[i] && !s.streaming ? "1" : "0";
+    m["has_engine"] = g_xeng[i] ? "1" : "0";
+    m["shuffle"] = (s.shuffle < 0 ? g_cfg.shuffle : s.shuffle != 0) ? "1" : "0";
+    m["volume"] = std::to_string(g_xeng[i] ? g_xeng[i]->volume() : s.volume < 0 ? g_cfg.volume : s.volume);
+    return m;
+}
+static std::string menu_station_set(int ix, const std::string& key, const std::string& value)
+{
+    const int i = ix - 1;
+    if (i < 0 || i >= (int)g_extras.size()) return "This station is gone. Reopen the list.";
+    ExtraStation& s = g_extras[i];
+    const std::wstring ini = s.dir + L"\\station.ini";
+    if (key == "name") {
+        const size_t a = value.find_first_not_of(" \t"), b = value.find_last_not_of(" \t");
+        const std::string name = a == std::string::npos ? std::string() : value.substr(a, b - a + 1);
+        if (name.empty()) return "Enter a station name.";
+        if (name == s.name) return "No changes.";
+        if (!WritePrivateProfileStringW(L"station", L"name", widen(name).c_str(), ini.c_str())) return "Could not save the name.";
+        logf("stations: \"%s\" renamed \"%s\"", s.name.c_str(), name.c_str());
+        s.name = name;
+        fm::text_hook_rename_station(s.hash, name);
+        return "Saved. Reopen the radio wheel to see the new name.";
+    }
+    if (key == "shuffle") {
+        s.shuffle = value == "1";
+        if (!WritePrivateProfileStringW(L"station", L"shuffle", s.shuffle ? L"1" : L"0", ini.c_str())) return "Could not save.";
+        if (g_xeng[i]) g_xeng[i]->set_shuffle(s.shuffle != 0);
+        logf("stations: %s: shuffle %s", s.name.c_str(), s.shuffle ? "on" : "off");
+        return s.shuffle ? "Shuffle on. Starts with the next song." : "Shuffle off. Starts with the next song.";
+    }
+    if (key == "volume") {
+        const int v = std::clamp(atoi(value.c_str()), 0, 100);
+        s.volume = v;
+        if (g_xeng[i]) g_xeng[i]->change_volume(v - g_xeng[i]->volume());
+        if (!WritePrivateProfileStringW(L"station", L"volume", std::to_wstring(v).c_str(), ini.c_str())) return "Could not save.";
+        return "";
+    }
+    return "Unknown setting.";
 }
 #include "menu_integration.inc"
 
@@ -3164,7 +3221,7 @@ void VISE_CALL on_tick(void*, double dt)
         if (step_now) {
             const int d = dir * std::clamp(g_cfg.volume_step,1,fm::menu::max_wheel_volume_step);
             g_vol_ms = GetTickCount64();
-            g_vol_shown = volume_saves.adjust(g_custom_live || speaker_input,d,g_vol_ms);
+            g_vol_shown = volume_saves.adjust(our_live() || speaker_input,d,g_vol_ms);
         }
     }
     // Volume keys work with the wheel open or closed. They changed the volume without showing
@@ -3173,7 +3230,9 @@ void VISE_CALL on_tick(void*, double dt)
     if (k_up != k_down) {
         g_vol_ms = GetTickCount64();
         g_vol_shown = volume_saves.adjust(true, k_up ? 5 : -5, g_vol_ms);
-        if (!session.visible) note("Custom Radio volume " + std::to_string(g_vol_shown) + "%");
+        if (!session.visible)
+            note((g_x_live && g_cur_x >= 0 ? g_extras[g_cur_x].name : std::string("Custom Radio")) + " volume " +
+                 std::to_string(g_vol_shown) + "%");
     }
     if (g_song_state == 0 && g_cfg.wheel_mode &&
         (g_cfg.lyrics || g_cfg.song_bar || g_cfg.wheel_volume || g_cfg.show_controls || g_cfg.now_playing)) {
@@ -3817,7 +3876,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 g_xeng[i]->set_feed(int(i) + 1);
                 g_xeng[i]->set_game_feed(true);
                 const std::vector<std::wstring> known = s.files;   // for its folder watch (below)
-                g_xeng[i]->start(&logf, {s.src}, std::move(s.files), g_cfg.shuffle, g_cfg.volume, 0);
+                g_xeng[i]->start(&logf, {s.src}, std::move(s.files), s.shuffle < 0 ? g_cfg.shuffle : s.shuffle != 0,
+                                 s.volume < 0 ? g_cfg.volume : s.volume, 0);
                 g_xeng[i]->set_radio_clock(g_cfg.radio_clock);
                 if (s.src.media) { x_media[s.src.media] = true; g_xeng[i]->request_media(); }
                 if (s.src.youtube) {   // its songs come from the YouTube reader (yt_start below)

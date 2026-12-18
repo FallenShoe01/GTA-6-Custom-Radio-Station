@@ -117,6 +117,9 @@ std::string control_name(const Field& f){
     return p?std::string(p->heading)+": "+p->label:f.label;
 }
 } // namespace
+// Renaming a station of your own: edited like Station name, saved to the station's station.ini.
+Field station_rename_field{"@station_name","Station name","Music sources","","text","",0,0,false,Tier::regular,
+                           "Change the name shown on the radio wheel."};
 void NativePane::layout(){
     if(!pages[0].empty())return;
     for(const auto& p:settings_order){
@@ -369,6 +372,12 @@ void NativePane::navigate(Page next,std::string focus){
     page=next;focus_id=std::move(focus);++edit_token;
 }
 void NativePane::back(){
+    if(station_list && page==Page::value){   // renaming a station: back to its page
+        menu.spec=nullptr;menu.draft.clear();
+        if(menu.visible())menu.go(4);
+        navigate(Page::item,"st.name");
+        return;
+    }
     if(page==Page::remove){files.cancel();links.cancel();navigate(Page::item,"item.remove");}
     else if(page==Page::item){
         auto& lib=lib_now();
@@ -437,7 +446,19 @@ void NativePane::context_rows(){
         }
         if(stations.items.empty())return;
         const auto& [key,name]=stations.items[stations.index];
-        action(title,"list","Return to list",name+"\n\n"+key);
+        const auto st=menu.act.station_get?menu.act.station_get(stations.index):std::map<std::string,std::string>{};
+        auto get=[&](const char* k){const auto it=st.find(k);return it==st.end()?std::string():it->second;};
+        if(st.empty()){action(title,"list","Return to list",name+"\n\n"+key);return;}
+        const std::string info=get("name")+"\n\n"+key;
+        action(title,"list","Return to list",info);
+        action(title,"st.name","Name: "+get("name"),"Change the name shown on the radio wheel.\n\nKept in the station's station.ini. Reopen the radio wheel to see it.");
+        const bool local=get("local")=="1",engine=get("has_engine")=="1";
+        add(current_tab,title,"st.shuffle","Shuffle",local?"Play this station's songs in random order.\n\nStarts with the next song."
+            :"Only for stations that play the songs in their folder.",NativeRow::toggle,get("shuffle")=="1",1,local);
+        const int vol=std::clamp(std::atoi(get("volume").c_str()),0,100);
+        add(current_tab,title,"st.volume","Volume: "+std::to_string(vol)+"%",engine?"Set this station's volume.\n\nThe volume keys change it too while the station plays in your car."
+            :"This station plays Custom's music, at Custom's volume.",NativeRow::slider,vol,100,engine);
+        rows.back().step=5;
         return;
     }
     auto& lib=youtube?links:files;
@@ -476,7 +497,7 @@ void NativePane::context_rows(){
         action(title,"item.remove",youtube?"Remove link...":"Remove song...",info);
     }
 }
-void NativePane::library_event(const std::string& id){
+void NativePane::library_event(const std::string& id,int value){
     auto& lib=lib_now();
     auto& a=menu.act;
     if(id=="list" || id=="no"){back();return;}
@@ -486,6 +507,19 @@ void NativePane::library_event(const std::string& id){
         if(id.starts_with("entry.")){
             lib.index=std::stoi(id.substr(6));
             navigate(Page::item,"list");
+        }
+        if(page==Page::item && a.station_get && a.station_set){
+            if(id=="st.name"){
+                auto st=a.station_get(lib.index);
+                if(st.empty())return;
+                station_rename_field.def=st["folder"];
+                menu.data[station_rename_field.key]=st["name"];
+                menu.start_edit(station_rename_field,4);
+                menu.capture=false;
+                navigate(Page::value,"save");
+            }
+            if(id=="st.shuffle")menu.message=a.station_set(lib.index,"shuffle",value?"1":"0");
+            if(id=="st.volume")a.station_set(lib.index,"volume",std::to_string(std::clamp((value+2)/5*5,0,100)));
         }
         return;
     }
@@ -572,7 +606,7 @@ void NativePane::draft_rows(){
     const auto f=menu.spec;
     if(shortcut(*f)){binding_rows(*f);mark_input();return;}
     const std::string title=f->label;
-    if(f->key=="station_name"){
+    if(f->key=="station_name" || f->key==station_rename_field.key){
         const auto& name=menu.draft;
         const auto detail="Type a new name, paste one, or pick characters with Character and Insert character.\n\nEnter: Save\nEsc: Cancel\nBackspace: Delete a character\n\nNew name: "+
             (name.empty()?std::string("(empty)"):name)+"\nCurrent: "+menu.original+"\nDefault: "+f->def;
@@ -643,6 +677,12 @@ void NativePane::draft_event(const std::string& id,int value){
     if(id=="clear"){menu.draft.clear();menu.capture=false;menu.replace_input=false;}
     if(id=="fine"){menu.fine=fine=value!=0;}
     if(id=="more" || id=="less")menu.adjust_number(id=="more"?1:-1);
+    if(id=="save" && f->key==station_rename_field.key){
+        const auto msg=menu.act.station_set?menu.act.station_set(stations.index,"name",menu.draft):std::string("Settings unavailable.");
+        if(msg=="Enter a station name."){menu.message=msg;return;}
+        back();menu.message=msg;feedback="st.name";
+        return;
+    }
     if(id=="save" && !menu.capture){
         menu.save();
         if(!menu.editing()){
@@ -687,7 +727,7 @@ bool NativePane::apply(unsigned ix,int value,uint32_t token){
     feedback=id; menu.message.clear();
 
     if(page==Page::value)draft_event(id,value);
-    else if(page!=Page::root)library_event(id);
+    else if(page!=Page::root)library_event(id,value);
     else if(id=="stations.open"){
         cancel();return_id=id;youtube=false;station_list=true;
         load_library();navigate(Page::library,"stations.folder");

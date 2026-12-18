@@ -15,7 +15,22 @@ struct VolumeSaves {
         uint64_t due=0;
         unsigned failures=0;
     } custom, builtin;
+    uint64_t station_due=0;   // a station of your own's volume to save (D2)
+    int station_ix=-1;
     int adjust(bool is_custom, int delta, uint64_t now){
+        // One of your stations plays in your car: the volume is that station's (kept in its station.ini).
+        if(is_custom && g_x_live && g_cur_x>=0 && g_xeng[g_cur_x]){
+            auto& e=*g_xeng[g_cur_x];
+            const int before=e.volume();
+            e.change_volume(delta);
+            const int level=e.volume();
+            if(level!=before){
+                if(station_ix>=0 && station_ix!=g_cur_x)flush(now,true);
+                station_ix=g_cur_x;station_due=now+550;
+                logf("custom-radio: %s volume %d",g_extras[g_cur_x].name.c_str(),level);
+            }
+            return level;
+        }
         const int before=is_custom?g_engine.volume():g_game_vol;
         if(is_custom)g_engine.change_volume(delta);
         else g_game_vol=std::clamp(g_game_vol+delta,0,100);
@@ -58,12 +73,17 @@ static void apply_live_option(const fm::menu::Field& f) {
     if (f.key == "volume") {
         volume_saves.custom={};
         g_engine.change_volume(g_cfg.volume - g_engine.volume());
+        for (size_t i = 0; i < g_extras.size(); ++i)
+            if (g_xeng[i] && g_extras[i].volume < 0) g_xeng[i]->change_volume(g_cfg.volume - g_xeng[i]->volume());
     }
     if (f.key == "now_playing" && g_cfg.now_playing == 0) {
         g_np_card_ms = g_np_skip_ms = g_np_radio_ms = g_np_src_ms = 0;
     }
-    if (f.key == "shuffle")
+    if (f.key == "shuffle") {
         g_engine.set_shuffle(g_cfg.shuffle);
+        for (size_t i = 0; i < g_extras.size(); ++i)   // stations without their own setting follow Custom's
+            if (g_xeng[i] && g_extras[i].shuffle < 0 && !g_extras[i].streaming) g_xeng[i]->set_shuffle(g_cfg.shuffle);
+    }
     if (f.key == "repeat_count")
         g_engine.set_repeat_count(g_cfg.repeat_count);
     if (f.key == "radio_clock")
@@ -258,6 +278,11 @@ void VolumeSaves::flush(uint64_t now,bool force){
         else pending={};
     };
     persist(custom,"volume",g_cfg.volume,g_engine.volume());
+    if(station_due && (force || now>=station_due)){
+        if(station_ix>=0 && station_ix<(int)g_extras.size() && g_xeng[station_ix])
+            menu_station_set(station_ix+1,"volume",std::to_string(g_xeng[station_ix]->volume()));
+        station_due=0;station_ix=-1;
+    }
     persist(builtin,"game_radio_volume",g_cfg.game_radio_volume,g_game_vol);
 }
 
@@ -291,6 +316,8 @@ void setup_radio_menu() {
     a.paste = clipboard_text;
     a.local_files=[] {return menu_local_files(g_dir);};
     a.stations=[] {return menu_stations();};
+    a.station_get=[](int ix) {return menu_station_get(ix);};
+    a.station_set=[](int ix,const std::string &k,const std::string &v) {return menu_station_set(ix,k,v);};
     a.stations_folder=[]() -> std::string {
         const auto folder=g_dir+L"\\stations";
         CreateDirectoryW(folder.c_str(),nullptr);
