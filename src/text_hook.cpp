@@ -43,7 +43,7 @@ bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
 int g_active = 0;                         // which name buffer the fake object points at
 
-constexpr size_t kMemSize = 0x8000;
+constexpr size_t kMemSize = 0x12000;
 // PROTOTYPE (multi-native): the names of the stations of your own: text objects at +0x3000 + 0x10 * i, their text at
 // +0x4000 + 0x400 * i; label i is the station's hash.
 constexpr int kMaxNames = 8;
@@ -61,9 +61,22 @@ struct SongText {
     int active;
     std::atomic<uint32_t> label;
 };
-SongText g_song[2] = {{0x20, {0x2000, 0x2400}, 0, {0}}, {0x30, {0x2800, 0x2C00}, 0, {0}}};   // title, artist
+// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..8 of your own: objects
+// at +0x3200 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400).
+constexpr int kSongStations = 9;
+SongText g_song[kSongStations][2] = {{{0x20, {0x2000, 0x2400}, 0, {0}}, {0x30, {0x2800, 0x2C00}, 0, {0}}}};
 std::atomic<bool> g_song_ready{false};
-uint32_t g_song_n = 0;
+uint32_t g_song_n[kSongStations] = {};
+void song_layout()
+{
+    for (int st = 1; st < kSongStations; ++st)
+        for (int w = 0; w < 2; ++w) {
+            const size_t k = size_t(2 * st + w);
+            g_song[st][w].obj = 0x3200 + 0x10 * k;
+            g_song[st][w].buf[0] = 0x8000 + 0x800 * k;
+            g_song[st][w].buf[1] = 0x8000 + 0x800 * k + 0x400;
+        }
+}
 
 // Writes text into a 0x400-byte buffer in the template's encoding. Returns false if it can't be encoded.
 bool write_text(uint8_t* str, const std::string& text)
@@ -113,10 +126,10 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
     }
     for (int i = 0, n = g_nnames.load(std::memory_order_acquire); i < n; ++i)
         if (hash == g_name_label[i]) return g_mem + 0x3000 + 0x10 * i;
-    if (g_song_ready.load(std::memory_order_acquire)) {
-        for (const SongText& s : g_song) {
-            if (hash && hash == s.label.load(std::memory_order_acquire)) return g_mem + s.obj;
-        }
+    if (g_song_ready.load(std::memory_order_acquire) && hash) {
+        for (const auto& st : g_song)
+            for (const SongText& s : st)
+                if (hash == s.label.load(std::memory_order_acquire)) return g_mem + s.obj;
     }
     if(((hash & 0xfffff000u)==0xc6ad0000u || hash==0x7021d371u) &&
        menu_dictionary.load(std::memory_order_acquire)){
@@ -323,7 +336,9 @@ bool text_hook_build(LogFn L, const std::string& name)
     const uint64_t sp = (uint64_t)(uintptr_t)(g_mem + kNameBuf[0]);
     memcpy(fake + field, &sp, 8);
     // The song title / artist objects: same model, each pointing at its first (empty) buffer.
-    for (SongText& s : g_song) {
+    song_layout();
+    for (auto& st : g_song)
+    for (SongText& s : st) {
         memcpy(g_mem + s.obj, obj, 0x10);
         memset(g_mem + s.buf[0], 0, 0x400);
         const uint64_t bp = (uint64_t)(uintptr_t)(g_mem + s.buf[0]);
@@ -362,13 +377,13 @@ bool text_hook_set(const std::string& text)
     return true;
 }
 
-bool text_hook_set_song(const std::string& title, const std::string& artist)
+bool text_hook_set_song(const std::string& title, const std::string& artist, int station)
 {
-    if (!g_fake.load() || !g_kind || !g_song_ready.load()) return false;
-    const uint32_t id = kSongTextIdBase + (g_song_n++ % 10000);
+    if (!g_fake.load() || !g_kind || !g_song_ready.load() || station < 0 || station >= kSongStations) return false;
+    const uint32_t id = kSongTextIdBase + uint32_t(station) * 10000 + (g_song_n[station]++ % 10000);
     const std::string* text[2] = {&title, &artist};
     for (int i = 0; i < 2; ++i) {
-        SongText& s = g_song[i];
+        SongText& s = g_song[station][i];
         if (text[i]->empty()) { s.label.store(0, std::memory_order_release); continue; }
         // Fill the buffer the game is not reading, switch the pointer, then publish the new label.
         const int next = s.active ^ 1;
@@ -382,10 +397,10 @@ bool text_hook_set_song(const std::string& title, const std::string& artist)
     return true;
 }
 
-uint32_t text_hook_song_label(bool artist)
+uint32_t text_hook_song_label(bool artist, int station)
 {
-    if (!g_fake.load(std::memory_order_relaxed)) return 0;
-    return g_song[artist ? 1 : 0].label.load(std::memory_order_acquire);
+    if (!g_fake.load(std::memory_order_relaxed) || station < 0 || station >= kSongStations) return 0;
+    return g_song[station][artist ? 1 : 0].label.load(std::memory_order_acquire);
 }
 
 unsigned long long text_hook_wheel_open_ms() { return g_open_ms.load(); }

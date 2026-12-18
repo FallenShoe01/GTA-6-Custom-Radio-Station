@@ -72,19 +72,31 @@ uint32_t station_of(const uint64_t* entity)
     return h;
 }
 
-// Plays Custom: its radio's station is Custom, and either the game has a song line for it (radio on and
-// playing) or it is the vehicle the plugin knows plays Custom (no game song underneath: silent copy).
-bool plays_custom(const uint64_t* entity, uint32_t game_line)
+// PROTOTYPE (multi-native): the stations of your own: their hashes and whose song lines each shows (its own, or
+// Custom's for one that plays Custom's music).
+constexpr int kOwnStations = 8;
+std::atomic<uint32_t> g_own_hash[kOwnStations] = {};
+std::atomic<int> g_own_lines[kOwnStations] = {};
+
+// Whose song lines a radio shows: 0 = Custom's, 1..8 = a station of your own, -1 = none of ours. Its radio's station
+// is Custom (or one of yours), or (without the station lookup) it is the vehicle / a radio the plugin knows plays Custom.
+int plays_custom(const uint64_t* entity, uint32_t game_line)
 {
     const uint64_t lo = entity[0], hi = entity[1];
     const bool known = lo == g_veh_lo.load(std::memory_order_relaxed) && hi == g_veh_hi.load(std::memory_order_relaxed);
     (void)game_line;
-    if (g_station_of) return station_of(entity) == kCustomHash;
-    if (known) return true;
+    if (g_station_of) {
+        const uint32_t h = station_of(entity);
+        if (h == kCustomHash) return 0;
+        for (int i = 0; i < kOwnStations && h; ++i)
+            if (g_own_hash[i].load(std::memory_order_relaxed) == h) return g_own_lines[i].load(std::memory_order_relaxed);
+        return -1;
+    }
+    if (known) return 0;
     const int n = g_radio_n.load(std::memory_order_acquire);
     for (int i = 0; i < n && i < kMaxRadios; ++i)
-        if (lo == g_radio_lo[i].load(std::memory_order_relaxed) && hi == g_radio_hi[i].load(std::memory_order_relaxed)) return true;
-    return false;
+        if (lo == g_radio_lo[i].load(std::memory_order_relaxed) && hi == g_radio_hi[i].load(std::memory_order_relaxed)) return 0;
+    return -1;
 }
 
 std::atomic<unsigned long long> g_last_radio_answer_ms{0};   // a speaker's menu asked for Custom's line
@@ -103,13 +115,14 @@ uint32_t answer(int which, const uint64_t* entity)
     // Custom may have a game song underneath (game sound keeps the copied station's songs): its name is
     // never shown; whatever plays Custom (car, speaker) gets Custom's own lines.
     const bool player = lo == g_player_lo.load(std::memory_order_relaxed) && hi == g_player_hi.load(std::memory_order_relaxed);
-    if (!(lo | hi) || !plays_custom(entity, r)) {
+    const int lines = (lo | hi) ? plays_custom(entity, r) : -1;
+    if (lines < 0) {
         return r;
     }
     const bool known_car = lo == g_veh_lo.load(std::memory_order_relaxed) && hi == g_veh_hi.load(std::memory_order_relaxed);
     if (!player && !known_car) g_last_radio_answer_ms.store(GetTickCount64(), std::memory_order_relaxed);
     if (!text_hook_ready()) return r;
-    const uint32_t label = text_hook_song_label(which == 1);
+    const uint32_t label = text_hook_song_label(which == 1, lines);
     if (label) {
         g_answered.fetch_add(1, std::memory_order_relaxed);
         g_last_answer_ms.store(GetTickCount64(), std::memory_order_relaxed);
@@ -151,6 +164,15 @@ bool hook(uint8_t* target, uint8_t* tramp, void* detour)
 }
 
 } // namespace
+
+void song_hook_set_own_stations(const std::vector<std::pair<uint32_t, int>>& stations)
+{
+    for (int i = 0; i < kOwnStations; ++i) {
+        const bool have = i < (int)stations.size();
+        g_own_lines[i] = have ? stations[i].second : 0;
+        g_own_hash[i] = have ? stations[i].first : 0;
+    }
+}
 
 bool song_hook_install(LogFn L)
 {

@@ -1188,6 +1188,7 @@ WORD g_pad_prev = 0;
 WORD g_pad_now = 0;
 BYTE g_lt = 0, g_rt = 0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
+extern bool g_x_live;
 bool g_game_sound = false;             // Custom goes through the game's own sound engine
 // The Vault, a hidden station with a single 83-minute show: its track list is the one Custom's copied station starts
 // from (the native station replaces it with Custom's own at once) and the one the native station's fallback goes
@@ -1674,6 +1675,13 @@ struct AutoSource {
 };
 std::vector<ExtraStation> g_extras;
 std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
+std::thread g_xwatch[fm::kMaxExtraStations];   // a local station's folder watch (new songs while the game runs)
+// Chunk B: the station of your own tuned in the car you sit in (its index, -1 = none / Custom / a game station): the
+// controls, the song bar and the "now playing" card follow its engine.
+int g_cur_x = -1;
+bool g_x_live = false;   // in a vehicle, radio on, one of your stations (with its own music) tuned
+fm::RadioEngine& cur_engine() { return (g_cur_x >= 0 && g_xeng[g_cur_x]) ? *g_xeng[g_cur_x] : g_engine; }
+bool our_live() { return g_custom_live || g_x_live; }   // Custom or one of your stations plays in your car
 
 uint32_t station_joaat(const std::string& s)
 {
@@ -1852,14 +1860,15 @@ void toggle_repeat(const char* how)
 {
     const int n = g_cfg.repeat_count;
     bool on;
-    if (g_engine.media_source(g_engine.station_index())) {
+    fm::RadioEngine& e = cur_engine();   // the station you're on (chunk B)
+    if (e.media_source(e.station_index())) {
         // Spotify, Apple Music, TIDAL: the controller takes the app back to the song's start before it ends.
         on = !fm::spotify_state().repeat;
         fm::spotify_repeat(on, n);
     } else {
-        on = !g_engine.repeat();
-        g_engine.set_repeat_count(n);
-        g_engine.set_repeat(on);
+        on = !e.repeat();
+        e.set_repeat_count(n);
+        e.set_repeat(on);
     }
     logf("custom-radio: repeat %s (%d time(s), 0 = until stopped; %s)", on ? "on for this song" : "off", n, how);
     note(!on ? "Repeat off"
@@ -1935,13 +1944,13 @@ bool file_ready(const std::wstring& p)
 std::atomic<bool> g_local_songs{false};   // the music folder has songs (set by watch_music)
 bool g_has_local = false;                 // Custom has a Local Music source
 
-void watch_music(std::wstring dir, std::vector<std::wstring> known)
+void watch_music(std::wstring dir, std::vector<std::wstring> known, fm::RadioEngine* eng)
 {
     HANDLE ch = FindFirstChangeNotificationW(dir.c_str(), TRUE,
                                              FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
                                                  FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
     if (ch == INVALID_HANDLE_VALUE) {
-        logf("custom-radio: can't watch the music folder; songs added now need a restart");
+        logf("custom-radio: can't watch %s; songs added now need a restart", narrow(dir).c_str());
         return;
     }
     DWORD timeout = 0; // scan after subscribing: the startup list predates the notification handle
@@ -1971,8 +1980,8 @@ void watch_music(std::wstring dir, std::vector<std::wstring> known)
                 if (!had.count(f)) added.push_back(f);
             known = ready;
             fm::level_add_files(added);   // measured in the background before they come up
-            if (!known.empty()) g_local_songs = true;
-            g_engine.set_files(std::move(ready));
+            if (!known.empty() && eng == &g_engine) g_local_songs = true;
+            eng->set_files(std::move(ready));
         }
     }
     FindCloseChangeNotification(ch);
@@ -2576,9 +2585,10 @@ void VISE_CALL on_tick(void*, double dt)
     // On foot (headphones) Custom's voice can pause for a moment between songs, and a key pressed then
     // was ignored. Keep taking keys for 10 s after the last sound there; a car or a speaker tuned to
     // Custom counts as before.
-    const bool custom_selected_prev = g_custom_live || g_custom_here ||
+    const bool custom_selected_prev = g_custom_live || g_custom_here || g_x_live ||
         (g_game_sound && !in_vehicle && fm::game_audio_custom_heard(10000));
-    if ((k_next || k_prev) && custom_selected_prev && g_engine.visible_count() > 1) {
+    // (A station of your own has one source: no source switch on it.)
+    if ((k_next || k_prev) && custom_selected_prev && !g_x_live && g_engine.visible_count() > 1) {
         if (k_next) g_engine.next_station(); else g_engine.prev_station();
         resume_after_pause("switched source");
         announce();
@@ -2643,6 +2653,21 @@ void VISE_CALL on_tick(void*, double dt)
                 fm::text_hook_set_song(title, artist);
             }
         }
+        // Chunk B: each station of your own (with its own music) has its own title and artist lines.
+        static unsigned s_xseq[fm::kMaxExtraStations] = {};
+        static bool s_xset[fm::kMaxExtraStations] = {};
+        if (g_cfg.song_lines)
+            for (size_t i = 0; i < g_extras.size() && i < (size_t)fm::kMaxExtraStations; ++i) {
+                if (!g_xeng[i]) continue;
+                const unsigned xs = g_xeng[i]->now_playing_seq();
+                if (s_xset[i] && xs == s_xseq[i]) continue;
+                s_xset[i] = true;
+                s_xseq[i] = xs;
+                const fm::NowPlaying xnp = g_xeng[i]->now_playing();
+                const std::string title = xnp.text.empty() ? std::string() : cut_text(xnp.title);
+                const std::string artist = xnp.text.empty() ? std::string() : cut_text(xnp.artist);
+                fm::text_hook_set_song(title, artist, int(i) + 1);
+            }
     }
     fm::song_hook_report(&logf);
 
@@ -2752,6 +2777,16 @@ void VISE_CALL on_tick(void*, double dt)
                 }
             }
             const bool radio_off = !on;
+            // Chunk B: one of your stations (with its own music) tuned here: the controls follow it.
+            {
+                int cur = -1;
+                for (size_t i = 0; i < g_extras.size(); ++i)
+                    if (h_game == g_extras[i].hash && g_xeng[i]) cur = (int)i;
+                if (cur != g_cur_x && cur >= 0) logf("custom-radio: the controls follow your station %s", g_extras[cur].name.c_str());
+                if (cur != g_cur_x && (cur >= 0 || g_cur_x >= 0)) resume_after_pause("another station");   // a pause is for the station you paused
+                g_cur_x = cur;
+                g_x_live = cur >= 0 && on;
+            }
             selected = autoplay || (h == fm::kCustomHash && !radio_off) || g_custom_on;
             // The wheel's song lines: only this vehicle, and only while its radio plays Custom.
             fm::song_hook_set_player_vehicle(veh.lo, veh.hi);
@@ -2807,6 +2842,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     g_custom_live = selected && in_vehicle;
+    if (!in_vehicle) { g_x_live = false; g_cur_x = -1; }
     const auto seen=std::max(fm::song_hook_last_call_ms(),fm::text_hook_wheel_open_ms());
     const auto radio_seen=fm::song_hook_last_radio_answer_ms();
     const auto now=GetTickCount64();
@@ -2847,9 +2883,9 @@ void VISE_CALL on_tick(void*, double dt)
     const bool speaker_input=menu_open && !in_vehicle;
     WheelHolds::Fired held_on_wheel;
     {
-        const bool wheel=wheel_open && g_custom_live;
+        const bool wheel=wheel_open && our_live();
         const bool selected_for_skip=custom_selected_prev || speaker_input;
-        const auto sample=seek_sample(session,in_vehicle,menu_open,g_custom_live,hud,menu_seen,now);
+        const auto sample=seek_sample(session,in_vehicle,menu_open,our_live(),hud,menu_seen,now);
         // On foot (headphones, speakers) the song queries come in bursts with gaps of up to
         // 400 ms while the wheel stays on screen, so a 2-4 s hold would be cancelled by the first
         // gap. Use the shown HUD there, as seeking does; in a car too, where a low frame rate
@@ -2868,13 +2904,13 @@ void VISE_CALL on_tick(void*, double dt)
         // closed; on the open wheel the hold does it, once.
         else if(pad_repeat_on_hold && input && !wheel_buttons && pad_combo(g_cfg.pad_repeat))toggle_repeat("shortcut");
         const auto held_key=[&](int key){return focused && key && (GetAsyncKeyState(key)&0x8000);};
-        const int seek=wheel_seek.poll(allowed && sample && g_active && !g_user_paused && !step,sample,now,g_lt,g_rt,
+        const int seek=wheel_seek.poll(allowed && sample && (g_active || g_x_live) && !g_user_paused && !step,sample,now,g_lt,g_rt,
                                        held_key(g_cfg.key_scrub_fwd),held_key(g_cfg.key_scrub_back),g_cfg.scrub_step);
         if(step) {
-            if(step>0)g_engine.next_track(); else g_engine.prev_track();
+            if(step>0)cur_engine().next_track(); else cur_engine().prev_track();
             g_np_skip_ms=now;
-            logf("custom-radio: %s track",step>0?"next":"previous");
-        }else if(seek)g_engine.seek_by(seek*1000);
+            logf("custom-radio: %s track%s",step>0?"next":"previous",g_x_live?" (your station)":"");
+        }else if(seek)cur_engine().seek_by(seek*1000);
     }
 
     // Out of the car: keep playing from it while its radio stays on (engine running) on Custom,
@@ -3112,8 +3148,8 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_song_state == 1) {
         const bool wheel_visible = session.visible && in_vehicle;
         const bool speaker = session.visible && !in_vehicle;
-        const fm::NowPlaying np = g_engine.now_playing();
-        bool show = g_cfg.song_bar && g_custom_live && wheel_visible;
+        const fm::NowPlaying np = cur_engine().now_playing();
+        bool show = g_cfg.song_bar && our_live() && wheel_visible;
         // A speaker's menu showing Custom's song: the bar goes under its lines (own position).
         if (speaker && g_cfg.song_bar) show = true;
         if (show != g_bar_show_last) {
@@ -3124,7 +3160,7 @@ void VISE_CALL on_tick(void*, double dt)
         if(session.visible)o.wheel_fade=session.fade;
         o.show = show;
         // The trigger prompts beside the seek bar are controller prompts: not for keyboard players.
-        o.seek_prompts = show && (speaker || g_custom_live) && legend_device() != 1;
+        o.seek_prompts = show && (speaker || our_live()) && legend_device() != 1;
         o.pos_s = np.pos_s;
         o.len_s = np.len_s;
         o.x = speaker ? g_cfg.speaker_bar_x : g_cfg.bar_x;
@@ -3138,29 +3174,32 @@ void VISE_CALL on_tick(void*, double dt)
         o.vol_h = g_cfg.vol_bar_height;
         // A note (e.g. a YouTube link being added) or the source just switched to, whichever is newer.
         if (g_note_ms > g_source_ms) o.source = g_note;
-        else o.source = "Source: " + narrow(g_engine.station_name(g_engine.station_index()));
+        else o.source = "Source: " + narrow(cur_engine().station_name(cur_engine().station_index()));
         o.xbox_names = xbox_names();
         o.game_w = g_game_w;
         o.game_h = g_game_h;
         o.wheel_open = g_cfg.show_controls && input && (wheel_visible || speaker);
         if (o.wheel_open) {
-            o.controls = controls_list(g_custom_live,speaker);
-            o.controls_title = (g_custom_live || speaker) ? "CUSTOM RADIO CONTROLS" : "RADIO CONTROLS";
+            o.controls = controls_list(our_live(),speaker,cur_engine().visible_count());
+            o.controls_title = (our_live() || speaker) ? "CUSTOM RADIO CONTROLS" : "RADIO CONTROLS";
         }
         o.source_ms = std::max(g_source_ms, g_note_ms);
         o.wheel_source=o.source_ms && o.source_ms==menu_source_ms;
         if(o.wheel_source && !session.visible)o.source_ms=0;
         // "Now playing" card: the song that comes after a skip (or any new song, now_playing=2).
         {
-            const unsigned seq = g_engine.now_playing_seq();
+            // (Each engine counts its own songs: the station you're on, with its engine's count.)
+            static int s_np_engine = -1;
+            const unsigned seq = cur_engine().now_playing_seq();
             const unsigned long long now = GetTickCount64();
             if (g_np_skip_ms && now - g_np_skip_ms > 20000) g_np_skip_ms = 0;   // nothing came: stop waiting
+            if (s_np_engine != g_cur_x) { s_np_engine = g_cur_x; g_np_seq = seq; }   // another station: not a new song
             if (seq != g_np_seq) {
                 g_np_seq = seq;
-                const fm::NowPlaying cur = g_engine.now_playing();   // read after seq: at least that new
+                const fm::NowPlaying cur = cur_engine().now_playing();   // read after seq: at least that new
                 const bool skipped = g_np_skip_ms != 0;
                 g_np_skip_ms = 0;
-                const bool want = g_cfg.now_playing == 2 ? g_custom_live : (g_cfg.now_playing == 1 && skipped);
+                const bool want = g_cfg.now_playing == 2 ? our_live() : (g_cfg.now_playing == 1 && skipped);
                 if (want && !cur.text.empty()) {
                     g_np_title = np_cut(cur.title.empty() ? cur.text : cur.title);
                     g_np_artist = np_cut(cur.title.empty() ? std::string() : cur.artist);
@@ -3710,7 +3749,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     {   // Watch the music folder for new songs (also when it's empty: then Local Music appears with them)
         CreateDirectoryW((dir + L"\\music").c_str(), nullptr);
         g_watch_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        g_watch = std::thread(watch_music, dir + L"\\music", files);
+        g_watch = std::thread(watch_music, dir + L"\\music", files, &g_engine);
     }
     // Separate stations: the sources turned on for Custom that become stations of their own (apps and links; Plex and
     // Subsonic stay on Custom in this test version).
@@ -3741,6 +3780,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 g_xeng[i] = std::make_unique<fm::RadioEngine>();
                 g_xeng[i]->set_feed(int(i) + 1);
                 g_xeng[i]->set_game_feed(true);
+                const std::vector<std::wstring> known = s.files;   // for its folder watch (below)
                 g_xeng[i]->start(&logf, {s.src}, std::move(s.files), g_cfg.shuffle, g_cfg.volume, 0);
                 g_xeng[i]->set_radio_clock(g_cfg.radio_clock);
                 if (s.src.media) { x_media[s.src.media] = true; g_xeng[i]->request_media(); }
@@ -3756,6 +3796,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                     }
                 }
                 fm::real_station_set_feed(int(i) + 1, int(i) + 1);
+                // Songs added to (or taken from) its folder while the game runs (chunk B).
+                if (!s.streaming && songs)
+                    g_xwatch[i] = std::thread(watch_music, s.dir, known, g_xeng[i].get());
             }
             const char* what = s.src.media == 1 ? "Spotify" : s.src.media == 2 ? "Apple Music" : s.src.media == 3 ? "TIDAL"
                              : s.src.youtube ? "a YouTube link" : !s.src.url.empty() ? "a stream link" : nullptr;
@@ -3778,6 +3821,11 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             logf("stations: Custom has no songs in music\\, so it keeps its other sources too");
         }
         fm::wheel_set_extra_stations((int)hashes.size(), hashes.data());
+        {   // The wheel's song lines: a station with its own music answers with its lines, the others with Custom's.
+            std::vector<std::pair<uint32_t, int>> own;
+            for (size_t i = 0; i < g_extras.size(); ++i) own.emplace_back(g_extras[i].hash, g_xeng[i] ? int(i) + 1 : 0);
+            fm::song_hook_set_own_stations(own);
+        }
         fm::text_hook_set_station_names(std::move(names));
         fm::custom_logo_set_station_logos(std::move(logos));
     }
@@ -3878,10 +3926,10 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     fm::world_mix_uninstall();
     fm::game_audio_uninstall();
     fm::ds_pad_stop();
-    if (g_watch.joinable()) {   // before level_stop: the watch hands new songs to it
-        SetEvent(g_watch_quit);
-        g_watch.join();
-    }
+    if (g_watch_quit) SetEvent(g_watch_quit);   // before level_stop: the watches hand new songs to it
+    if (g_watch.joinable()) g_watch.join();
+    for (auto& t : g_xwatch)
+        if (t.joinable()) t.join();
     if (g_watch_quit) { CloseHandle(g_watch_quit); g_watch_quit = nullptr; }
     fm::level_stop();
     if (g_engine_started) g_engine.stop();
