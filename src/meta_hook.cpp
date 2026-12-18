@@ -30,7 +30,7 @@ using MetaLookupFn = void*(__fastcall*)(void* store, uint32_t hash, uint32_t typ
 MetaLookupFn g_orig = nullptr;
 std::atomic<void*> g_custom_settings{nullptr};
 // PROTOTYPE (multi-native): the stations of your own: {hash, settings}.
-constexpr int kOwn = 16;
+constexpr int kOwn = 64;   // the stations on the wheel, and the ones a save may still name (hidden or removed)
 std::atomic<uint32_t> g_own_hash[kOwn] = {};
 std::atomic<void*> g_own_settings[kOwn] = {};
 bool g_installed = false;
@@ -101,6 +101,7 @@ void meta_hook_set_station_settings(uint32_t hash, void* settings)
             g_own_hash[i] = hash;
             return;
         }
+    // (more than kOwn: the rest resolve as the game does without the mod)
 }
 
 } // namespace fm

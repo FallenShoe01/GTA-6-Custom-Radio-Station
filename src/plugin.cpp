@@ -1677,6 +1677,9 @@ struct AutoSource {
     int custom_index = -1;
 };
 std::vector<ExtraStation> g_extras;
+// Safety: the stations a save may still name that aren't on the wheel now (hidden, switch off, folder removed): the
+// game is told they're Custom, so a car tuned to one plays Custom instead of finding no station.
+std::vector<uint32_t> g_absent_hashes;
 bool g_started_separate = false;   // Separate stations was on when the game started (it takes effect then)
 std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
 std::thread g_xwatch[fm::kMaxExtraStations];   // a local station's folder watch (new songs while the game runs)
@@ -1845,6 +1848,54 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         if (!s.streaming) scan_music(s.dir, s.files);
     }
     g_extras = std::move(found);
+}
+
+// Every station id the plugin has handed out (stations\used-ids.txt, plus the ids in any station.ini): the ones not on
+// the wheel now become g_absent_hashes. Called at startup whether Separate stations is on or off.
+void collect_absent_stations(const std::wstring& dir)
+{
+    const std::wstring root = dir + L"\\stations";
+    const std::wstring file = root + L"\\used-ids.txt";
+    std::set<int> known;
+    if (FILE* f = _wfopen(file.c_str(), L"r")) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            const int id = atoi(line);
+            if (id >= 2 && id <= 9999) known.insert(id);
+        }
+        fclose(f);
+    }
+    const size_t before = known.size();
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring n = fd.cFileName;
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n == L"." || n == L"..") continue;
+            const int id = (int)GetPrivateProfileIntW(L"station", L"id", 0, (root + L"\\" + n + L"\\station.ini").c_str());
+            if (id >= 2 && id <= 9999) known.insert(id);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    for (const auto& s : g_extras) known.insert(s.id);
+    if (known.size() != before && !known.empty()) {
+        CreateDirectoryW(root.c_str(), nullptr);
+        if (FILE* f = _wfopen(file.c_str(), L"w")) {
+            fputs("; Every station number the radio mod has used. It keeps a save safe when a station is gone:\n"
+                  "; a car tuned to a missing station plays Custom. Please don't edit or delete this file.\n", f);
+            for (int id : known) fprintf(f, "%d\n", id);
+            fclose(f);
+        }
+    }
+    g_absent_hashes.clear();
+    for (int id : known) {
+        bool shown = false;
+        for (const auto& s : g_extras) shown = shown || s.id == id;
+        if (!shown) g_absent_hashes.push_back(station_joaat("VIP_RADIO_CUSTOM" + std::to_string(id)));
+    }
+    if (!g_absent_hashes.empty())
+        logf("stations: %zu station number(s) not on the wheel now (hidden or removed); a car or save tuned to one plays Custom",
+             g_absent_hashes.size());
 }
 
 // A station of your own without songs plays Custom's music: here it counts as Custom.
@@ -2785,8 +2836,11 @@ void VISE_CALL on_tick(void*, double dt)
                 if (fm::wheel_inject(&logf)) {
                     g_wheel_fails = 0;
                     fm::meta_hook_set_custom_settings(fm::wheel_custom_settings());
-                    for (size_t i = 0; i < g_extras.size(); ++i)
-                        fm::meta_hook_set_station_settings(g_extras[i].hash, fm::wheel_extra_settings(int(i) + 1));
+                    for (size_t i = 0; i < g_extras.size(); ++i) {   // (one the wheel didn't take: Custom)
+                        void* st = fm::wheel_extra_settings(int(i) + 1);
+                        fm::meta_hook_set_station_settings(g_extras[i].hash, st ? st : fm::wheel_custom_settings());
+                    }
+                    for (uint32_t hh : g_absent_hashes) fm::meta_hook_set_station_settings(hh, fm::wheel_custom_settings());
                 }
                 else if (in_vehicle && ++g_wheel_fails == 5)
                     logf("custom-radio: wheel unavailable; assign or use Toggle Custom Radio in Settings");
@@ -3925,6 +3979,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         fm::text_hook_set_station_names(std::move(names));
         fm::custom_logo_set_station_logos(std::move(logos));
     }
+    if (g_cfg.wheel_mode) collect_absent_stations(dir);   // (also with the switch or game sound off)
     g_engine.set_radio_clock(g_cfg.radio_clock);
     g_engine.set_repeat_count(g_cfg.repeat_count);
     {
