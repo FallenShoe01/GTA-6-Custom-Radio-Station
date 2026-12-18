@@ -1104,6 +1104,8 @@ bool bridge_draw(const fm::UiBridge* b)
     if(ctl || np_k>0){
         const uint32_t faces[]={g_font_labels?g_font_labels:g_font_ctl,g_font_np?g_font_np:g_font_ctl,
                                 g_font_head?g_font_head:g_font_ctl,g_font_ctl};
+        const bool has_canvas=b->size>=offsetof(fm::UiBridge,draw_canvas)+sizeof(void*) && b->create_canvas &&
+                              b->update_canvas && b->draw_canvas;
         auto cards=fm::hud::layout(s,sw,sh,ctl,np_k>0,
             [&](fm::hud::Face face,const std::string& t){
                 font=faces[face];
@@ -1114,8 +1116,6 @@ bool bridge_draw(const fm::UiBridge* b)
                         w=p->w*(h/(float)p->h);
                 return fm::hud::Size{w,h};
             });
-        const bool has_canvas=b->size>=offsetof(fm::UiBridge,draw_canvas)+sizeof(void*) && b->create_canvas &&
-                              b->update_canvas && b->draw_canvas;
         auto cover=[&](const fm::hud::Card& card,float fade){
             const fm::CoverImage* img=card.art;
             if(!img || img->w<=0 || img->h<=0 || card.art_w<1.f || card.art_h<1.f)return;
