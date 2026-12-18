@@ -136,6 +136,7 @@ struct Config {
     std::string custom_logo = "logo.png";   // picture in the data folder; shown as Custom's logo if it exists
     bool mute_game_radio = true;
     bool shuffle = true;
+    bool remember_position = false;   // start on the song and place you left (#94)
     int repeat_count = 1;                             // repeat (issue #57): times the song plays again; 0 = until you stop it
     bool radio_clock = true;
     int  volume = 90;
@@ -328,6 +329,9 @@ const char kDefaultIni[] =
     "; silence the car's own radio while Custom is on\n"
     "mute_game_radio=1\n"
     "shuffle=1\n"
+    "; 1 = after a restart, Custom carries on with the song you were on, where you left it (music folder,\n"
+    "; YouTube / SoundCloud links, Plex and Subsonic; Spotify, Apple Music and TIDAL remember on their own)\n"
+    "remember_position=0\n"
     "; Repeat: hold R3 on the radio wheel (pad_wheel_hold_repeat) to play the song again when it ends,\n"
     "; repeat_count times (0-99; 0 = until you repeat again or change the song). Every source but live streams.\n"
     "; Controller presets repeat on a held X / Square, the keyboard preset on [\n"
@@ -741,6 +745,7 @@ Config parse_config(const std::string& text)
         else if (k == "CUSTOM_LOGO") c.custom_logo = v;
         else if (k == "MUTE_GAME_RADIO") c.mute_game_radio = atoi(v.c_str()) != 0;
         else if (k == "SHUFFLE") c.shuffle = atoi(v.c_str()) != 0;
+        else if (k == "REMEMBER_POSITION") c.remember_position = atoi(v.c_str()) != 0;
         else if (k == "REPEAT_COUNT") c.repeat_count = std::clamp(atoi(v.c_str()), 0, 99);
         else if (k == "RADIO_CLOCK") c.radio_clock = atoi(v.c_str()) != 0;
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
@@ -1108,6 +1113,8 @@ void note(const std::string& text)
 bool g_last_custom = false;            // the player's last radio choice was Custom
 std::string g_saved_source;            // legacy name + position for older profiles
 std::string g_saved_id, pending_source;
+std::string g_resume_source, g_resume_song;   // remember_position: the source id, and the song's file or id (UTF-8)
+double g_resume_pos = 0;
 std::array<std::string,fm::RadioEngine::kMaxStations> source_ids; // game tick owns these
 std::string plex_scope, subsonic_scope;   // empty = off
 
@@ -1136,6 +1143,8 @@ void save_state()
     if (g_state_path.empty()) return;
     if (FILE* f = _wfopen(g_state_path.c_str(), L"wb")) {
         if(!g_saved_id.empty()) fprintf(f,"custom_source_id=%s\n",g_saved_id.c_str());
+        if(!g_resume_source.empty() && !g_resume_song.empty())
+            fprintf(f,"resume_source=%s\nresume_song=%s\nresume_pos=%.1f\n",g_resume_source.c_str(),g_resume_song.c_str(),g_resume_pos);
         fprintf(f, "; GTA6 Custom Radio state (written by the plugin)\nlast_custom=%d\ncustom_station=%d\ncustom_source=%s\n",
                 g_last_custom ? 1 : 0, g_saved_station, g_saved_source.c_str());
         fclose(f);
@@ -1156,6 +1165,9 @@ void load_state()
         else if (k == "CUSTOM_SOURCE_ID") g_saved_id=trim(line.substr(eq+1));
         else if (k == "CUSTOM_SOURCE") g_saved_source = trim(line.substr(eq + 1));
         else if (k == "CUSTOM_STATION") g_saved_station = v;
+        else if (k == "RESUME_SOURCE") g_resume_source = trim(line.substr(eq + 1));
+        else if (k == "RESUME_SONG") g_resume_song = trim(line.substr(eq + 1));
+        else if (k == "RESUME_POS") g_resume_pos = atof(line.c_str() + eq + 1);
     });
 }
 
@@ -2291,6 +2303,22 @@ bool phone_call_connected()
     return call_state(ctx, &info) == VISE_OK && info.screen_registered && info.is_on_call;
 }
 
+// remember_position: keep the song and place in state.ini (#94).
+void remember_position(bool now)
+{
+    if (!g_cfg.remember_position || !g_engine_started) return;
+    int st = -1;
+    std::wstring song;
+    double pos = 0;
+    if (!g_engine.now_song(st, song, pos) || st < 0 || (size_t)st >= source_ids.size() || source_ids[st].empty()) return;
+    const std::string id = source_ids[st], key = narrow(song);
+    if (!now && id == g_resume_source && key == g_resume_song && std::fabs(pos - g_resume_pos) < 5.0) return;
+    g_resume_source = id;
+    g_resume_song = key;
+    g_resume_pos = pos;
+    save_state();
+}
+
 std::wstring g_logo_file;          // Custom's logo picture (empty: the bundled CUSTOM artwork)
 bool g_logo_hook = false;          // the plugin's own DirectStorage logo hook is running
 
@@ -2417,6 +2445,8 @@ void VISE_CALL on_tick(void*, double dt)
     check_youtube_txt();
     take_added_youtube();
     take_server_lists();
+    static double s_remember = 10.0;
+    if ((s_remember -= dt) <= 0.0) { s_remember = 10.0; if (g_active) remember_position(false); }
     fm::logo_off_tick(dt, !(g_custom_live || g_custom_here));
     if (fm::logo_pictures_failed() && !g_logo_hook) {
         logf("logo: VISE can't show it; the plugin puts the logo in itself");
@@ -3589,6 +3619,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_watch_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
+    if (g_cfg.remember_position && !g_resume_song.empty() && start >= 0 && (size_t)start < source_ids.size() &&
+        g_resume_source == source_ids[start]) {
+        g_engine.set_resume(start, widen(g_resume_song), g_resume_pos);
+        logf("custom-radio: remember position: starts on the song you were on, at %u:%02u", (unsigned)g_resume_pos / 60,
+             (unsigned)g_resume_pos % 60);
+    }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
     g_engine.set_radio_clock(g_cfg.radio_clock);
     g_engine.set_repeat_count(g_cfg.repeat_count);
@@ -3679,6 +3715,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     g_cover.stop();
     fm::yt_stop();
     fm::plex_stop();
+    remember_position(true);
     fm::logo_off_stop();
     fm::subsonic_stop();
     fm::custom_logo_stop();

@@ -1,6 +1,7 @@
 LIVE("music_boost",music_boost)
 LIVE("mute_game_radio",mute_game_radio)
 LIVE("shuffle",shuffle)
+LIVE("remember_position",remember_position)
 LIVE("repeat_count",repeat_count)
 LIVE("radio_clock",radio_clock)
 LIVE("volume",volume)

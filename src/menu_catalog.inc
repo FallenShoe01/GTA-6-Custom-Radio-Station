@@ -106,6 +106,7 @@
 {"tidal","TIDAL","Music sources","1","bool","",0,0,false,Tier::regular,"Add TIDAL to your music sources.","If TIDAL is selected, turning it off switches to another source."},
 {"tidal_launch","Open TIDAL if closed","Music sources","1","bool","",0,0,false,Tier::advanced,"Open the TIDAL app when its source is selected and no player is open.","This never opens a browser."},
 {"hide_uninstalled","Hide uninstalled players","Music sources","1","bool","",0,0,false,Tier::regular,"Only offer Spotify or TIDAL when its app is installed.","A source whose app is missing stays hidden, so Custom never offers a player that can't start. Apple Music is not checked."},
+{"remember_position","Remember song position","Music sources","0","bool","",0,0,false,Tier::regular,"After a restart, carry on with the song you were on, where you left it.","For the music folder, YouTube links, Plex and Subsonic. Spotify, Apple Music and TIDAL remember on their own."},
 {"speaker_bar_x","Speaker bar x","Wheel & appearance","0.4350","float","",0,1,false,Tier::ini,"Horizontal position of the progress bar on speaker screens."},
 {"speaker_bar_y","Speaker bar y","Wheel & appearance","0.2800","float","",0,1,false,Tier::ini,"Vertical position of the progress bar on speaker screens."},
 {"media_slider","Game media volume channel","Playback & volume","1","int","",-1,5,true,Tier::ini,"Internal mixer channel for the Media slider. Minus one disables the hook."}
