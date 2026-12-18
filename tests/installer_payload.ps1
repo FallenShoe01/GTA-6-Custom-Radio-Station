@@ -16,7 +16,7 @@ try {
         $code.Substring($pos + $marker.Length), [ref]$tokens, [ref]$errors)
     if ($errors) { throw $errors[0] }
     foreach ($name in 'Copy-ModFiles','Get-InstalledModVersion','Get-VersionText','New-WorkDir','Find-ModPayload','Get-RadioLayout','Test-RadioLayout','Install-Mod','Get-ViseState','Select-ViseMode','Set-LarpMnk',
-            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Resolve-RunnerDir','Get-RunnerExesInDir') {
+            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Remove-KeroseneLeftovers','Resolve-RunnerDir','Get-RunnerExesInDir') {
         $fn = $ast.Find({ param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $false)
@@ -304,6 +304,21 @@ try {
         Set-Content "$kero\xinput1_4.dll" 'ViceHookLoader'
         Repair-ViseLoader $kero   # declined (Read-YesNo answers no here): left alone
         if ((Get-Content "$kero\xinput1_4.dll") -ne 'ViceHookLoader') { throw 'VISE loader replaced without a yes' }
+        # Kerosene through VISE plus Kerosene's own copy in mods (issue #104): the mods copy moves out.
+        $twice = Join-Path $root 'kerosene-twice'
+        New-Item -ItemType Directory -Path "$twice\plugins", "$twice\mods" -Force | Out-Null
+        Set-Content "$twice\plugins\Kerosene.asi" 'vise kerosene'
+        Set-Content "$twice\mods\Kerosene.asi" 'own kerosene'
+        Set-Content "$twice\mods\ViceHook.dll" 'real vicehook'
+        Remove-KeroseneLeftovers $twice   # declined: left alone
+        if (!(Test-Path "$twice\mods\Kerosene.asi")) { throw 'Kerosene copy moved without a yes' }
+        & {
+            function Read-YesNo($message, $default) { return $true }
+            Remove-KeroseneLeftovers $twice
+        }
+        if ((Test-Path "$twice\mods\Kerosene.asi") -or (Test-Path "$twice\mods\ViceHook.dll") -or
+            !(Test-Path "$twice\plugins\Kerosene.asi") -or
+            !(Get-ChildItem "$twice\Kerosene-backup" -Recurse -Filter 'Kerosene.asi')) { throw 'Kerosene leftovers not moved' }
         Write-Output 'PASS Kerosene: off by default, /kerosene passed on, VISE loader put back after Kerosene''s own installer'
     }
     foreach ($case in 'profiles-only','data-only','empty','wrong-type','no-host','local-build') {

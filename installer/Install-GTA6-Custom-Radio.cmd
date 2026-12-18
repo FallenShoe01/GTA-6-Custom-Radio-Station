@@ -435,6 +435,22 @@ function Repair-ViseLoader([string]$dir) {
     Write-Ok "VISE's loader is back. The one it replaced is in $keep"
 }
 
+# Kerosene installed through VISE (plugins\Kerosene.asi) next to what Kerosene's own installer left in mods\:
+# both load, so its menu opens and closes by itself and scrolls too fast (issue #104). Keep VISE's.
+function Remove-KeroseneLeftovers([string]$dir) {
+    if (!(Test-Path -LiteralPath (Join-Path $dir 'plugins\Kerosene.asi') -PathType Leaf)) { return }
+    $extra = @('mods\Kerosene.asi', 'mods\ViceHook.dll' | ForEach-Object { Join-Path $dir $_ } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    if ($extra.Count -eq 0) { return }
+    Write-Warn 'Kerosene is installed twice: through VISE (plugins) and by Kerosene''s own installer (mods).'
+    Write-Info 'Two copies make Kerosene''s menu open and close by itself and scroll too fast.'
+    if (!(Read-YesNo '  Move the copy in mods out of the way?' $true)) { return }
+    $keep = Join-Path $dir ('Kerosene-backup\mods-moved-by-custom-radio-' + (Get-Date -Format 'yyyy-MM-dd_HHmmss'))
+    New-Item -ItemType Directory -Path $keep -Force | Out-Null
+    foreach ($f in $extra) { Move-Item -LiteralPath $f -Destination $keep -Force }
+    Write-Ok "Kerosene now loads once, through VISE. The moved files are in $keep"
+}
+
 # The mod draws its bars inside the game through VISE's overlay: enable_overlay = true in vise.ini.
 function Set-ViseOverlay([string]$dir) {
     $ini = Join-Path $dir 'vise.ini'
@@ -709,6 +725,7 @@ function Invoke-Install([string]$preselected, [switch]$SkipVise, [switch]$Kerose
         Set-ViseOverlay $dir
     }
     Repair-ViseLoader $dir
+    Remove-KeroseneLeftovers $dir
     if (-not (Install-Mod $layout.Target $layout.Data)) { return 1 }
     if ($mode -eq 'install') { Set-LarpMnk $layout.Target }
     $data = $layout.Data
