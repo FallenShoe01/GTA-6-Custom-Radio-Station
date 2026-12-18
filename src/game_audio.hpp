@@ -28,11 +28,13 @@ void game_feed_flush();
 long long game_feed_depth();
 // The native radio's readers: a start position (lead frames behind the newest), a copy from a position as
 // 16-bit stereo (frames copied; the position may jump on a skip), the slowest reader for game_feed_depth,
-// and how far behind the newest a position is.
+// and how much a position has ready to play (from the newest song / skip on).
 uint64_t game_feed_reader_start(unsigned lead_frames);
 size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames);
 void game_feed_set_reader(uint64_t cursor, bool on);
 long long game_feed_reader_ahead(uint64_t cursor);
+// Frames written into the buffer so far (for the log: how fast music comes in).
+uint64_t game_feed_written();
 
 // Custom's voice is playing in the game right now (the native radio, every decoder tick).
 void game_audio_note_heard();

@@ -456,13 +456,21 @@ struct Voice {
     std::atomic<bool> cursor_set{false};
     std::atomic<DWORD> last_pump{0};
     std::atomic<uint32_t> total{0};      // the song's length (samples, both channels): the voice would end there
+    std::atomic<bool> filling{true};     // waiting for a cushion of music before it plays (start, skip, ran low)
 };
 Voice g_voices[8];
 std::atomic<uint32_t> g_voice_n{0};
 std::atomic<DWORD> g_last_pump{0};
 std::atomic<uint64_t> g_pump_bytes{0};
 std::atomic<int32_t> g_pump_minfill{0x7FFFFFFF};
-std::atomic<uint32_t> g_pump_short{0}, g_pump_low{0};
+std::atomic<uint32_t> g_pump_short{0}, g_pump_low{0}, g_refills{0}, g_fill_pumps{0};
+std::atomic<uint64_t> g_frames_taken{0};   // frames Custom's voices took from the buffer (for the log)
+// The cushion: music ready ahead of each voice. A live source (Spotify recorded as it plays) arrives exactly as fast as
+// it plays and in bursts, so the cushion is what carries the voice over a burst that comes late. It is built before a
+// voice plays (at its start, after a skip or a source switch, and if it ever runs out) and then kept: the voice only
+// reads into it while the game's own buffer is low, and never below the floor.
+constexpr long long kCushion = 48000LL * 30 / 100;   // 0.3 s
+constexpr long long kFloor = 48000LL * 5 / 100;      // 0.05 s
 
 Voice* voice_by_dec(uint64_t dec)
 {
@@ -509,18 +517,28 @@ uint64_t __fastcall my_pump(void* dec, void*, void*, void*)
     const size_t frames = size_t(space / 4);
     if (!t->cursor_set.load()) { t->cursor = game_feed_reader_start(48000 * 45 / 100); t->cursor_set = true; }
     uint64_t c = t->cursor.load();
-    // Stay 0.3 s behind the newest music, so a hiccup of the source (Spotify's recording comes in bursts) never empties
-    // the game's buffer; when the game's own buffer is under a third full, the voice may read into that margin.
+    t->last_pump = GetTickCount();
     const bool low = fill < int32_t(cap / 3);
+    const long long ready = game_feed_reader_ahead(c);
+    if (t->filling.load()) {
+        if (ready < kCushion) { g_fill_pumps.fetch_add(1); return 0; }   // building the cushion first
+        t->filling = false;
+    } else if (low && ready <= kFloor) {
+        t->filling = true;   // ran out: one short quiet moment to build the cushion again, instead of many tiny gaps
+        g_refills.fetch_add(1);
+        return 0;
+    }
     if (low) g_pump_low.fetch_add(1);
-    const long long ahead = game_feed_reader_ahead(c) - (low ? 0 : 48000LL * 30 / 100);
+    const long long ahead = ready - (low ? kFloor : kCushion);
     size_t allow = ahead > 0 ? size_t(ahead) : 0;
     if (allow > frames) allow = frames;
     const size_t got = allow ? game_feed_peek(&c, buf, allow) : 0;
     t->cursor = c + got;
-    t->last_pump = GetTickCount();
     if (got < frames) g_pump_short.fetch_add(1);
-    if (got) g_pump_bytes.fetch_add(fn<RingWriteFn>(kRingWriteRva)(ring, buf, uint32_t(got * 4), 0, 1));
+    if (got) {
+        g_frames_taken.fetch_add(got);
+        g_pump_bytes.fetch_add(fn<RingWriteFn>(kRingWriteRva)(ring, buf, uint32_t(got * 4), 0, 1));
+    }
     return 0;
 }
 
@@ -542,6 +560,7 @@ void take_voice(uint8_t* v, uint64_t dec, uint32_t flags)
     t.cursor_set = false;
     t.last_pump = 0;
     t.total = 0;
+    t.filling = true;
     uint32_t hs[6] = {};   // the slot's song header: [blocks][block size][1][name][samples][rate]
     const uint64_t hdr = rq(slot + 0xD0);
     if (hdr && rd(reinterpret_cast<void*>(uintptr_t(hdr)), hs, sizeof hs) && hs[4] > 96000u * 120) t.total = hs[4];
@@ -585,6 +604,7 @@ void reader_thread()
 {
     bool stopped = true;
     DWORD last_sum = GetTickCount();
+    uint64_t sum_in = game_feed_written(), sum_taken = g_frames_taken.load();
     for (;;) {
         Sleep(10);
         const DWORD now = GetTickCount();
@@ -607,9 +627,23 @@ void reader_thread()
             g_log("native radio: Custom's voice playing");
         }
         if (!stopped && now - last_sum > 60000) {
+            const double secs = (now - last_sum) / 1000.0;
             last_sum = now;
-            g_log("native radio: %.0f s of music played; lowest buffer %d bytes, short pumps %u, margin used %u",
-                  double(g_pump_bytes.load()) / 192000.0, g_pump_minfill.exchange(0x7FFFFFFF), g_pump_short.exchange(0),
+            const uint64_t in = game_feed_written(), taken = g_frames_taken.load();
+            const double in_rate = double(in - sum_in) / secs, taken_rate = double(taken - sum_taken) / secs;
+            sum_in = in;
+            sum_taken = taken;
+            long long cushion = -1;
+            for (Voice& t : g_voices)
+                if (t.dec.load() && t.cursor_set.load() && now - t.last_pump.load() < 1000) {
+                    const long long r = game_feed_reader_ahead(t.cursor.load());
+                    if (cushion < 0 || r < cushion) cushion = r;
+                }
+            g_log("native radio: %.0f s of music played; music in %.1f/s, taken %.1f/s (%+.3f%%); cushion %.2f s, "
+                  "rebuilt %u, waiting pumps %u; lowest game buffer %d bytes, short pumps %u, cushion used %u",
+                  double(g_pump_bytes.load()) / 192000.0, in_rate, taken_rate,
+                  in_rate > 0 ? (taken_rate - in_rate) * 100.0 / in_rate : 0.0, cushion / 48000.0, g_refills.exchange(0),
+                  g_fill_pumps.exchange(0), g_pump_minfill.exchange(0x7FFFFFFF), g_pump_short.exchange(0),
                   g_pump_low.exchange(0));
         }
     }

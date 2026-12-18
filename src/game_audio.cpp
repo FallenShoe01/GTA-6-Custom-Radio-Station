@@ -136,7 +136,14 @@ void game_feed_set_reader(uint64_t cursor, bool on)
 long long game_feed_reader_ahead(uint64_t cursor)
 {
     std::lock_guard<std::mutex> rl(g_ring_mu);
+    if (cursor < g_flush_at) cursor = g_flush_at;   // a skip: only the new audio counts
     return g_written > cursor ? (long long)(g_written - cursor) : 0;
+}
+
+uint64_t game_feed_written()
+{
+    std::lock_guard<std::mutex> rl(g_ring_mu);
+    return g_written;
 }
 
 long long game_feed_depth()
