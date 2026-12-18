@@ -3270,7 +3270,10 @@ void VISE_CALL on_tick(void*, double dt)
         for (size_t i = 0; i < g_extras.size(); ++i) {
             const auto& e = g_xeng[i];
             if (!e) continue;
-            const bool run = g_game_sound && fm::game_audio_custom_heard(1500, int(i) + 1) && clock_ok;
+            // A streaming app keeps playing through a short visit to another station (4 s): pausing and playing it
+            // again at once is where it could end up paused.
+            const unsigned grace = g_extras[i].src.media ? 4000u : 1500u;
+            const bool run = g_game_sound && fm::game_audio_custom_heard(grace, int(i) + 1) && clock_ok;
             e->set_clock_running(clock_ok);
             if (run != s_run[i]) {
                 s_run[i] = run;
