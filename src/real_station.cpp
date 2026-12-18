@@ -18,6 +18,9 @@
 // values 0x28 and their entry arrays, bag nodes 0x18 and bag values 0x68. So everything the game may free is made with
 // the game's allocator (4F97130), on a game thread, in exactly those sizes. The records are metadata: never freed.
 //
+// PROTOTYPE (branch multi-native, step 1): two native stations, Custom and a second one (wheel_native_station(1)). Each
+// has its own ids, refs, records, song number, track table and shuffle bag; for now both play the same music.
+//
 // Safety: every hooked or called function is checked byte for byte first (another game version: off, Custom works as
 // in 1.9.1). If the game keeps restarting Custom's track (8 starts within 3 s), Custom goes back one step: first to
 // The Vault's track table (with its own sound), then to The Vault's sound as well.
@@ -74,13 +77,20 @@ const Check kChecks[] = {
 // ---- Custom's ids and records -----------------------------------------------------------
 constexpr uint32_t kCategory = 0x2BE42A81u;       // the show category Custom's table and bag use
 constexpr uint32_t kOtherCategory = 0xF2E0DEB8u;  // the game's tables carry it too (empty)
-constexpr uint32_t kSongNumber = 0xFF7E;          // Custom's song (no game song uses it)
 constexpr uint32_t kVaultSong = 0xF8D;            // The Vault's show (the last fallback plays it, with your music)
 constexpr uint32_t kVaultSoundId = 0x00217A96u;   // The Vault's show sound
-constexpr uint32_t kSoundId = 0x002FFE96u, kSoundName = 0x5C0570DEu, kSoundRef = 0xFE000100u;
-constexpr uint32_t kWaveId = 0x002FFE97u, kWaveName = 0x5C0570DFu, kWaveRef = kSoundRef + 0x19;
-constexpr uint32_t kListId = 0x002FFE94u, kListName = 0x5C0570E1u, kListRef = 0xFE000200u;
-constexpr uint32_t kTrackId = 0x002FFE95u, kTrackName = 0x5C0570E0u, kTrackRef = 0xFE000240u;
+// Each station's ids (store 2, chunk 0, past the game's), names and song number (no game song uses them). Its refs are
+// chunk 0xFE, offset station << 12 | part: the parts are where its records lie in g_rec (station << 12 + part).
+constexpr int kStations = 2;
+struct Ids { uint32_t song, sound, wave, list, track, sound_name, wave_name, list_name, track_name; };
+constexpr Ids kIds[kStations] = {
+    {0xFF7E, 0x002FFE96u, 0x002FFE97u, 0x002FFE94u, 0x002FFE95u, 0x5C0570DEu, 0x5C0570DFu, 0x5C0570E1u, 0x5C0570E0u},
+    {0xFF7F, 0x002FFE9Au, 0x002FFE9Bu, 0x002FFE98u, 0x002FFE99u, 0x5C0570E2u, 0x5C0570E3u, 0x5C0570E5u, 0x5C0570E4u},
+};
+constexpr uint32_t kRefChunk = 0xFE000000u;
+constexpr uint32_t kPartSound = 0x100, kPartWave = 0x119, kPartList = 0x200, kPartTrack = 0x240, kPartShow = 0x300;
+constexpr uint32_t ref_of(int i, uint32_t part) { return kRefChunk | uint32_t(i) << 12 | part; }
+const char* const kStationName[kStations] = {"Custom", "the second station"};
 constexpr uint32_t kShowCategoryId = 0x002000B2u; // category 2BE42A81's id (generic, not The Vault's)
 constexpr uint32_t kBuckets = 11;
 constexpr size_t kListNode = 0x18, kListValue = 0x28, kBagNode = 0x18, kBagValue = 0x68;
@@ -102,41 +112,56 @@ void p64(uint8_t* p, uint64_t v) { memcpy(p, &v, 8); }
 uint64_t u(const void* p) { return uint64_t(uintptr_t(p)); }
 uint8_t* game_alloc(size_t n) { return fn<uint8_t*(__fastcall*)(size_t)>(kAllocRva)(n); }
 
-bool is_custom_player(uint8_t* pl)
+// The native station a track player plays (0 = Custom, 1 = the second), or -1 for a game station's.
+int station_of_player(uint8_t* pl)
 {
-    if (!pl || rq(pl) != u(g_base + kPlayerVtRva)) return false;
+    if (!pl || rq(pl) != u(g_base + kPlayerVtRva)) return -1;
     const uint64_t slot = rq(pl + 0x78);
-    const uintptr_t clone = wheel_clone();
-    return clone && slot && rq(slot) == clone;
+    const uint64_t st = slot ? rq(slot) : 0;
+    if (!st) return -1;
+    for (int i = 0; i < kStations; ++i)
+        if (const uintptr_t c = wheel_native_station(i)) if (st == c) return i;
+    return -1;
+}
+int station_of_song(uint32_t song)
+{
+    for (int i = 0; i < kStations; ++i)
+        if (song == kIds[i].song) return i;
+    return -1;
 }
 
 // Fallback steps (game thread): 0 everything Custom's own, 1 The Vault's track table, 2 The Vault's sound too.
 std::atomic<int> g_step{0};
 
 // ---- the records (fixed bytes, built once at start) ------------------------------------
-uint8_t* g_rec = nullptr;   // +0x100 sound (+0x119 its wave part), +0x200 track list, +0x240 track, +0x300 show
+uint8_t* g_rec = nullptr;   // per station (0x1000 each): +0x100 sound (+0x119 its wave part), +0x200 track list,
+                            // +0x240 track, +0x300 show
+uint8_t* rec(int i) { return g_rec + (size_t(i) << 12); }
 
 void build_records()
 {
-    g_rec = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    g_rec = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000 * kStations, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!g_rec) return;
+    for (int i = 0; i < kStations; ++i) {
+    const Ids& k = kIds[i];
     // Sound (type 0x08) with its wave part (type 0x0C at +0x19), as the game's streaming radio sounds: child list at
     // +0x13 (type 0x0C, count 1, child id), song number at +0x1B, wave name at +0x1F. 0012B423/24: shared settings.
     static const uint8_t snd[0x2E] = {0x08, 0x0B, 0x00, 0x01, 0x02, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xA8, 0xAA,
                                       0xAA, 0x00, 0x00, 0x43, 0x82, 0x4C, 0x00, 0x0C, 0x01, 0x00, 0x00, 0x00,
                                       0x00, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x24, 0xF2, 0xB3, 0x69, 0x00,
                                       0x00, 0x02, 0x23, 0xB4, 0x12, 0x00, 0x24, 0xB4, 0x12, 0x00};
-    uint8_t* sr = g_rec + 0x100;
+    uint8_t* sr = rec(i) + kPartSound;
     memcpy(sr, snd, sizeof snd);
-    p32(sr + 0x15, kWaveId);
-    const uint16_t song = uint16_t(kSongNumber);
+    p32(sr + 0x15, k.wave);
+    const uint16_t song = uint16_t(k.song);
     memcpy(sr + 0x1B, &song, 2);
-    uint8_t* lr = g_rec + 0x200;   // track list (type 0x02): one track
-    p32(lr, 0xAAAAAA02u); p32(lr + 4, 0xAAu); p32(lr + 8, 1); p32(lr + 0xC, kTrackId);
-    uint8_t* tr = g_rec + 0x240;   // track (type 0x0F): name, sound
-    p32(tr, 0xAAAAAA0Fu); p32(tr + 4, 0xAAu); p32(tr + 8, kTrackName); p32(tr + 0xC, kSoundId); p32(tr + 0x10, 0xFFFFFFFFu);
-    uint8_t* sh = g_rec + 0x300;   // show (type 0x11): category, list
-    p32(sh, 0xAA800011u); p32(sh + 4, 0xAAu); p32(sh + 8, kShowCategoryId); p32(sh + 0x10, 0x00000A00u); p32(sh + 0x44, kListId);
+    uint8_t* lr = rec(i) + kPartList;   // track list (type 0x02): one track
+    p32(lr, 0xAAAAAA02u); p32(lr + 4, 0xAAu); p32(lr + 8, 1); p32(lr + 0xC, k.track);
+    uint8_t* tr = rec(i) + kPartTrack;  // track (type 0x0F): name, sound
+    p32(tr, 0xAAAAAA0Fu); p32(tr + 4, 0xAAu); p32(tr + 8, k.track_name); p32(tr + 0xC, k.sound); p32(tr + 0x10, 0xFFFFFFFFu);
+    uint8_t* sh = rec(i) + kPartShow;   // show (type 0x11): category, list
+    p32(sh, 0xAA800011u); p32(sh + 4, 0xAAu); p32(sh + 8, kShowCategoryId); p32(sh + 0x10, 0x00000A00u); p32(sh + 0x44, k.list);
+    }
 }
 
 // ---- the song: header and blocks from memory --------------------------------------------
@@ -146,15 +171,18 @@ void build_records()
 constexpr uint32_t kBlocks = 0xA5;
 uint8_t* g_hdr = nullptr;
 uint8_t* g_blk_data = nullptr;
-alignas(16) uint8_t g_hdr_blk[0xB0];
-uint8_t (*g_blk)[0xB0] = nullptr;
+alignas(16) uint8_t g_hdr_blk[kStations][0xB0];   // per station (the key holds its song number)
+uint8_t (*g_blk[kStations])[0xB0] = {};
 
 bool build_song()
 {
     g_hdr = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x6000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     g_blk_data = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x80000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    g_blk = static_cast<uint8_t(*)[0xB0]>(VirtualAlloc(nullptr, kBlocks * 0xB0, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    if (!g_hdr || !g_blk_data || !g_blk) return false;
+    for (int i = 0; i < kStations; ++i) {
+        g_blk[i] = static_cast<uint8_t(*)[0xB0]>(VirtualAlloc(nullptr, kBlocks * 0xB0, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        if (!g_blk[i]) return false;
+    }
+    if (!g_hdr || !g_blk_data) return false;
     static const uint32_t table[18] = {0x54414441, 0xFF250001, 0x00000002, 0x00000048, 0x00030000, 0x04408737,
                                        0x00000000, 0xE38FAA84, 0x60000000, 0x29B3F224, 0xC00002DC, 0x48000001,
                                        0x00002290, 0x55524100, 0x40000048, 0xA3000029, 0x000002F8, 0xBD000000};
@@ -163,23 +191,26 @@ bool build_song()
     for (uint32_t i = 0; i < kBlocks; ++i) seek[i] = i * 0x2CA600u;
     const uint32_t fmt[7] = {kBlocks, 0x80000, 1, 0x09B3F224, 0x1CB0D940, 0xBB80FF9A, 0xFFFF020B};
     memcpy(g_hdr + 0x2DC, fmt, sizeof fmt);
-    uint8_t* o = g_hdr_blk;
+    for (int i = 0; i < kStations; ++i) {
+    uint8_t* o = g_hdr_blk[i];
     memset(o, 0, 0xB0);
     p32(o, 0x00C00000);
-    p64(o + 4, (uint64_t(0xFFFFFFFFu) << 32) | kSongNumber);
+    p64(o + 4, (uint64_t(0xFFFFFFFFu) << 32) | kIds[i].song);
     p32(o + 0xC, 4); p32(o + 0x10, 0x80); p32(o + 0x18, 0x10); p32(o + 0x20, 0xFFFFFFFFu);
     p32(o + 0x30, 0x6000); p32(o + 0x38, 0x6000); p32(o + 0x50, 0x6000); p32(o + 0x58, 0x6000); p32(o + 0x94, 0x6000);
     p32(o + 0x70, 0xFFFFFFFFu); p32(o + 0x80, 0xFFFFFFFFu); p32(o + 0x84, 0xFFFFFFFFu);
     p32(o + 0x8C, 0x100000);
     p64(o + 0xA0, u(g_hdr));
     p32(o + 0xA8, 0x080081FF);
+    }
     // The block data: a stream descriptor block (0xFE packets of 2 KB, the game's block length) and its seek table.
     uint32_t* h = reinterpret_cast<uint32_t*>(g_blk_data);
     h[0] = 0xFFFFFFFFu; h[1] = 0xFE; h[3] = 0x2CA600;
     for (uint32_t i = 0; i < 0xFE; ++i) h[6 + i] = i * (0x2CA600u / 0xFE);
+    for (int i = 0; i < kStations; ++i)
     for (uint32_t b = 0; b < kBlocks; ++b) {
-        uint8_t* k = g_blk[b];
-        p64(k + 4, (uint64_t(b) << 32) | kSongNumber);
+        uint8_t* k = g_blk[i][b];
+        p64(k + 4, (uint64_t(b) << 32) | kIds[i].song);
         p32(k + 0xC, 4); p32(k + 0x8C, 0x100000); p32(k + 0x90, 0x2290); p32(k + 0x98, 0x80000);
         p64(k + 0xA0, u(g_blk_data));
     }
@@ -190,9 +221,10 @@ using CacheGetFn = void*(__fastcall*)(void* cache, uint64_t key, uint32_t a3, ui
 CacheGetFn o_cache_get = nullptr;
 void* __fastcall d_cache_get(void* cache, uint64_t key, uint32_t a3, uint32_t a4, uint8_t prio)
 {
-    if (uint32_t(key) == kSongNumber) {
+    const int i = station_of_song(uint32_t(key));
+    if (i >= 0) {
         const uint32_t b = uint32_t(key >> 32);
-        uint8_t* o = b == 0xFFFFFFFFu ? g_hdr_blk : g_blk[b % kBlocks];
+        uint8_t* o = b == 0xFFFFFFFFu ? g_hdr_blk[i] : g_blk[i][b % kBlocks];
         p32(o + 0x8C, 0x100000);   // the user count never runs down: the game never frees or reuses it
         return o;
     }
@@ -209,43 +241,50 @@ IdRefFn o_id_ref = nullptr;
 RefRecFn o_ref_rec = nullptr;
 IdRecFn o_id_rec = nullptr;
 
+// The part of one of the stations' records an id names (0 = none of ours); `name` gets its name.
+uint32_t part_of_id(uint32_t id, int& station, uint32_t* name = nullptr)
+{
+    if ((id & 0xFFFFFF00u) != 0x002FFE00u) return 0;   // (quick: all our ids lie there)
+    for (int i = 0; i < kStations; ++i) {
+        const Ids& k = kIds[i];
+        station = i;
+        if (id == k.sound) { if (name) *name = k.sound_name; return kPartSound; }
+        if (id == k.wave) { if (name) *name = k.wave_name; return kPartWave; }
+        if (id == k.list) { if (name) *name = k.list_name; return kPartList; }
+        if (id == k.track) { if (name) *name = k.track_name; return kPartTrack; }
+    }
+    return 0;
+}
 bool __fastcall d_id_name(uint32_t id, uint32_t* name)
 {
+    int i = 0;
     uint32_t n = 0;
-    switch (id) {
-    case kSoundId: n = kSoundName; break;
-    case kWaveId: n = kWaveName; break;
-    case kListId: n = kListName; break;
-    case kTrackId: n = kTrackName; break;
-    default: return o_id_name(id, name);
-    }
+    if (!part_of_id(id, i, &n)) return o_id_name(id, name);
     if (name) *name = n;
     return true;
 }
 void __fastcall d_id_ref(uint32_t id, uint32_t* ref)
 {
-    switch (id) {
-    case kSoundId: *ref = kSoundRef; return;
-    case kWaveId: *ref = kWaveRef; return;
-    case kListId: *ref = kListRef; return;
-    case kTrackId: *ref = kTrackRef; return;
-    default: o_id_ref(id, ref);
-    }
+    int i = 0;
+    if (const uint32_t part = part_of_id(id, i)) { *ref = ref_of(i, part); return; }
+    o_id_ref(id, ref);
 }
 uint8_t* __fastcall d_ref_rec(void* store, uint32_t ref)
 {
-    if (ref == kSoundRef || ref == kWaveRef || ref == kListRef || ref == kTrackRef) return g_rec + (ref & 0xFFFFFFu);
+    if ((ref & 0xFF000000u) == kRefChunk) {
+        const uint32_t off = ref & 0xFFFFFFu, part = off & 0xFFF;
+        if ((off >> 12) < uint32_t(kStations) && (part == kPartSound || part == kPartWave || part == kPartList || part == kPartTrack))
+            return g_rec + off;
+    }
     return o_ref_rec(store, ref);
 }
 uint8_t* __fastcall d_id_rec(void* store, uint32_t id, uint32_t type, uint8_t flag)
 {
-    switch (id) {
-    case kSoundId: return g_rec + 0x100;
-    case kWaveId: return g_rec + 0x119;
-    case kListId: return g_rec + 0x200;
-    case kTrackId: case kTrackName: return g_rec + 0x240;
-    default: return o_id_rec(store, id, type, flag);
-    }
+    int i = 0;
+    if (const uint32_t part = part_of_id(id, i)) return rec(i) + part;
+    for (int k = 0; k < kStations; ++k)
+        if (id == kIds[k].track_name) return rec(k) + kPartTrack;
+    return o_id_rec(store, id, type, flag);
 }
 
 // The game's own sound record for The Vault's show should hold the same bytes as the plugin's sound (apart from the
@@ -265,11 +304,22 @@ void compare_records()
 }
 
 // ---- Custom's track table (station +0x3B8), game memory, set from the plugin tick --------
-std::atomic<uint64_t> g_table{0};   // Custom's bucket array
-uint8_t g_table_orig[0x18];         // what the station had (The Vault's table, for step 1)
-bool g_table_orig_set = false;
+// Each station's own tables (game memory) and what it had before.
+struct Own {
+    std::atomic<uint64_t> table{0};   // its track table's bucket array
+    uint8_t table_orig[0x18] = {};    // what the station had (The Vault's table, for step 1)
+    bool table_orig_set = false;
+    uint64_t entry8 = 0;
+    bool compared = false;
+    int logs = 0;
+    std::atomic<uint64_t> bag{0};     // its shuffle bag's bucket array
+    std::atomic<bool> bag_failed{false};
+    uint64_t shared = 0;
+    std::atomic<bool> busy{false};
+};
+Own g_own[kStations];
 
-uint8_t* make_table(uint64_t entry8)
+uint8_t* make_table(int i, uint64_t entry8)
 {
     uint8_t* b = game_alloc(8 * kBuckets);
     uint8_t* n1 = game_alloc(kListNode);
@@ -280,7 +330,7 @@ uint8_t* make_table(uint64_t entry8)
     if (!b || !n1 || !n2 || !v1 || !v2 || !e1) return nullptr;   // (a failed piece is not given back: rare, small)
     memset(b, 0, 8 * kBuckets); memset(n1, 0, kListNode); memset(n2, 0, kListNode);
     memset(v1, 0, kListValue); memset(v2, 0, kListValue); memset(e1, 0, 0x10);
-    p64(e1, u(g_rec + 0x300)); p64(e1 + 8, entry8);              // the show
+    p64(e1, u(rec(i) + kPartShow)); p64(e1 + 8, entry8);        // the show
     p32(v1, 1); p32(v1 + 4, 1); p64(v1 + 8, u(e1));               // {count, cap, entries}
     p32(n1, kCategory); p64(n1 + 8, u(v1));
     p32(n2, kOtherCategory); p64(n2 + 8, u(v2));
@@ -289,70 +339,76 @@ uint8_t* make_table(uint64_t entry8)
     return b;
 }
 
-void table_tick()
+void table_tick_one(int i)
 {
-    if (g_step.load() >= 1) return;
-    const uintptr_t c = wheel_clone();
+    Own& w = g_own[i];
+    const uintptr_t c = wheel_native_station(i);
     if (!c) return;
     uint8_t* cs = reinterpret_cast<uint8_t*>(c);
     uint64_t cur = 0;
     uint32_t count = 0, nodes = 0;
     memcpy(&cur, cs + 0x3B8, 8); memcpy(&count, cs + 0x3C0, 4); memcpy(&nodes, cs + 0x3C8, 4);
-    if (cur && cur == g_table.load() && nodes) return;
-    static bool compared = false;
-    if (!compared) { compared = true; compare_records(); }
+    if (cur && cur == w.table.load() && nodes) return;
+    if (i == 0 && !w.compared) { w.compared = true; compare_records(); }
     // The entry's second field as the game's (from the table being replaced, if it has the category).
-    static uint64_t entry8 = 0;
-    const bool again = cur && cur == g_table.load();
+    uint64_t& entry8 = w.entry8;
+    const bool again = cur && cur == w.table.load();
     if (cur && !again && count && count < 1024) {
         for (uint64_t nd = rq(cur + 8ull * (kCategory % count)); nd; nd = rq(nd + 0x10)) {
             uint32_t key = 0;
             if (!rd(reinterpret_cast<void*>(uintptr_t(nd)), &key, 4)) break;
             if (key == kCategory) { const uint64_t v = rq(nd + 8), e = v ? rq(v + 8) : 0; if (e) entry8 = rq(e + 8); break; }
         }
-        if (!g_table_orig_set) { memcpy(g_table_orig, cs + 0x3B8, 0x18); g_table_orig_set = true; }
+        if (!w.table_orig_set) { memcpy(w.table_orig, cs + 0x3B8, 0x18); w.table_orig_set = true; }
     }
-    uint8_t* t = make_table(entry8);
-    if (!t) { g_log("native radio: no memory for Custom's track table"); g_step = 1; return; }
+    uint8_t* t = make_table(i, entry8);
+    if (!t) { g_log("native radio: no memory for %s's track table", kStationName[i]); g_step = 1; return; }
     const uint32_t eleven = kBuckets, two = 2;
     memcpy(cs + 0x3C0, &eleven, 4);
     memcpy(cs + 0x3C8, &two, 4);
     p64(cs + 0x3B8, u(t));
-    g_table = u(t);
-    static int logs = 0;
-    if (logs++ < 10)
-        g_log("native radio: Custom's station gets its own track table%s", again ? " again (the game had cleared it)" : "");
+    w.table = u(t);
+    if (w.logs++ < 10)
+        g_log("native radio: %s gets its own track table%s", kStationName[i], again ? " again (the game had cleared it)" : "");
+}
+void table_tick()
+{
+    if (g_step.load() >= 1) return;
+    for (int i = 0; i < kStations; ++i) table_tick_one(i);
 }
 
 void back_one_step(const char* why)
 {
     const int s = g_step.fetch_add(1) + 1;
     if (s == 1) {
-        const uintptr_t c = wheel_clone();
-        if (c && g_table_orig_set) memcpy(reinterpret_cast<uint8_t*>(c) + 0x3B8, g_table_orig, 0x18);
-        g_log("native radio: FALLBACK (%s): Custom gets The Vault's track table back (still with its own sound)", why);
+        for (int i = 0; i < kStations; ++i) {
+            const uintptr_t c = wheel_native_station(i);
+            if (c && g_own[i].table_orig_set) memcpy(reinterpret_cast<uint8_t*>(c) + 0x3B8, g_own[i].table_orig, 0x18);
+        }
+        g_log("native radio: FALLBACK (%s): the stations get The Vault's track table back (still with their own sound)", why);
     } else if (s == 2) {
-        g_log("native radio: FALLBACK (%s): Custom plays The Vault's sound again (your music still replaces it)", why);
+        g_log("native radio: FALLBACK (%s): the stations play The Vault's sound again (your music still replaces it)", why);
     }
 }
 
 // ---- Custom's shuffle bag (station +0x3D0), a copy of the shared one, made on the pick's thread ----------
 using BagCheckFn = void*(__fastcall*)(void* station, uint8_t* track);
 BagCheckFn o_bag_check = nullptr;
-std::atomic<uint64_t> g_bag{0};
-std::atomic<bool> g_bag_failed{false};
-
-void own_bag(uint8_t* cs)
+void own_bag(int i, uint8_t* cs)
 {
-    static uint64_t shared = 0;
-    static std::atomic<bool> busy{false};
+    Own& w = g_own[i];
+    uint64_t& shared = w.shared;
+    std::atomic<bool>& busy = w.busy;
     uint64_t cur = 0;
     memcpy(&cur, cs + 0x3D0, 8);
-    if (g_bag_failed.load() || !cur || cur == g_bag.load()) return;
-    if (g_bag.load() && cur != shared) return;   // a table the game made for Custom: leave it
+    if (w.bag_failed.load() || !cur || cur == w.bag.load()) return;
+    if (w.bag.load() && cur != shared) return;   // a table the game made for this station: leave it
     if (busy.exchange(true)) return;
-    struct Done { ~Done() { busy = false; } } done;
-    auto fail = [&](const char* why) { g_bag_failed = true; g_log("native radio: %s; Custom keeps the shared shuffle bag", why); };
+    struct Done { std::atomic<bool>& b; ~Done() { b = false; } } done{busy};
+    auto fail = [&](const char* why) {
+        w.bag_failed = true;
+        g_log("native radio: %s; %s keeps the shared shuffle bag", why, kStationName[i]);
+    };
     uint32_t tb = 0;
     memcpy(&tb, cs + 0x3D8, 4);
     if (!tb || tb > 1024) return fail("shared bag table not as expected");
@@ -406,36 +462,39 @@ void own_bag(uint8_t* cs)
     memcpy(cs + 0x3D8, &b11, 4);
     memcpy(cs + 0x3E0, &one, 4);
     p64(cs + 0x3D0, u(nb));
-    g_bag = u(nb);
-    g_log("native radio: Custom gets its own shuffle bag (%u slots)", cap);
+    w.bag = u(nb);
+    g_log("native radio: %s gets its own shuffle bag (%u slots)", kStationName[i], cap);
 }
 void* __fastcall d_bag_check(void* station, uint8_t* track)
 {
-    if (station && uintptr_t(station) == wheel_clone()) own_bag(static_cast<uint8_t*>(station));
+    if (station)
+        for (int i = 0; i < kStations; ++i)
+            if (uintptr_t(station) == wheel_native_station(i)) { own_bag(i, static_cast<uint8_t*>(station)); break; }
     return o_bag_check(station, track);
 }
 
 // ---- track start: the fallback watch, and Custom's sound when it plays The Vault's track ---------------
 using TrackStartFn = uint64_t(__fastcall*)(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 TrackStartFn o_track_start = nullptr;
-bool start_burst()   // 8 Custom track starts within 3 s (a tune-in normally makes 2 to 4)
+bool start_burst(int s)   // 8 track starts of one station within 3 s (a tune-in normally makes 2 to 4)
 {
-    static uint64_t t[8];
-    static int n = 0;
+    static uint64_t t[kStations][8];
+    static int n[kStations] = {};
     const uint64_t now = GetTickCount64();
-    const int i = n++;
-    const uint64_t old = t[i & 7];
-    t[i & 7] = now;
+    const int i = n[s]++;
+    const uint64_t old = t[s][i & 7];
+    t[s][i & 7] = now;
     return i >= 7 && now - old < 3000;
 }
 uint64_t __fastcall d_track_start(void* player, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
                                   uint64_t a8)
 {
-    if (is_custom_player(static_cast<uint8_t*>(player))) {
-        if (start_burst()) back_one_step("8 Custom track starts within 3 s");
-        if (uint32_t(a2) == kVaultSoundId && g_step.load() < 2) a2 = kSoundId;   // The Vault's track: Custom's sound
-        static int logs = 0;
-        if (logs++ < 6) g_log("native radio: Custom's track starts (sound %08X)", uint32_t(a2));
+    const int s = station_of_player(static_cast<uint8_t*>(player));
+    if (s >= 0) {
+        if (start_burst(s)) back_one_step(s ? "8 track starts of the second station within 3 s" : "8 Custom track starts within 3 s");
+        if (uint32_t(a2) == kVaultSoundId && g_step.load() < 2) a2 = kIds[s].sound;   // The Vault's track: the station's sound
+        static int logs[kStations] = {};
+        if (logs[s]++ < 6) g_log("native radio: %s's track starts (sound %08X)", kStationName[s], uint32_t(a2));
     }
     return o_track_start(player, a2, a3, a4, a5, a6, a7, a8);
 }
@@ -553,7 +612,8 @@ void take_voice(uint8_t* v, uint64_t dec, uint32_t flags)
     const uint64_t hb = rq(slot + 0xC0);
     uint32_t song = 0;
     if (!hb || !rd(reinterpret_cast<void*>(uintptr_t(hb + 4)), &song, 4)) return;
-    if (song != kSongNumber && song != kVaultSong) return;
+    const int station = station_of_song(song);
+    if (station < 0 && song != kVaultSong) return;
     uint64_t* obj = reinterpret_cast<uint64_t*>(uintptr_t(dec));
     if (*obj != u(g_base + kXApuDecVtRva)) { g_log("native radio: Custom's voice has an unexpected decoder; left alone"); return; }
     Voice& t = g_voices[g_voice_n.fetch_add(1) & 7];
@@ -568,7 +628,9 @@ void take_voice(uint8_t* v, uint64_t dec, uint32_t flags)
     t.voice = v;
     *obj = u(&g_myvt[1]);
     static int logs = 0;
-    if (logs++ < 10) g_log("native radio: Custom's voice plays your music (song %X%s)", song, song == kVaultSong ? ", The Vault's" : "");
+    if (logs++ < 12)
+        g_log("native radio: %s's voice plays your music (song %X%s)", station >= 0 ? kStationName[station] : "Custom", song,
+              song == kVaultSong ? ", The Vault's" : "");
 }
 
 using VoiceStartFn = uint64_t(__fastcall*)(void* voice, void* a2, void* a3, void* a4);
@@ -708,7 +770,8 @@ bool real_station_install(LogFn L)
     std::thread(reader_thread).detach();
     g_gave_up = false;
     g_enabled = true;
-    L("native radio: EXPERIMENTAL: on (Custom is a station of its own: own track, song and decoder)");
+    L("native radio: EXPERIMENTAL: on (Custom is a station of its own: own track, song and decoder); PROTOTYPE: %d native "
+      "stations", kStations);
     return true;
 }
 

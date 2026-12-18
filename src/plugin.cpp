@@ -2465,6 +2465,7 @@ void VISE_CALL on_tick(void*, double dt)
                 if (fm::wheel_inject(&logf)) {
                     g_wheel_fails = 0;
                     fm::meta_hook_set_custom_settings(fm::wheel_custom_settings());
+                    fm::meta_hook_set_station2_settings(fm::wheel_station2_settings());
                 }
                 else if (in_vehicle && ++g_wheel_fails == 5)
                     logf("custom-radio: wheel unavailable; assign or use Toggle Custom Radio in Settings");
@@ -2495,11 +2496,16 @@ void VISE_CALL on_tick(void*, double dt)
     bool selected = false;
     if (g_cfg.wheel_mode) {
         if (in_vehicle) {
-            const uint32_t h = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
-            if (h != g_last_station_hash) {
-                logf("custom-radio: game radio station %08X%s (wheel current=clone: %d)", h,
-                     h == fm::kCustomHash ? " = Custom" : "", fm::wheel_custom_is_current() ? 1 : 0);
+            // PROTOTYPE (multi-native): the second station plays Custom's music, so it counts as Custom here.
+            const uint32_t h_game = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
+            const uint32_t h = fm::our_station_as_custom(h_game);
+            static uint32_t s_last_game_hash = 0;
+            if (h != g_last_station_hash || h_game != s_last_game_hash) {
+                logf("custom-radio: game radio station %08X%s (wheel current=clone: %d)", h_game,
+                     h_game == fm::kCustomHash ? " = Custom" : h_game == fm::kStation2Hash ? " = the second station (plays as Custom)" : "",
+                     fm::wheel_custom_is_current() ? 1 : 0);
                 g_last_station_hash = h;
+                s_last_game_hash = h_game;
             }
             // The car radio can be switched off with Custom still the tuned station: don't play then.
             const bool on = inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, veh);

@@ -29,12 +29,16 @@ constexpr uint32_t kTypeRadioStationSettings = 0x36;
 using MetaLookupFn = void*(__fastcall*)(void* store, uint32_t hash, uint32_t type);
 MetaLookupFn g_orig = nullptr;
 std::atomic<void*> g_custom_settings{nullptr};
+std::atomic<void*> g_station2_settings{nullptr};   // PROTOTYPE (multi-native): the second station
 bool g_installed = false;
 
 void* __fastcall detour(void* store, uint32_t hash, uint32_t type)
 {
     if (hash == kCustomHash && type == kTypeRadioStationSettings) {
         if (void* s = g_custom_settings.load()) return s;
+    }
+    if (hash == kStation2Hash && type == kTypeRadioStationSettings) {
+        if (void* s = g_station2_settings.load()) return s;
     }
     return g_orig(store, hash, type);
 }
@@ -85,5 +89,6 @@ bool meta_hook_install(LogFn L)
 }
 
 void meta_hook_set_custom_settings(void* settings) { g_custom_settings = settings; }
+void meta_hook_set_station2_settings(void* settings) { g_station2_settings = settings; }
 
 } // namespace fm

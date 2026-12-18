@@ -49,6 +49,10 @@ uint64_t g_custom_logo_code = 0;
 uint32_t g_label = 0xFD094486u;   // text label for Custom's name (set by the plugin)
 uint8_t* g_tab = nullptr;
 bool g_silence = true;
+// PROTOTYPE (multi-native, step 1): a second native station, another copy of the template, on the wheel after Custom.
+uint8_t* g_st2 = nullptr;
+bool g_st2_built = false;
+uint64_t g_st2_logo = 0;
 // Long show: the station whose track list Custom takes instead of the template's (0 = the template's).
 // The Vault, Worldwide FM and On U each hold a single show of 50 min to 2 h, so with one of those lists
 // Custom's hidden track changes about once an hour instead of every few minutes (each change starts a new
@@ -179,7 +183,7 @@ bool find_object(LogFn L)
 // Custom's own name/logo record in the wheel's UI table ({station hash, text label, logo, 0}).
 // The PS5 mod re-labelled the fd094486 (Thrillbilly) record instead; this appends a new one so
 // every existing record stays exactly as the game made it.
-void ui_entry(LogFn L, uint32_t wheel)
+void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo)
 {
     const uintptr_t tab = (uintptr_t)rq(g_obj + O_TAB);
     uint16_t cnt = 0, cap = 0;
@@ -200,24 +204,25 @@ void ui_entry(LogFn L, uint32_t wheel)
             if (rd32(tab + i * 0x18u) == hash) return rq(tab + i * 0x18u + 8);
         return 0;
     };
-    uint64_t logo = g_custom_logo_code ? g_custom_logo_code : find_logo(want);
-    if (g_custom_logo_code) L("wheel: Custom's logo is the new texture %016llX (logo-extra experiment)", (unsigned long long)logo);
+    uint64_t logo = own_logo ? own_logo : g_custom_logo_code ? g_custom_logo_code : find_logo(want);
+    if (own_logo || g_custom_logo_code)
+        L("wheel: %08X's logo is the new texture %016llX (logo-extra experiment)", hash, (unsigned long long)logo);
     if (!logo && want != ICON_DONOR) {
         L("wheel: no logo for station %08X (station_icon=%d), using the default", want, g_icon_slot);
         logo = find_logo(ICON_DONOR);
     }
 
     for (uint16_t i = 0; i < cnt; ++i)
-        if (rd32(tab + i * 0x18u) == kCustomHash) {
+        if (rd32(tab + i * 0x18u) == hash) {
             const uint32_t lbl = g_label;
             wr(tab + i * 0x18u + 4, &lbl, 4);
             if (logo) wr(tab + i * 0x18u + 8, &logo, 8);
-            L("wheel: Custom ui record already present (%u), refreshed", i);
+            L("wheel: %08X ui record already present (%u), refreshed", hash, i);
             return;
         }
 
     uint8_t rec[0x18] = {};
-    memcpy(rec, &kCustomHash, 4);
+    memcpy(rec, &hash, 4);
     memcpy(rec + 4, &g_label, 4);
     memcpy(rec + 8, &logo, 8);
     L("wheel: ui table %llx count %u capacity %u", (unsigned long long)tab, cnt, cap);
@@ -225,7 +230,7 @@ void ui_entry(LogFn L, uint32_t wheel)
         // Room in the game's own array: append in place.
         const uint16_t c1 = cnt + 1;
         if (wr(tab + cnt * 0x18u, rec, sizeof rec) && wr(g_obj + O_TAB_CNT, &c1, 2))
-            L("wheel: Custom ui record appended (%u, label %08X)", cnt, g_label);
+            L("wheel: %08X ui record appended (%u, label %08X)", hash, cnt, g_label);
         return;
     }
     // Full: move the table to our own (larger) copy. The game's array is left allocated.
@@ -237,15 +242,19 @@ void ui_entry(LogFn L, uint32_t wheel)
     const uint16_t c1 = cnt + 1;
     bool ok = wr(g_obj + O_TAB, &nt, 8) && wr(g_obj + O_TAB_CNT, &c1, 2);
     if (ok && cap >= cnt && cap < 1024) { const uint16_t nc = c1; ok = wr(g_obj + O_TAB_CNT + 2, &nc, 2); }
-    L("wheel: ui table moved to %p with a Custom record (label %08X) %s", g_tab, g_label, ok ? "ok" : "FAILED");
+    L("wheel: ui table moved to %p with a %08X record (label %08X) %s", g_tab, hash, g_label, ok ? "ok" : "FAILED");
 }
 
-bool build_clone(LogFn L, uintptr_t tpl)
+// A copy of the template station in `dst` (0x1000 bytes, made here), with the station hash `hash`. Custom's (the first)
+// also takes the genre; the others have none (only the player tunes to them).
+bool build_station(LogFn L, uintptr_t tpl, uint8_t*& dst, uint32_t hash)
 {
-    if (!g_clone) {
-        g_clone = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-        if (!g_clone) { L("wheel: VirtualAlloc failed"); return false; }
+    if (!dst) {
+        dst = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        if (!dst) { L("wheel: VirtualAlloc failed"); return false; }
     }
+    uint8_t* const g_clone = dst;   // (the code below was written for Custom's copy)
+    const bool custom = hash == kCustomHash;
     memset(g_clone, 0, 0x1000);
     if (!rd(tpl, g_clone, ST_SIZE)) { L("wheel: template unreadable"); return false; }
 
@@ -267,7 +276,7 @@ bool build_clone(LogFn L, uintptr_t tpl)
     put32(0x120, 10); put64(0x124, 0); put32(0x12C, 0);
     put64(0x330, 0xFFFFFFFFull); put32(0x338, 0); put64(0x340, 0x7F); put64(0x348, 0x7F);
     memset(g_clone + 0x350, 0, 0x10);
-    memcpy(&g_tpl_genre, g_clone + ST_GENRE, 8);      // the template's genre, before it is cleared
+    if (custom) memcpy(&g_tpl_genre, g_clone + ST_GENRE, 8);   // the template's genre, before it is cleared
     memset(g_clone + 0x368, 0, 0x38);                 // playback state after the asset pointer
                                                       // (the genre at +0x380 too: set again below)
     put64(0x3A0, 0xBFF0000000000000ull);              // -1.0
@@ -307,19 +316,70 @@ bool build_clone(LogFn L, uintptr_t tpl)
     for (uint32_t k = 12; k + 5 <= AS_MAX; ++k)
         if (as[k] == 0x10 && as[k + 2] == 0xa0 && as[k + 3] == 0xaa && as[k + 4] == 0xaa) { alen = k; break; }
     hexdump(L, "wheel: tpl-asset", asset, alen < 0x80 ? alen : 0x80);
-    memcpy(as + 8, &kCustomHash, 4);
+    memcpy(as + 8, &hash, 4);
     if (alen > 0x48) { memset(as + 0x3c, 0, 4); memset(as + 0x40, 0, alen - 0x40); }
     memset(as + 0x38, 0, 4);
     memcpy(g_clone + AS_OFF, as, alen);
     const uint64_t ca = c + AS_OFF;
     memcpy(g_clone + ST_ASSET, &ca, 8);
 
-    L("wheel: clone %p from template %llx (%d self-pointers rebased, asset %u bytes)", g_clone,
+    L("wheel: clone %p (%08X) from template %llx (%d self-pointers rebased, asset %u bytes)", g_clone, hash,
       (unsigned long long)tpl, rebased, alen);
+    if (!custom) return true;
     g_built = true;
     resolve_genre(L);
     memcpy(g_clone + ST_GENRE, &g_genre_want, 8);
     return true;
+}
+
+bool build_clone(LogFn L, uintptr_t tpl) { return build_station(L, tpl, g_clone, kCustomHash); }
+
+uintptr_t g_tpl = 0;   // the game station the copies are made from
+
+bool station_on_wheel(uintptr_t st)
+{
+    if (!g_obj || !st) return false;
+    const uint32_t wheel = rd32(g_obj + O_WHEEL);
+    if (wheel == 0 || wheel > 64) return false;
+    for (uint32_t i = 0; i < wheel; ++i)
+        if ((uintptr_t)rq(g_obj + O_LIST + 8ull * i) == st) return true;
+    return false;
+}
+
+// PROTOTYPE: the second station, built once and put on the wheel right after Custom (the off-wheel stations move up by
+// one, their order kept), with a ui record of its own.
+void inject_station2(LogFn L)
+{
+    if (!g_tpl || !g_built) return;
+    if (g_st2_built && station_on_wheel((uintptr_t)g_st2)) return;
+    if (!g_st2_built) {
+        if (!build_station(L, g_tpl, g_st2, kStation2Hash)) return;
+        g_st2_built = true;
+    }
+    const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
+    if (count < 100 || count > 250 || wheel < 10 || wheel > 40) {
+        L("wheel: unexpected count/wheel (%u/%u), not adding the second station", count, wheel);
+        return;
+    }
+    uint64_t list[256] = {};
+    if (!rd(g_obj + O_LIST, list, 8ull * (count + 1))) { L("wheel: list unreadable"); return; }
+    for (uint32_t i = 0; i < count; ++i)
+        if ((uintptr_t)list[i] == (uintptr_t)g_st2) {
+            L("wheel: the second station is in the station list at %u but off the wheel (%u); not re-adding", i, wheel);
+            return;
+        }
+    const uint64_t sv = (uint64_t)(uintptr_t)g_st2;
+    const uint32_t c1 = count + 1, w1 = wheel + 1;
+    bool ok = wr(g_obj + O_LIST + 8ull * (wheel + 1), &list[wheel], 8ull * (count - wheel));
+    ok = ok && wr(g_obj + O_COUNT, &c1, 4);
+    ok = ok && wr(g_obj + O_LIST + 8ull * wheel, &sv, 8);
+    ok = ok && wr(g_obj + O_WHEEL, &w1, 4);
+    const uint8_t one = 1;
+    ok = ok && wr(g_obj + O_CHANGE, &one, 1);
+    if (!ok) { L("wheel: list write failed (second station)"); return; }
+    L("wheel: PROTOTYPE: the second station (%08X) added to the wheel at slot %u (wheel now %u, total %u)", kStation2Hash,
+      wheel, w1, c1);
+    ui_record(L, w1, kStation2Hash, g_st2_logo);
 }
 
 } // namespace
@@ -351,6 +411,13 @@ void wheel_set_label(uint32_t label) { g_label = label; }
 void* wheel_custom_settings() { return g_built ? g_clone + AS_OFF : nullptr; }
 
 uintptr_t wheel_clone() { return g_built ? (uintptr_t)g_clone : 0; }
+uintptr_t wheel_native_station(int i)
+{
+    if (i == 0) return wheel_clone();
+    return i == 1 && g_st2_built ? (uintptr_t)g_st2 : 0;
+}
+void wheel_set_station2_logo(uint64_t code) { g_st2_logo = code; }
+void* wheel_station2_settings() { return g_st2_built ? g_st2 + AS_OFF : nullptr; }
 
 bool wheel_custom_on_wheel()
 {
@@ -370,7 +437,7 @@ bool wheel_custom_is_current()
 bool wheel_inject(LogFn L)
 {
     if (!find_object(L)) return false;
-    if (wheel_custom_on_wheel()) return true;
+    if (wheel_custom_on_wheel()) { inject_station2(L); return true; }
 
     const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
     L("wheel: obj %llx count %u wheel %u", (unsigned long long)g_obj, count, wheel);
@@ -394,6 +461,7 @@ bool wheel_inject(LogFn L)
         if (!tpl) { L("wheel: no idle wheel station matched the template layout"); return false; }
         hexdump(L, "wheel: tpl", tpl, ST_SIZE);
         if (!build_clone(L, tpl)) return false;
+        g_tpl = tpl;
     }
 
     for (uint32_t i = 0; i < count; ++i)
@@ -414,7 +482,8 @@ bool wheel_inject(LogFn L)
     if (!ok) { L("wheel: list write failed"); return false; }
     L("wheel: Custom added to the wheel at slot %u (wheel now %u, total %u)", wheel, w1, c1);
     hexdump(L, "wheel: obj", g_obj + 0x960, 0x40);
-    ui_entry(L, w1);
+    ui_record(L, w1, kCustomHash, 0);
+    inject_station2(L);
     return true;
 }
 

@@ -7,6 +7,10 @@
 namespace fm {
 
 inline constexpr uint32_t kCustomHash = 0xF60CF1EAu;   // joaat("VIP_RADIO_CUSTOM"), same as PS5
+// PROTOTYPE (multi-native, step 1): a second native station, joaat("VIP_RADIO_CUSTOM2"). For now it plays the same music
+// as Custom, so the rest of the plugin treats it as Custom (our_station_as_custom).
+inline constexpr uint32_t kStation2Hash = 0x8422CC64u;
+inline uint32_t our_station_as_custom(uint32_t h) { return h == kStation2Hash ? kCustomHash : h; }
 
 // Adds the Custom station to the radio wheel (no-op if it is already there). Logs every step.
 bool wheel_inject(LogFn log);
@@ -28,6 +32,12 @@ void wheel_keep_genre(LogFn log);
 void wheel_set_label(uint32_t label);
 bool wheel_custom_is_current();
 uintptr_t wheel_clone();
+// PROTOTYPE: the native stations: 0 = Custom (wheel_clone), 1 = the second station; 0 if not built.
+uintptr_t wheel_native_station(int i);
+// PROTOTYPE: the second station's logo (a texture code, 0 = Custom's logo). Set before it is added.
+void wheel_set_station2_logo(uint64_t code);
+// PROTOTYPE: the second station's RadioStationSettings copy, or null.
+void* wheel_station2_settings();
 // Custom's RadioStationSettings copy (what the game resolves the Custom hash to), or null.
 void* wheel_custom_settings();
 
