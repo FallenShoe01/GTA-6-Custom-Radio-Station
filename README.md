@@ -250,7 +250,7 @@ After **1**, setup asks whether to **also install Kerosene**, the mod menu. The 
 
 **Enter** chooses 2 if the installer finds any signs of VISE, even an incomplete installation. Otherwise it chooses 1. If you see **No complete VISE install detected**, choose **1** to install VISE unless your runner provides its own compatible loader.
 
-Custom Radio is built for the newest VISE (**0.7.1**) and has been tested with **VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2 and 0.7.1**. If one of these is already working, choose **2** to update just the radio. Other versions may work. If setup reports an incompatible interface, the radio won't load with that version.
+Custom Radio is built for the newest VISE (**0.8.0**) and has been tested with **VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2 and 0.7.1**. If one of these is already working, choose **2** to update just the radio. Other versions may work. If setup reports an incompatible interface, the radio won't load with that version.
 
 <details>
 <summary>Command-line installs</summary>
@@ -382,7 +382,7 @@ cmake -S . -B build -A x64 -DVISE_ROOT=vise-sdk-src
 cmake --build build --config Release
 ```
 
-Output: `build\modules\Release\gta6-custom-radio.asi`. The release build uses the newest VISE SDK (0.7.1, ABI 1.8) but still loads on hosts back to ABI 1.1 (VISE 0.4.0): it checks for the 1.1 table itself and uses newer host functions only when the host has them. CI runs offline pause menu tests against VISE 0.4.0 and 0.6.2. Those tests don't cover future VISE versions.
+Output: `build\modules\Release\gta6-custom-radio.asi`. The release build uses the newest VISE SDK (0.8.0, ABI 1.8) but still loads on hosts back to ABI 1.1 (VISE 0.4.0): it checks for the 1.1 table itself and uses newer host functions only when the host has them. CI runs offline pause menu tests against VISE 0.4.0 and 0.6.2. Those tests don't cover future VISE versions.
 
 See the [native settings adapter license](third_party/radio-native/LICENSE) (GPL-3.0-or-later), [MinHook license](third_party/minhook/LICENSE.txt) and [release data generators](tools/README.md). The original GTA6-FM is provided as-is for educational and personal use.
 
