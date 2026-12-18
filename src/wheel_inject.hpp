@@ -9,7 +9,11 @@ namespace fm {
 inline constexpr uint32_t kCustomHash = 0xF60CF1EAu;   // joaat("VIP_RADIO_CUSTOM"), same as PS5
 // PROTOTYPE (multi-native): stations of your own, one per folder in stations\, on the wheel right after Custom.
 // Station i (1..n) has the hash joaat("VIP_RADIO_CUSTOM<id>") of its permanent id (station.ini).
-inline constexpr int kMaxExtraStations = 16;   // (S2: 8 -> 16; with the game's 22 wheel stations + Custom, 39 on the wheel)
+inline constexpr int kMaxExtraStations = 16;   // room inside the plugin (logos, buffers, ids, text)
+// The game's radio wheel shows at most 30 entries correctly (tested 2026-12-18: 30 fine, 31 has a broken slice): with its
+// 22 stations and Custom, 7 stations of your own.
+inline constexpr uint32_t kWheelMaxEntries = 30;
+inline constexpr int kWheelStations = 7;
 
 // Adds the Custom station to the radio wheel (no-op if it is already there). Logs every step.
 bool wheel_inject(LogFn log);

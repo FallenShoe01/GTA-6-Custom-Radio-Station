@@ -365,6 +365,11 @@ bool inject_extra(LogFn L, int i)
         return false;
     }
     if (count >= 255) { L("wheel: the station list is full; station %d not added", i); return false; }
+    if (wheel >= kWheelMaxEntries) {
+        L("wheel: the wheel already has %u entries (the most it shows correctly is %u); station %d not added", wheel,
+          kWheelMaxEntries, i);
+        return false;
+    }
     uint64_t list[256] = {};
     if (!rd(g_obj + O_LIST, list, 8ull * (count + 1))) { L("wheel: list unreadable"); return false; }
     for (uint32_t k = 0; k < count; ++k)

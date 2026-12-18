@@ -208,7 +208,7 @@ struct Config {
     bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
     bool game_sound = true;                           // Custom is a native station of the game (real_station.cpp)
     bool separate_stations = false;                   // PROTOTYPE (multi-native): every source and stations\ folder its own station
-    int station_limit = 16;                           // TEST (S2): at most this many stations of your own on the wheel
+    int station_limit = fm::kWheelStations;           // at most this many stations of your own on the wheel (lower only)
     float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
     int  yt_cache_mb = 2048;
@@ -805,7 +805,7 @@ Config parse_config(const std::string& text)
         else if (k == "OUTSIDE_VOLUME") c.outside_volume = (float)atof(v.c_str());
         else if (k == "GAME_SOUND") c.game_sound = atoi(v.c_str()) != 0;
         else if (k == "SEPARATE_STATIONS") c.separate_stations = atoi(v.c_str()) != 0;
-        else if (k == "STATION_LIMIT") c.station_limit = std::clamp(atoi(v.c_str()), 0, (int)fm::kMaxExtraStations);
+        else if (k == "STATION_LIMIT") c.station_limit = std::clamp(atoi(v.c_str()), 0, (int)fm::kWheelStations);
         else if (k == "PLAY_FROM_RADIOS") c.play_from_radios = atoi(v.c_str()) != 0;
         else if (k == "RADIO_RANGE") c.radio_range = bounded_setting("radio_range", v, c.radio_range);
         else if (k == "RADIO_VOLUME") c.radio_volume = (float)atof(v.c_str());
@@ -1682,6 +1682,7 @@ std::vector<ExtraStation> g_extras;
 // Safety: the stations a save may still name that aren't on the wheel now (hidden, switch off, folder removed): the
 // game is told they're Custom, so a car tuned to one plays Custom instead of finding no station.
 std::vector<uint32_t> g_absent_hashes;
+std::vector<std::pair<std::string, std::wstring>> g_left_out;   // stations that don't fit on the wheel: name, folder
 bool g_started_separate = false;   // Separate stations was on when the game started (it takes effect then)
 std::unique_ptr<fm::RadioEngine> g_xeng[fm::kMaxExtraStations];
 std::thread g_xwatch[fm::kMaxExtraStations];   // a local station's folder watch (new songs while the game runs)
@@ -1836,9 +1837,14 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         logf("stations: %s gets the permanent id %d (written to its station.ini)", narrow(s.dir).c_str(), id);
     }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
-    const size_t limit = (size_t)std::clamp(g_cfg.station_limit, 0, (int)fm::kMaxExtraStations);
+    const size_t limit = (size_t)std::clamp(g_cfg.station_limit, 0, (int)fm::kWheelStations);
+    g_left_out.clear();
     if (found.size() > limit) {
-        logf("stations: %zu stations; station_limit=%zu takes the first %zu (by id), the rest play as Custom", found.size(), limit, limit);
+        logf("stations: %zu stations; the wheel takes %zu (the lowest numbers), the rest play as Custom", found.size(), limit);
+        for (size_t k = limit; k < found.size(); ++k) {
+            g_left_out.emplace_back(found[k].name, found[k].dir);
+            logf("stations: \"%s\" (number %d) is not on the wheel: no room", found[k].name.c_str(), found[k].id);
+        }
         found.resize(limit);
     }
     for (auto& s : found) {
@@ -2509,6 +2515,14 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
         what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in its folder)" : "\nLogo: its own";
         if (s.is_auto) what += "\nMade for you from a source you turned on.";
         out.emplace_back(what, s.name);
+    }
+    for (const auto& [name, dir] : g_left_out) {
+        const size_t cut = dir.find_last_of(L"\\/");
+        out.emplace_back("Not on the wheel: the game's radio wheel has room for " + std::to_string(fm::kWheelStations) +
+                         " stations of your own, and this one has a higher number than those.\n\nRemove or move out "
+                         "another station's folder to make room, then restart the game.\n\nFolder: stations\\" +
+                         narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
+                         name + " (not on the wheel)");
     }
     if (g_started_separate && g_extras.empty())
         out.emplace_back("Turn on Spotify, Apple Music or TIDAL, add a YouTube link, or make a folder in the stations folder, "
