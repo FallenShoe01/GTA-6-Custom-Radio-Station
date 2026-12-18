@@ -101,7 +101,10 @@ constexpr uint32_t kRefChunk = 0xFE000000u;
 constexpr uint32_t kPartSound = 0x100, kPartWave = 0x119, kPartList = 0x200, kPartTrack = 0x240, kPartShow = 0x300;
 constexpr uint32_t ref_of(int i, uint32_t part) { return kRefChunk | uint32_t(i) << 12 | part; }
 const char* const kStationName[] = {"Custom", "station 1", "station 2", "station 3", "station 4", "station 5", "station 6",
-                                    "station 7", "station 8"};
+                                    "station 7", "station 8", "station 9", "station 10", "station 11", "station 12",
+                                    "station 13", "station 14", "station 15", "station 16"};
+static_assert(0x002FFE96u + 4u * kStations < 0x00300000u, "the stations' ids stay below the next id block");
+static_assert(0xFF7Eu + kStations <= 0xFFFFu, "song numbers stay 16-bit");
 static_assert(sizeof(kStationName) / sizeof(kStationName[0]) == kStations, "a name per station");
 constexpr uint32_t kShowCategoryId = 0x002000B2u; // category 2BE42A81's id (generic, not The Vault's)
 constexpr uint32_t kBuckets = 11;

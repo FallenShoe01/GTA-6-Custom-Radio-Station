@@ -360,7 +360,7 @@ bool inject_extra(LogFn L, int i)
         g_xbuilt[i] = true;
     }
     const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
-    if (count < 100 || count > 250 || wheel < 10 || wheel > 40) {
+    if (count < 100 || count > 250 || wheel < 10 || wheel > 60) {
         L("wheel: unexpected count/wheel (%u/%u), not adding station %d", count, wheel, i);
         return false;
     }

@@ -43,13 +43,14 @@ bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
 int g_active = 0;                         // which name buffer the fake object points at
 
-constexpr size_t kMemSize = 0x12000;
-// PROTOTYPE (multi-native): the names of the stations of your own: text objects at +0x3000 + 0x10 * i, their text at
-// +0x4000 + 0x400 * i; label i is the station's hash.
-constexpr int kMaxNames = 8;
+constexpr size_t kMemSize = 0x28000;
+// PROTOTYPE (multi-native): the names of the stations of your own: text objects at +0x3000 + 0x10 * i (up to +0x3100),
+// their two text buffers at +0x20000 + 0x800 * i (+0x400 for the second); label i is the station's hash.
+constexpr int kMaxNames = 16;
+constexpr size_t name_buf(int i, int which) { return 0x20000 + 0x800 * size_t(i) + 0x400 * size_t(which); }
 std::vector<std::pair<uint32_t, std::string>> g_pending_names;
 uint32_t g_name_label[kMaxNames] = {};
-int g_name_active[kMaxNames] = {};   // which of its two buffers a name's object points at (+0x4000 / +0x6000 + 0x400 * i)
+int g_name_active[kMaxNames] = {};   // which of its two buffers a name's object points at (name_buf)
 std::atomic<int> g_nnames{0};
 constexpr size_t kNameBuf[2] = {0x400, 0x800};   // two 0x400-byte buffers (trampoline is at +0x1000)
 
@@ -63,8 +64,12 @@ struct SongText {
     std::atomic<uint32_t> label;
 };
 // [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..8 of your own: objects
-// at +0x3200 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400).
-constexpr int kSongStations = 9;
+// at +0x3200 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400): with 17
+// stations up to +0x19000, below the name buffers.
+constexpr int kSongStations = 17;
+static_assert(0x8000 + 0x800 * (2 * kSongStations) <= 0x20000, "song buffers below the name buffers");
+static_assert(0x3200 + 0x10 * (2 * kSongStations) <= 0x4000 && 0x3000 + 0x10 * kMaxNames <= 0x3200, "text objects apart");
+static_assert(0x20000 + 0x800 * kMaxNames <= kMemSize, "name buffers inside the block");
 SongText g_song[kSongStations][2] = {{{0x20, {0x2000, 0x2400}, 0, {0}}, {0x30, {0x2800, 0x2C00}, 0, {0}}}};
 std::atomic<bool> g_song_ready{false};
 uint32_t g_song_n[kSongStations] = {};
@@ -305,7 +310,7 @@ bool text_hook_rename_station(uint32_t label, const std::string& name)
         if (g_name_label[i] != label) continue;
         // Fill the buffer the game is not reading, then switch the text pointer in one store.
         const int next = g_name_active[i] ^ 1;
-        uint8_t* b = g_mem + (next ? 0x6000 : 0x4000) + 0x400 * i;
+        uint8_t* b = g_mem + name_buf(i, next);
         if (!write_text(b, name)) return false;
         InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + 0x3000 + 0x10 * i + 8), (LONG64)(uintptr_t)b);
         g_name_active[i] = next;
@@ -371,7 +376,7 @@ bool text_hook_build(LogFn L, const std::string& name)
     for (const auto& [label, text] : g_pending_names) {
         if (names >= kMaxNames) break;
         uint8_t* o = g_mem + 0x3000 + 0x10 * names;
-        uint8_t* b = g_mem + 0x4000 + 0x400 * names;
+        uint8_t* b = g_mem + name_buf(names, 0);
         memcpy(o, obj, 0x10);
         if (!write_text(b, text)) continue;
         const uint64_t bp = (uint64_t)(uintptr_t)b;

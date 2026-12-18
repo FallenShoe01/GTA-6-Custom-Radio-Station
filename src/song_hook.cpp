@@ -74,7 +74,7 @@ uint32_t station_of(const uint64_t* entity)
 
 // PROTOTYPE (multi-native): the stations of your own: their hashes and whose song lines each shows (its own, or
 // Custom's for one that plays Custom's music).
-constexpr int kOwnStations = 8;
+constexpr int kOwnStations = 16;
 std::atomic<uint32_t> g_own_hash[kOwnStations] = {};
 std::atomic<int> g_own_lines[kOwnStations] = {};
 
