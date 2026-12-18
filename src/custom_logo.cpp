@@ -306,6 +306,8 @@ int logo_request(const DsRequest& r)
 constexpr uintptr_t kPackOpenRva = 0xF435F0;
 constexpr uint8_t kPackOpenHead[12] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48};
 constexpr uintptr_t kAllocRva = 0x4F97130;      // the game's allocator (size) -> memory
+// The game's own imports (the runner maps the game's paths through them): CreateFileW, ReadFile, CloseHandle.
+constexpr uintptr_t kCreateFileIatRva = 0x6793900, kReadFileIatRva = 0x6793970, kCloseHandleIatRva = 0x67939E0;
 constexpr uintptr_t kPoolCountRva = 0x929CF18;  // u32: texture pools
 constexpr uintptr_t kPoolsRva = 0x929CF20;      // pool pointers
 constexpr uint32_t kUiChunks = 11912;           // chunk entries, the end marker included
@@ -323,6 +325,7 @@ uint8_t* g_game = nullptr;
 std::vector<uint8_t> g_hdr, g_descs, g_codes;   // the index as the game gets it
 uint64_t g_extra_code[kExtra] = {};
 std::atomic<const void*> g_main_ui{nullptr};    // data\ttdb\ui\ttdb_ui.ttpf's file object, once extended
+std::atomic<bool> g_tried{false};               // only the first ui pack the game opens (the main one)
 std::atomic<bool> g_extra_active{false};        // Custom's wheel record uses the new texture
 std::atomic<int> g_index_served{0}, g_extra_served{0};
 uint8_t g_blank[kTexBytes] = {};                // until the picture is ready
@@ -353,14 +356,24 @@ bool is_main_ui(const wchar_t* path)
 // The game's index, from the file, with the new textures added. False if it is not the one expected.
 bool build_index(const wchar_t* path)
 {
-    const HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) { g_log("logo-extra: cannot open the ui pack to read its index (%lu)", GetLastError()); return false; }
+    using CreateFileFn = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    using ReadFileFn = BOOL(WINAPI*)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
+    using CloseFn = BOOL(WINAPI*)(HANDLE);
+    const auto create = reinterpret_cast<CreateFileFn>(gq(g_game + kCreateFileIatRva));
+    const auto read = reinterpret_cast<ReadFileFn>(gq(g_game + kReadFileIatRva));
+    const auto close = reinterpret_cast<CloseFn>(gq(g_game + kCloseHandleIatRva));
+    char shown[260] = {};
+    for (size_t i = 0; i + 1 < sizeof shown && path[i]; ++i) shown[i] = path[i] < 128 ? char(path[i]) : '?';
+    if (!create || !read || !close) { g_log("logo-extra: the game's file functions were not found"); return false; }
+    const HANDLE f = create(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE || !f) { g_log("logo-extra: cannot open %s to read its index (%lu)", shown, GetLastError()); return false; }
     std::vector<uint8_t> idx(16 + size_t(kUiTextures) * 24);
-    LARGE_INTEGER at;
-    at.QuadPart = LONGLONG(kIndexRaw);
+    OVERLAPPED at{};
+    at.Offset = DWORD(kIndexRaw);
     DWORD got = 0;
-    const bool ok = SetFilePointerEx(f, at, nullptr, FILE_BEGIN) && ReadFile(f, idx.data(), DWORD(idx.size()), &got, nullptr) && got == idx.size();
-    CloseHandle(f);
+    const bool ok = read(f, idx.data(), DWORD(idx.size()), &got, &at) && got == idx.size();
+    close(f);
+    if (!ok) { g_log("logo-extra: cannot read the index of %s (%lu, %lu bytes)", shown, GetLastError(), got); return false; }
     uint32_t magic = 0, n = 0;
     memcpy(&magic, idx.data(), 4);
     memcpy(&n, idx.data() + 8, 4);
@@ -424,7 +437,7 @@ void extend_pack(void* obj, void* file, const wchar_t* path)
 void* d_pack_open(void* file, const wchar_t* path, void* c, void* d)
 {
     void* obj = o_pack_open(file, path, c, d);
-    if (obj && !g_main_ui.load() && is_main_ui(path)) extend_pack(obj, file, path);
+    if (obj && is_main_ui(path) && !g_tried.exchange(true)) extend_pack(obj, file, path);
     return obj;
 }
 
