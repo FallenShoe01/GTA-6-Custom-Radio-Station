@@ -3682,10 +3682,15 @@ void VISE_CALL on_tick(void*, double dt)
             set_vehicle_radio_volume(inv, g_muted_veh, 1.0f);
         g_muted_veh = {};
     }
-    // Game stations: their own volume on top of the Media slider (see radio_volume_hook.cpp).
-    if (g_game_vol >= 0 && g_game_vol != g_game_vol_applied) {
-        fm::radio_volume_set(g_game_vol / 100.0f);
-        g_game_vol_applied = g_game_vol;
+    // Game stations: their own volume on top of the Media slider (see radio_volume_hook.cpp). With game sound, Custom
+    // and your stations play through the game's radio sound too, so the built-in volume would lower them as well
+    // (their own volume is already in the music): while one of them plays in your car, the built-in volume is left out.
+    {
+        const int want = g_game_vol < 0 ? -1 : (g_game_sound && our_live()) ? 100 : g_game_vol;
+        if (want >= 0 && want != g_game_vol_applied) {
+            fm::radio_volume_set(want / 100.0f);
+            g_game_vol_applied = want;
+        }
     }
     {
         int sl[6];
