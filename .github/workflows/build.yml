@@ -119,6 +119,7 @@ jobs:
           Copy-Item third_party/radio-native/LICENSE dist/GTA6-Custom-Radio/LICENSE-NativeUI.txt
           Copy-Item third_party/minhook/LICENSE.txt dist/GTA6-Custom-Radio/LICENSE-MinHook.txt
           Copy-Item build/mod/modules/Release/gta6-custom-radio.asi dist/GTA6-Custom-Radio/plugins/
+          ./soloist/Build.ps1 -Destination dist/GTA6-Custom-Radio/plugins/gta6-custom-radio
           build/mod/Release/gta6cr_vise_abi.exe (Resolve-Path dist/GTA6-Custom-Radio/plugins/gta6-custom-radio.asi).Path
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Content dist/GTA6-Custom-Radio/SOURCE.txt "https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"

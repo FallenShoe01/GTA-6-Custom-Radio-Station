@@ -67,6 +67,10 @@ constexpr Placement settings_order[]={
     {"spotify_player",advanced_tab,"Spotify","Player"},
     {"spotify_launch",advanced_tab,"Spotify","Open Spotify if closed"},
     {"spotify_boost",advanced_tab,"Spotify","Spotify boost"},
+    {"soloist_prepare_early",advanced_tab,"Spotifast / Soloist","Prepare early"},
+    {"soloist_volume_mode",advanced_tab,"Spotifast / Soloist","In-app mode"},
+    {"soloist_game_volume",advanced_tab,"Spotifast / Soloist","In-app volume (%)"},
+    {"soloist_restore_volume",advanced_tab,"Spotifast / Soloist","Restore on exit"},
     {"apple_music_player",advanced_tab,"Apple Music","Player"},
     {"apple_music_launch",advanced_tab,"Apple Music","Open Apple Music if closed"},
     {"apple_music_boost",advanced_tab,"Apple Music","Apple Music boost"},
@@ -249,6 +253,14 @@ void NativePane::refresh(){
                     paragraph("Set Controls preset to Custom to change this.");
                 else if(key.starts_with("pad_wheel_vol_") || key=="volume_step")
                     paragraph("Turn on \"Wheel volume controls\" first.");
+                else if(key.starts_with("soloist_"))
+                    paragraph(value("game_sound")!="1" || upper(value("mode"))!="WHEEL" ?
+                        "Soloist needs wheel mode and game sound. Separate playback uses the standard player." :
+                        value("spotify")!="1" || upper(value("spotify_player"))=="BROWSER" ?
+                        "Enable Spotify, select Automatic or Desktop app, then restart the game." :
+                        value("soloist_prepare_early")!="1" ?
+                        "Enable Prepare early and restart the game." :
+                        "Choose Limit or Fixed to manage the app volume.");
                 else if(key=="level_target" || key=="level_mode")
                     paragraph("Turn on \"Even out song volume\" in Playback.");
                 else if(key.starts_with("spotify_") && value("spotify")!="1")

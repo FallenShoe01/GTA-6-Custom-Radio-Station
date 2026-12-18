@@ -398,6 +398,15 @@ try {
         $folder = Join-Path $cleanDir "plugins\$DATA_NAME"
         Assert-Fallback $folder
         Assert-Theme $folder
+        $worker = Join-Path $folder 'Soloist.Native.exe'
+        if ($runnerExe -eq 'vodka.exe') {
+            $shipped = Join-Path $package "plugins\$DATA_NAME\Soloist.Native.exe"
+            if ((Get-FileHash -LiteralPath $worker).Hash -ne (Get-FileHash -LiteralPath $shipped).Hash) {
+                throw 'Soloist worker missing or changed on Vodka install'
+            }
+        } elseif (Test-Path -LiteralPath $worker) {
+            throw 'Soloist worker installed on an unsupported runner'
+        }
         foreach ($item in 'radio.ini','fonts\Barlow-SemiBold.ttf','fonts\BarlowCondensed-Bold.ttf','..\gta6-custom-radio.asi') {
             if (!(Get-Item -LiteralPath (Join-Path $folder $item)).Length) { throw "Incomplete clean install: $case $item" }
         }

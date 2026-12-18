@@ -51,6 +51,7 @@
 #include <vise_game.hpp>
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <xinput.h>
 
 #include <algorithm>
@@ -223,6 +224,9 @@ struct Config {
     bool tidal_launch = true;                         // start the TIDAL app when its source is selected
     bool hide_uninstalled = true;                     // a source whose app is missing stays hidden (Spotify, TIDAL)
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
+    bool soloist_prepare_early = true, soloist_restore_volume = true;
+    int soloist_game_volume = 75;
+    std::string soloist_volume_mode = "limit";
     float apple_music_boost = 0.0f;                   // dB on top of Apple Music's automatic level
     float music_boost = 6.0f;                         // dB on Custom heard through the game (game_sound=1)
     bool level_songs = true;                          // even out how loud songs are (ReplayGain / measured)
@@ -542,7 +546,16 @@ const char kDefaultIni[] =
     "; With the Spotify app and game_sound=1, Spotify is heard through the game like your music (the app\n"
     "; itself is turned almost silent meanwhile) and brought to a normal music level automatically.\n"
     "; spotify_boost: extra loudness in dB on top of that (e.g. 3 = louder, -3 = quieter)\n"
-    "spotify_boost=0\n";
+    "spotify_boost=0\n"
+    "; Spotifast with local Soloist on Vodka. Prepare early starts with the game.\n"
+    "soloist_prepare_early=1\n"
+    "; limit only lowers. fixed can raise. unmanaged leaves the app alone.\n"
+    "soloist_volume_mode=limit\n"
+    "; Start low. High levels can distort sound and damage hearing.\n"
+    "; 75% is a quality reference for one setup. No percentage guarantees safe listening.\n"
+    "soloist_game_volume=75\n"
+    "; Restore only an unchanged paused local player on exit.\n"
+    "soloist_restore_volume=1\n";
 
 std::string trim(std::string s)
 {
@@ -770,6 +783,13 @@ Config parse_config(const std::string& text)
         else if (k == "CAR_SHARE") c.car_share = v.empty() ? -1 : atoi(v.c_str());
         else if (k == "PLACE_SHARE") c.place_share = v.empty() ? -1 : atoi(v.c_str());
         else if (k == "SPOTIFY_BOOST") c.spotify_boost = (float)atof(v.c_str());
+        else if (k == "SOLOIST_PREPARE_EARLY") c.soloist_prepare_early = v == "1";
+        else if (k == "SOLOIST_RESTORE_VOLUME") c.soloist_restore_volume = v == "1";
+        else if (k == "SOLOIST_GAME_VOLUME") c.soloist_game_volume = bounded_setting("soloist_game_volume",v,c.soloist_game_volume);
+        else if (k == "SOLOIST_VOLUME_MODE") {
+            c.soloist_volume_mode = v;
+            for(auto &ch:c.soloist_volume_mode) ch = (char)tolower((unsigned char)ch);
+        }
         else if (k == "APPLE_MUSIC_BOOST") c.apple_music_boost = (float)atof(v.c_str());
         else if (k == "APPLE_MUSIC_LAUNCH") c.apple_music_launch = atoi(v.c_str()) != 0;
         else if (k == "TIDAL") c.tidal = atoi(v.c_str()) != 0;
@@ -2238,6 +2258,7 @@ void announce()
 int g_game_w = 0, g_game_h = 0;   // the game's output size (0 = unknown)
 
 #include "menu_spotify_live.inc"
+#include "soloist_native.inc"
 #include "menu_integration.inc"
 
 // The Custom Radio Settings page is served on the script tick. VISE 0.6 runs script ticks only while the
@@ -3438,6 +3459,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         return VISE_OK;
     }
     g_cfg = load_config(dir + L"\\radio.ini");
+    // Only launch from the normal plugin directory on the supported runner.
+    if (g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.soloist_prepare_early &&
+        g_cfg.spotify && g_cfg.spotify_player != "browser" &&
+        data_root == mdir && !_wcsicmp(executable.c_str(),(bin+L"\\vodka.exe").c_str()) &&
+        !_wcsicmp(mdir.c_str(),(bin+L"\\plugins").c_str()))
+        start_soloist_worker(dir,mdir);
     volume_saves={};
     setup_radio_menu();
     fm::wheel_set_icon_slot(g_cfg.station_icon);

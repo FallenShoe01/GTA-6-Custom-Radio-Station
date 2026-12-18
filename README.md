@@ -85,8 +85,9 @@ Start a song in Spotify, then select **Spotify** as your source on Custom. You s
 - **Desktop app:** With game audio and Windows process capture available, Spotify plays through the car or speaker with the game's sound effects. The mod lowers Spotify's own output so you don't hear it twice. If capture fails, it tries direct playback.
 - **Web player:** Audio goes straight through the browser, without the game's directional sound or muffling. Leave game audio on for your other sources. Volume changes affect the **whole browser**, so keep other tabs quiet.
 - **Microsoft Store and Spotifast:** The Spotify app from the Microsoft Store and Spotifast count as the desktop app too.
+- **Spotifast with Soloist (Vodka, Windows):** Start Spotifast with local Soloist selected before starting the game. In wheel mode with game sound on, open **Advanced → Spotifast / Soloist**. **Prepare early** lowers the extra desktop copy and holds it through pauses. The **In-app volume** target starts at 75%. Limit only lowers a higher level. Unmanaged leaves the app level alone. Fixed can raise it. Start low, as high levels can distort or damage hearing. [Setup and restoration details](soloist/README.md).
 
-When you switch sources or close the game normally, the mod restores the mixer levels it changed. It respects later manual adjustments.
+The Soloist worker holds its reduction through source changes until the game closes. For other Spotify players, the mod restores the mixer levels it changed when you switch sources or close the game normally. It respects later manual adjustments.
 
 **Advanced → Spotify → Player** defaults to **Automatic**, which prefers the desktop app. **Open Spotify if closed** can launch the app when you select Spotify. Loading a save alone doesn't start it. If your car loads on Custom and Spotify is silent, switch away and back.
 
@@ -383,6 +384,8 @@ cmake --build build --config Release
 ```
 
 Output: `build\modules\Release\gta6-custom-radio.asi`. The release build uses the newest VISE SDK (0.8.0, ABI 1.8) but still loads on hosts back to ABI 1.1 (VISE 0.4.0): it checks for the 1.1 table itself and uses newer host functions only when the host has them. CI runs offline pause menu tests against VISE 0.4.0 and 0.6.2. Those tests don't cover future VISE versions.
+
+For a Windows release with the optional Soloist worker, run `.\soloist\Build.ps1` from the repository root in PowerShell. This compiles and self-tests the worker with the system .NET Framework compiler. Copy `soloist\out\Soloist.Native.exe` next to `radio.ini` on Vodka. The release packaging workflow performs this step automatically.
 
 See the [native settings adapter license](third_party/radio-native/LICENSE) (GPL-3.0-or-later), [MinHook license](third_party/minhook/LICENSE.txt) and [release data generators](tools/README.md). The original GTA6-FM is provided as-is for educational and personal use.
 
