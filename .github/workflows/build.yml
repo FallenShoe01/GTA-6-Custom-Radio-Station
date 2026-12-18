@@ -185,7 +185,6 @@ jobs:
 
           Run "/install `"$root`""
           $must = 'xinput1_4.dll','vise_core.dll','vise-bundle.json','vise.ini','plugins\gta6-custom-radio.asi',
-                  'plugins\gta6-custom-radio\custom-index.lsix','plugins\gta6-custom-radio\dj-index.lsix',
                   'plugins\gta6-custom-radio\radio.ini','plugins\gta6-custom-radio\youtube.txt',
                   'plugins\gta6-custom-radio\README.txt','plugins\gta6-custom-radio\.installed-version',
                   'plugins\gta6-custom-radio\fonts\Barlow-SemiBold.ttf','plugins\gta6-custom-radio\fonts\BarlowCondensed-Bold.ttf',

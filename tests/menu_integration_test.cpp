@@ -202,7 +202,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     g_dir = g_data_dir = root.wstring();
     g_state_path = (root / L"state.ini").wstring();
-    const std::string hidden = "mode=wheel\r\nsilence_clone=0 ; user override\r\n"
+    const std::string hidden = "mode=wheel\r\nspatial_sound=0 ; user override\r\n"
                                "outside_volume=0.42\r\nplay_from_radios=0\r\nforeign=yes\r\n";
     put(root / L"radio.ini", "; preserve\r\nvolume=35\r\nkey_menu=F7\r\npad_menu=CREATE+R3\r\n" + hidden);
     const std::string a = "https://youtu.be/a", b = "https://youtu.be/b", c = "https://youtu.be/c";
@@ -353,7 +353,7 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(upgrade_config.volume == 73 && upgrade_config.now_playing == 2);
     auto oldProfile = load_config((root / L"radio.ini").wstring());
     REQUIRE(!fm::menu::field("key_menu") && !fm::menu::field("pad_menu"));
-    REQUIRE(oldProfile.wheel_mode && !oldProfile.silence_clone && !oldProfile.play_from_radios &&
+    REQUIRE(oldProfile.wheel_mode && !oldProfile.spatial_sound && !oldProfile.play_from_radios &&
             oldProfile.outside_volume > 0.419f && oldProfile.outside_volume < 0.421f);
     REQUIRE(check_menu_capture() == 0);
     REQUIRE(check_desktop_input() == 0);
@@ -543,7 +543,7 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(!save_option(*fm::menu::field("volume"), "35", "90").empty());
     REQUIRE(g_engine.volume() == 64);
     REQUIRE(!save_option(*fm::menu::field("mode"), "wheel", "hotkey").empty());
-    REQUIRE(!save_option(*fm::menu::field("silence_clone"), "0", "1").empty());
+    REQUIRE(!save_option(*fm::menu::field("spatial_sound"), "0", "1").empty());
     REQUIRE(get(root / L"radio.ini").find(hidden) != std::string::npos);
     REQUIRE(g_cfg.wheel_mode);
     REQUIRE(save_option(*fm::menu::field("now_playing"), "1", "2").empty());

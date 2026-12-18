@@ -723,7 +723,7 @@ static int organized_settings_flow() {
     bool spotify_capture_failed = false;
     std::map<std::string, std::string> disk{
         {"level_songs", "1"}, {"wheel_volume", "1"}, {"spotify", "1"}, {"spotify_player", "app"},
-        {"key_next_track", "F4"}, {"pad_next_track", "R1+CROSS"}, {"silence_clone", "0"},
+        {"key_next_track", "F4"}, {"pad_next_track", "R1+CROSS"}, {"spatial_sound", "0"},
         {"outside_range", "63"}, {"unknown", "keep"}
     };
     m.act.audio = [&] { return audio; };
@@ -825,7 +825,7 @@ static int organized_settings_flow() {
                 }
             }
     }
-    T(disk.at("silence_clone") == "0" && disk.at("outside_range") == "63" && disk.at("unknown") == "keep");
+    T(disk.at("spatial_sound") == "0" && disk.at("outside_range") == "63" && disk.at("unknown") == "keep");
     std::cout << "Organized settings: INI-only isolation, stacked categories, conditional audio/source controls, "
                  "and independent keyboard/controller rebinding passed.\n";
     return 0;

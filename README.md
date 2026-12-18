@@ -306,7 +306,7 @@ Close the game and choose **[2] Uninstall** on the **first** installer screen. A
 
 Install [VISE](https://github.com/letilav0/VISE/releases/latest) first. For a new installation, copy the extracted `plugins` folder next to the runner EXE. Remove any old `gta6-fm.asi` before starting. The new radio won't load alongside it.
 
-To update, replace `gta6-custom-radio.asi` in `plugins` and both `custom-index.lsix` and `dj-index.lsix` in the radio folder. Copy `fonts` and `radio-menu-theme` without overwriting personal files. Keep your own `radio.ini` and `youtube.txt`.
+To update, replace `gta6-custom-radio.asi` in `plugins`. The old `custom-index.lsix` and `dj-index.lsix` in the radio folder are no longer used and can be deleted. Copy `fonts` and `radio-menu-theme` without overwriting personal files. Keep your own `radio.ini` and `youtube.txt`.
 
 To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 
@@ -336,7 +336,7 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 | No Custom station | Get out of the car and back in. Check `wheel:` lines in `radio.log` and look for an old `gta6-fm.asi`. |
 | No sound | Check the selected source, Custom volume and the game's Media volume. For a speaker, also check its own volume. |
 | No Local Music source | Put a supported song in the active profile's `music` folder. Wait a few seconds and refresh **Sources → Local Files**. |
-| Two songs playing at once | With game audio, check both `.lsix` files match game version 1.0.2.1. With the mod's own player, check `silence_clone=1`. A brief note at the start is a [known limitation](#known-limitations). |
+| Two songs playing at once | Check `radio.log` for `native radio:` lines (Custom is a station of its own, so the game has nothing else to play on it) and look for an old `gta6-fm.asi`. |
 | Black screen while loading | Close the game, try `custom_text=0` in `radio.ini` and restart. This disables custom station text. |
 | YouTube won't play | Check link visibility and internet access, then look for `youtube:` in the log. Check `youtube_auto_update=1`, restart and retry the link. |
 | Spotify isn't detected | Play a song and check Windows media controls. If `0x80070422` appears in the log, a required service may be disabled. Check Windows' Now Playing Session Manager (`NPSMSvc`). |
@@ -355,10 +355,9 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 
 ## Known limitations
 
-- The radio indexes target GTA VI **1.0.2.1**. Other game revisions may not work.
+- Custom's native station targets GTA VI **1.0.2.1**. On other game revisions Custom falls back to the mod's own player.
 - [Linux and Proton support](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/issues/33) is incomplete. Spotify needs [a small program running next to the game](package/plugins/gta6-custom-radio/linux-bridge/README.txt). YouTube and switching apps can behave differently.
 - Some players report [brief cuts](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/issues/30) or crackling. We're investigating.
-- You may hear a moment of the original song before Custom takes over. Nearby Back Country radios can lose DJ lines or swap audio with Custom when both play the same recording.
 - Linked music folders support playback but not in-game removal.
 - Some runners need the alternate settings panel instead of the native pause menu.
 - Controller wheel controls need D-pad Left held down. The game's single-press radio wheel option isn't supported for them yet.
@@ -369,7 +368,7 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 
 ## Technical notes
 
-VISE loads the plugin without modifying the game's files. Game audio uses the `.lsix` indexes to recognize radio songs and DJ recordings. The indexes contain fingerprints, not audio. The pause menu uses the game's widgets when available. The wheel display uses VISE's drawing callbacks or a separate click-through window.
+VISE loads the plugin without modifying the game's files. With game audio, Custom is a station of the game itself: the plugin gives it its own track, an empty song read from memory, and a decoder that plays your music, so the game places, mixes and fades it like its own stations. The pause menu uses the game's widgets when available. The wheel display uses VISE's drawing callbacks or a separate click-through window.
 
 ## Building from source
 

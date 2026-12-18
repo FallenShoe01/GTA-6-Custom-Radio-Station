@@ -625,6 +625,9 @@ bool hook(uintptr_t rva, void* detour, void** orig, const char* name)
 
 } // namespace
 
+std::atomic<bool> g_gave_up{false};
+bool real_station_gave_up() { return g_gave_up.load(); }
+
 void real_station_tick()
 {
     if (g_enabled.load()) table_tick();
@@ -638,6 +641,7 @@ bool real_station_install(LogFn L)
     g_base = find_game_base();
     if (!g_base) { L("native radio: game not found yet"); return false; }
     done = true;
+    g_gave_up = true;   // until it is on
     for (const Check& c : kChecks) {
         uint8_t cur[12];
         if (!rd(g_base + c.rva, cur, 12) || memcmp(cur, c.b, 12) != 0) {
@@ -668,6 +672,7 @@ bool real_station_install(LogFn L)
         g_step = 2;
     }
     std::thread(reader_thread).detach();
+    g_gave_up = false;
     g_enabled = true;
     L("native radio: EXPERIMENTAL: on (Custom is a station of its own: own track, song and decoder)");
     return true;

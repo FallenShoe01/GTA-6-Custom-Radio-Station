@@ -130,9 +130,6 @@ struct Config {
     bool radio_off_mode = false;     // mode=radio_off
     bool wheel_mode = true;          // mode=wheel: Custom station on the radio wheel
     std::string station_name = "Custom";
-    bool silence_clone = true;
-    bool long_show = true;           // game_sound: Custom's hidden track is The Vault's 83-minute show, so it rarely changes
-    bool real_station = true;        // EXPERIMENTAL: Custom is a native station with its own track and song (real_station=0: off)
     bool custom_text = true;
     int  station_icon = -1;
     std::string custom_logo = "logo.png";   // picture in the data folder; shown as Custom's logo if it exists
@@ -208,7 +205,7 @@ struct Config {
     float radio_range = 15.0f;                        // metres until a radio object fades out
     float radio_volume = 0.8f;                        // level right next to a radio object
     bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
-    bool game_sound = true;                           // Custom through the game's own sound engine (game_audio.cpp)
+    bool game_sound = true;                           // Custom is a native station of the game (real_station.cpp)
     float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
     int  yt_cache_mb = 2048;
@@ -264,9 +261,9 @@ const char kDefaultIni[] =
     "mode=wheel\n"
     "; wheel mode: name shown on the radio wheel\n"
     "station_name=Custom\n"
-    "; 1 = Custom is played by the game's own sound engine (car, speakers, outside: real direction,\n"
-    ";     distance, walls). Needs custom-index.lsix next to this file; dj-index.lsix there also keeps\n"
-    ";     the DJ quiet on Custom. 0 = the plugin plays it itself (the settings marked [own player]).\n"
+    "; 1 = Custom is a station of the game itself (car, speakers, outside: real direction, distance,\n"
+    ";     walls). 0 = the plugin plays it itself (the settings marked [own player]); also used when the\n"
+    ";     game version is one the native station doesn't know.\n"
     "game_sound=1\n"
     "; extra loudness in dB for Custom through the game (game_sound=1): the game plays radio quieter\n"
     "; than the plugin's own player. A limiter keeps loud songs from distorting. 0 = none.\n"
@@ -311,12 +308,6 @@ const char kDefaultIni[] =
     "; world_share for each. Remove the ; to use one.\n"
     ";car_share=10\n"
     ";place_share=10\n"
-    "; [own player] 1 = remove the copied station's songs so only your music plays on Custom\n"
-    "; (with game_sound=1 the songs stay: the game plays them and your music replaces them)\n"
-    "silence_clone=1\n"
-    "; [game sound] 1 = Custom's hidden track is one long show (The Vault's, 83 minutes) instead of songs that\n"
-    "; change every few minutes, so your music rarely has to move to a new stream (0 = songs, as before)\n"
-    "long_show=1\n"
     "; 1 = give Custom its own name via a text hook (0 = safe mode, borrows a hidden station's name)\n"
     "custom_text=1\n"
     "; wheel mode: fallback icon. 0 = legacy icon, 1-22 = use a numbered wheel station\n"
@@ -737,9 +728,6 @@ Config parse_config(const std::string& text)
         }
         else if (k == "STATION_NAME") c.station_name = v;
         else if (k == "CUSTOM_TEXT") c.custom_text = atoi(v.c_str()) != 0;
-        else if (k == "SILENCE_CLONE") c.silence_clone = atoi(v.c_str()) != 0;
-        else if (k == "LONG_SHOW") c.long_show = atoi(v.c_str()) != 0;
-        else if (k == "REAL_STATION") c.real_station = atoi(v.c_str()) != 0;
         else if (k == "STATION_ICON") c.station_icon = atoi(v.c_str());
         else if (k == "CUSTOM_LOGO") c.custom_logo = v;
         else if (k == "MUTE_GAME_RADIO") c.mute_game_radio = atoi(v.c_str()) != 0;
@@ -1198,12 +1186,12 @@ WORD g_pad_now = 0;
 BYTE g_lt = 0, g_rt = 0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
 bool g_game_sound = false;             // Custom goes through the game's own sound engine
-// Long show (long_show): The Vault, a hidden station with a single 83-minute show. No station on the wheel
-// plays it (with Worldwide FM's show, tuning to Worldwide FM gave it your music too).
-constexpr uint32_t kLongShowStation = 0x914C61B6u;
+// The Vault, a hidden station with a single 83-minute show: its track list is the one Custom's copied station starts
+// from (the native station replaces it with Custom's own at once) and the one the native station's fallback goes
+// back to. No station on the wheel plays it.
+constexpr uint32_t kVaultStation = 0x914C61B6u;
 double g_music_only_timer = 0.0;       // seconds until Custom is set to songs only again
 int g_game_sound_tries = 0;            // game-sound hookup retries left
-bool g_native = false;                 // Custom is a native station (real_station.cpp): no hidden song, no packet swap
 double g_game_sound_retry = 1.0;
 std::wstring g_dir;                    // the plugin's data folder
 bool g_custom_here = false;            // Custom tuned near you, playing or paused (last tick)
@@ -1953,44 +1941,14 @@ constexpr uint32_t kRadioOffHash = 0x077E9145u;   // joaat("OFF"), per VISE RE d
 
 bool same(const vise::NativeHandle& a, const vise::NativeHandle& b) { return a.lo == b.lo && a.hi == b.hi; }
 
-// Custom plays your music in place of a hidden song of the game's. When that song ends, the game leaves 0.3 to 0.8 s
-// without any sound before the next one: a hole in the middle of your music. So it never ends: it is taken back, which
-// costs about 0.1 s, in a moment when your music is quiet (between two of your songs, most of the time).
-void hold_hidden_song(const vise::game::NativeInvoker& inv, double dt)
-{
-    constexpr float kBackTo = 10.f;   // seconds into it: from its very start it takes 0.3 s until game_audio recognises it
-    static double s_wait = 0.0;
-    if (!g_custom_live || (s_wait -= dt) > 0.0) return;
-    s_wait = 0.05;
-    const float len = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::kCustomHash);
-    const float left = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_TIME_REMAINING, fm::kCustomHash);
-    const float done = len - left;
-    if (len < 60.f || left <= 0.f || done < 30.f) return;
-    // The closer the end, the less quiet the moment has to be.
-    if (left > 4.f && fm::game_feed_ahead() > (left > 60.f ? 0.02f : left > 30.f ? 0.15f : left > 12.f ? 0.35f : 0.5f)) return;
-    inv.call<bool>(N::AUDIO::_SKIP_RADIO_STATION_FORWARD, fm::kCustomHash, kBackTo - done);
-    fm::game_audio_song_sent();
-    s_wait = 10.0;
-}
-
-// Game sound: the native radio first (Custom is a station of its own; game_audio only keeps the music buffer),
-// else the packet swap (Custom plays a hidden song whose decoded sound is replaced, found by fingerprints).
-bool hook_game_sound()
-{
-    if (g_cfg.real_station && fm::real_station_install(&logf) && fm::game_audio_install_feed(&logf)) {
-        g_native = true;
-        return true;
-    }
-    return fm::game_audio_install(&logf, g_dir + L"\\custom-index.lsix");
-}
+// Game sound: Custom as a native station (real_station.cpp) playing from the music buffer (game_audio.cpp). If the
+// game is not one the native station knows, Custom falls back to the plugin's own player.
+bool hook_game_sound() { return fm::real_station_install(&logf) && fm::game_audio_install(&logf); }
 // What depends on how Custom is heard: the copied station's songs, its first track list, Custom in the world.
 void apply_game_sound()
 {
-    fm::wheel_set_silence(g_cfg.silence_clone && !g_game_sound);
-    // The Vault's track list on Custom: the long show for the packet swap; with the native radio only the list it
-    // starts from (replaced by Custom's own at once) and the one its fallback goes back to.
-    fm::wheel_set_carrier(g_game_sound && (g_native || g_cfg.long_show) ? kLongShowStation : 0);
-    if (g_game_sound && !g_native && g_cfg.long_show) fm::game_audio_set_long_show(kLongShowStation);
+    fm::wheel_set_silence(!g_game_sound);   // own player: the copied station is silent, the plugin plays your music
+    fm::wheel_set_carrier(g_game_sound ? kVaultStation : 0);
     fm::wheel_set_world_genre(g_game_sound ? g_cfg.world_genre.c_str() : "none");
     fm::world_mix_set_shares(g_cfg.car_share, g_cfg.place_share);
     fm::world_mix_set_policy(&logf, g_game_sound ? g_cfg.world_genre.c_str() : "none", g_cfg.world_share,
@@ -2293,7 +2251,7 @@ void VISE_CALL on_tick(void*, double dt)
     if (!g_engine_started) return;
     g_last_tick_ms = GetTickCount64();
     g_engine.heartbeat();
-    if (g_native) fm::real_station_tick();
+    if (g_game_sound) fm::real_station_tick();
 
     const vise::game::NativeInvoker inv(g_host);
 
@@ -2413,10 +2371,9 @@ void VISE_CALL on_tick(void*, double dt)
     // Song/pause buttons only while Custom is tuned AND the car radio is on (state from the last tick).
     // With game sound also while Custom plays from a speaker or a parked car near you (last tick).
     // (Custom tuned near you counts even while paused, so the same button resumes it.)
-    // On foot (headphones) the game hands Custom's sound over song by song: between songs (the
-    // silenced DJ line, the next song being recognized) there is a gap of a few seconds with
-    // nothing "heard", and a key pressed then was ignored. Keep taking keys for 10 s after the last
-    // sound there; a car or a speaker tuned to Custom counts as before.
+    // On foot (headphones) Custom's voice can pause for a moment between songs, and a key pressed then
+    // was ignored. Keep taking keys for 10 s after the last sound there; a car or a speaker tuned to
+    // Custom counts as before.
     const bool custom_selected_prev = g_custom_live || g_custom_here ||
         (g_game_sound && !in_vehicle && fm::game_audio_custom_heard(10000));
     if ((k_next || k_prev) && custom_selected_prev && g_engine.visible_count() > 1) {
@@ -2492,7 +2449,8 @@ void VISE_CALL on_tick(void*, double dt)
         --g_game_sound_tries;
         g_game_sound = hook_game_sound();
         if (g_game_sound) { g_game_sound_tries = 0; logf("game-sound: hooked on a later try"); }
-        else if (g_game_sound_tries == 0) logf("game-sound: gave up; Custom uses the plugin's own player");
+        else if (fm::real_station_gave_up()) g_game_sound_tries = 0;
+        if (!g_game_sound && g_game_sound_tries == 0) logf("game-sound: gave up; Custom uses the plugin's own player");
         apply_game_sound();
     }
 
@@ -3095,16 +3053,8 @@ void VISE_CALL on_tick(void*, double dt)
         }
         fm::overlay_update(o);
     }
-    // Game sound: song lengths for game_audio.cpp (packet swap only), and play whenever the game plays Custom near you.
+    // Game sound: the music goes to the game, and plays whenever the game plays Custom near you.
     if (g_game_sound) {
-        if (!g_native) {
-            float lens[32] = {};
-            const size_t n = std::min<size_t>(fm::game_audio_station_count(), 32);
-            for (size_t i = 0; i < n; ++i) lens[i] = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::game_audio_station_hash(i));
-            fm::game_audio_set_lengths(inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::kCustomHash), lens, n);
-            fm::game_audio_set_custom_left(inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_TIME_REMAINING, fm::kCustomHash));
-            if (!g_cfg.long_show) hold_hidden_song(inv, dt);   // the long show (PR #82) rarely ends: nothing to take back
-        }
         g_engine.set_game_feed(true);
         // Custom: songs only, no DJ or ads (the copied station has its own). Repeated in case the game resets it.
         if ((g_music_only_timer -= dt) <= 0.0) {
@@ -3146,11 +3096,6 @@ void VISE_CALL on_tick(void*, double dt)
     // Custom tuned near you (your car, or a speaker), whether playing or paused.
     // (A speaker or car radio on Custom within 40 m counts too, before its song is recognized.)
     g_custom_here = (selected && in_vehicle) || outside || left_car || heard || (g_game_sound && g_custom_speaker_near);
-    if (g_game_sound) {
-        // The DJ silencer only matches the DJ's own recordings, so it needs no dialogue check. It runs
-        // whenever Custom is tuned near you, also while your music is paused.
-        fm::game_audio_set_custom_playing(g_custom_here);
-    }
     // A source switch is handled at its button above. A user can also
     // tune Custom with the game controls or explicitly resume playback.
     const bool tuned = same_car && g_custom_live && !was_custom &&
@@ -3362,10 +3307,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     volume_saves={};
     setup_radio_menu();
     fm::wheel_set_icon_slot(g_cfg.station_icon);
-    // Game sound: the copied station keeps its songs, so the game streams them on Custom; their
-    // decoded sound is then replaced with yours (game_audio.cpp). Without it, the copy stays silent.
+    // Game sound: Custom is a native station of the game with your music (real_station.cpp). Without it, the
+    // copied station stays silent and the plugin plays your music itself.
     g_game_sound = g_cfg.wheel_mode && g_cfg.game_sound && hook_game_sound();
-    g_game_sound_tries = (g_cfg.wheel_mode && g_cfg.game_sound && !g_game_sound) ? 30 : 0;   // retried once a second
+    g_game_sound_tries = (g_cfg.wheel_mode && g_cfg.game_sound && !g_game_sound && !fm::real_station_gave_up()) ? 30 : 0;   // retried once a second
+    if (g_cfg.wheel_mode && g_cfg.game_sound && !g_game_sound && !g_game_sound_tries)
+        logf("game-sound: Custom uses the plugin's own player (the native station is off for this game version)");
     apply_game_sound();
 
     std::vector<std::wstring> files;

@@ -1090,7 +1090,7 @@ void RadioEngine::worker()
         spotify_set_active(requested ? media : 0);
         if (play) spotify_set_playing(true);
         if (media != spot_media) { spot_media = media; spot_song = 0; }   // coming back shows its song again
-        if (!spot) { spotcap_set(false, 0.0f); game_feed_set_live(false); }
+        if (!spot) spotcap_set(false, 0.0f);
         if (spot) {
             if (st != order_station) {
                 remember();
@@ -1110,7 +1110,6 @@ void RadioEngine::worker()
             const bool feed = play && game_feed_.load() && (media == 1 || media == 2 || media == 3) && sp.target == media &&
                               sp.found && sp.desktop_app;
             spotcap_set(feed, v, media);
-            game_feed_set_live(feed && !spotcap_failed(media));
             spotify_set_volume(feed && !spotcap_failed(media) ? kSpotifyQuietVolume : std::min(1.0f, v * gain_.load()));
             const char* app = media == 2 ? "Apple Music" : media == 3 ? "TIDAL" : "Spotify";
             if (sp.target != media) {
@@ -1469,13 +1468,8 @@ void RadioEngine::worker()
             if (depth >= 0) {
                 pace_clock = 0;
                 if (depth >= kFeedTarget) { Sleep(5); continue; }
-            } else if (const long long held = game_feed_hand_depth(); held >= 0) {
-                // The game read Custom moments ago and is switching to its next song (a new stream): hold
-                // here, so the new stream carries on where the last one stopped (issue #30).
-                pace_clock = 0;
-                if (held >= kFeedTarget) { Sleep(5); continue; }
             } else {
-                // No stream of the game reads Custom right now: keep time like a radio playing on.
+                // None of Custom's voices reads right now: keep time like a radio playing on.
                 const unsigned long long now = GetTickCount64();
                 if (!pace_clock) { pace_clock = now; pace_ms = 0.0; }
                 if (pace_ms > (double)(now - pace_clock) + 300.0) { Sleep(5); continue; }
