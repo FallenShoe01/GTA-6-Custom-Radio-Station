@@ -139,14 +139,25 @@ jobs:
       - name: Publish test build (dev only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir pub
           cp dist/GTA6-Custom-Radio/plugins/gta6-custom-radio.asi pub/
           cp dist/GTA6-Custom-Radio/{LICENSE-NativeUI.txt,LICENSE-MinHook.txt,SOURCE.txt} pub/
+          # The newest VISE runner bundle rides along for testing (skipped if the download fails).
+          mkdir -p pub/vise
+          if gh release download -R letilav0/VISE --pattern 'VISE-Runner-Bundle-*windows-x64*.zip' -D pub/vise; then
+            gh release view -R letilav0/VISE --json tagName --jq .tagName > pub/vise/VERSION.txt
+            ls -l pub/vise
+          else
+            echo "::warning::could not download the newest VISE bundle"
+          fi
           cd pub
           git init -q
           git checkout -q -b test-build
           git add gta6-custom-radio.asi LICENSE-NativeUI.txt LICENSE-MinHook.txt SOURCE.txt
+          git add vise 2>/dev/null || true
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "test build from ${GITHUB_SHA}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" test-build
 
