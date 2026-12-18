@@ -329,6 +329,15 @@ std::atomic<bool> g_tried{false};               // only the first ui pack the ga
 std::atomic<bool> g_extra_active{false};        // Custom's wheel record uses the new texture
 std::atomic<int> g_index_served{0}, g_extra_served{0};
 uint8_t g_blank[kTexBytes] = {};                // until the picture is ready
+// EXPERIMENT (cover test): where the new logo was read into, and a second picture to swap in.
+std::atomic<void*> g_dest{nullptr};
+std::vector<uint8_t> g_picture_b;
+
+bool gsame(const void* a, const void* b, size_t n)
+{
+    __try { return memcmp(a, b, n) == 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 
 bool grd(const void* a, void* out, size_t n)
 {
@@ -505,10 +514,13 @@ void hooked_enqueue(void* queue, const DsRequest* request)
             mine.offset = 0;
             mine.intermediate_size = 0;
             const bool logo = request->offset >= kFakeRaw;
-            if (logo ? g_extra_served.fetch_add(1) < 8 : g_index_served.fetch_add(1) < 3)
-                g_log("logo-extra: %s read answered (offset %llX, %u -> %u bytes, options %llX)", logo ? "new logo" : "index",
-                      (unsigned long long)request->offset, request->source_size, request->destination_size,
-                      (unsigned long long)request->options);
+            if (logo && request->offset == kFakeRaw && request->source_size == kTexBytes && request->destination)
+                g_dest = request->destination;   // where the game keeps the new logo (the flip test writes there)
+            if (logo ? g_extra_served.fetch_add(1) < 24 : g_index_served.fetch_add(1) < 3)
+                g_log("logo-extra: %s read answered (offset %llX, %u -> %u bytes, options %llX, into %p, t=%llu s)",
+                      logo ? "new logo" : "index", (unsigned long long)request->offset, request->source_size,
+                      request->destination_size, (unsigned long long)request->options, request->destination,
+                      (unsigned long long)(GetTickCount64() / 1000));
             next(queue, &mine);
             return;
         }
@@ -632,6 +644,72 @@ void sleep_for(double seconds)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 }
 
+std::vector<uint8_t> encode_rgba(const std::vector<uint8_t>& rgba)
+{
+    std::vector<uint8_t> tiled(kTexBytes);
+    int px[16][4];
+    for (int by = 0; by < kBlocks; ++by)
+        for (int bx = 0; bx < kBlocks; ++bx) {
+            for (int i = 0; i < 16; ++i) {
+                const uint8_t* s = &rgba[(size_t(by * 4 + i / 4) * kSize + bx * 4 + i % 4) * 4];
+                for (int c = 0; c < 4; ++c) px[i][c] = s[c];
+            }
+            encode_block(px, &tiled[tiled_offset(bx, by)]);
+        }
+    return tiled;
+}
+
+bool writable(void* p, size_t n)
+{
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!p || !VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+    if (!(mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return false;
+    return static_cast<uint8_t*>(p) + n <= static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+}
+
+// EXPERIMENT (cover test): can a logo change while the game runs? Swap the new logo's memory between two pictures
+// every 3 s, as long as the memory holds exactly what was last put there (else the game reuses it: stop).
+void flip_test()
+{
+    for (int t = 0; !g_stop.load() && !g_dest.load() && t < 2400; ++t) sleep_for(0.25);   // up to 10 minutes
+    void* dest = g_dest.load();
+    if (!dest) { g_log("cover-test: the new logo was never read; no test"); return; }
+    sleep_for(3.0);
+    dest = g_dest.load();
+    if (g_picture_b.size() != kTexBytes) { g_log("cover-test: no second picture; no test"); return; }
+    MEMORY_BASIC_INFORMATION mbi{};
+    VirtualQuery(dest, &mbi, sizeof(mbi));
+    g_log("cover-test: the new logo lies at %p (memory state %lX, protection %lX, type %lX)", dest, mbi.State, mbi.Protect, mbi.Type);
+    if (!gsame(dest, g_picture.data(), kTexBytes)) {
+        g_log("cover-test: that memory does not hold the picture (a copy the game moved elsewhere?); no test");
+        return;
+    }
+    if (!writable(dest, kTexBytes)) { g_log("cover-test: that memory is not writable; no test"); return; }
+    g_log("cover-test: the memory holds the picture; swapping it every 3 s (open the radio wheel and watch Custom's logo)");
+    const uint8_t* last = g_picture.data();
+    int flips = 0;
+    for (int t = 0; !g_stop.load() && t < 200; ++t) {   // 10 minutes
+        sleep_for(3.0);
+        if (g_dest.load() != dest) {
+            dest = g_dest.load();
+            g_log("cover-test: the game read the logo again, into %p", dest);
+            last = g_picture.data();
+            sleep_for(1.0);
+            if (!gsame(dest, last, kTexBytes) || !writable(dest, kTexBytes)) { g_log("cover-test: the new place is not usable; stopped"); return; }
+        }
+        if (!gsame(dest, last, kTexBytes)) {
+            g_log("cover-test: the memory changed under us (the game reused it); stopped after %d swaps", flips);
+            return;
+        }
+        const uint8_t* next = last == g_picture.data() ? g_picture_b.data() : g_picture.data();
+        if (!gwr(dest, next, kTexBytes)) { g_log("cover-test: writing failed; stopped after %d swaps", flips); return; }
+        last = next;
+        if (++flips <= 4) g_log("cover-test: swap %d: now the %s picture", flips, last == g_picture.data() ? "normal" : "inverted");
+    }
+    if (last != g_picture.data()) gwr(dest, g_picture.data(), kTexBytes);   // leave the normal picture
+    g_log("cover-test: done, %d swaps", flips);
+}
+
 void worker(std::wstring path)
 {
     std::string error;
@@ -650,6 +728,15 @@ void worker(std::wstring path)
                 if (g_main_ui.load() && g_index_served.load() >= 3 && check_pool()) {
                     g_extra_active = true;
                     wheel_set_custom_logo_code(g_extra_code[0]);
+                    // EXPERIMENT (cover test): a colour-inverted copy of the picture to swap in.
+                    std::vector<uint8_t> rgba;
+                    std::string e2;
+                    if (load_rgba(path, rgba, e2)) {
+                        for (size_t i = 0; i + 3 < rgba.size(); i += 4)
+                            for (int c = 0; c < 3; ++c) rgba[i + c] = uint8_t(255 - rgba[i + c]);
+                        g_picture_b = encode_rgba(rgba);
+                    }
+                    flip_test();
                     return;
                 }
                 sleep_for(0.25);
@@ -670,17 +757,7 @@ std::vector<uint8_t> custom_logo_encode(const std::wstring& image_path, std::str
 {
     std::vector<uint8_t> rgba;
     if (!load_rgba(image_path, rgba, error)) return {};
-    std::vector<uint8_t> tiled(kTexBytes);
-    int px[16][4];
-    for (int by = 0; by < kBlocks; ++by)
-        for (int bx = 0; bx < kBlocks; ++bx) {
-            for (int i = 0; i < 16; ++i) {
-                const uint8_t* s = &rgba[(size_t(by * 4 + i / 4) * kSize + bx * 4 + i % 4) * 4];
-                for (int c = 0; c < 4; ++c) px[i][c] = s[c];
-            }
-            encode_block(px, &tiled[tiled_offset(bx, by)]);
-        }
-    return tiled;
+    return encode_rgba(rgba);
 }
 
 bool custom_logo_start(LogFn log, const std::wstring& image_path)
