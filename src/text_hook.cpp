@@ -44,13 +44,12 @@ bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
 int g_active = 0;                         // which name buffer the fake object points at
 
-// PROTOTYPE (multi-native): the names of the stations of your own (up to 57, as many as the wheel takes): text objects at
-// +0x3000 + 0x10 * i (up to +0x3390), their two text buffers after the song lines' (0x800 each, +0x400 for the second);
-// label i is the station's hash.
-constexpr int kMaxNames = 57;
-constexpr int kSongStations = 58;   // song lines: Custom and every station of your own (see SongText below)
-constexpr size_t kNameBufBase = 0x8000 + 0x800 * (2 * size_t(kSongStations));
-constexpr size_t kMemSize = (kNameBufBase + 0x800 * size_t(kMaxNames) + 0xFFF) & ~size_t(0xFFF);
+constexpr size_t kMemSize = 0x49000;
+// PROTOTYPE (multi-native): the names of the stations of your own (up to 41, as many as the wheel takes): text objects at
+// +0x3000 + 0x10 * i (up to +0x3290), their two text buffers at +0x34000 + 0x800 * i (+0x400 for the second); label i is
+// the station's hash.
+constexpr int kMaxNames = 41;
+constexpr size_t kNameBufBase = 0x34000;
 constexpr size_t name_buf(int i, int which) { return kNameBufBase + 0x800 * size_t(i) + 0x400 * size_t(which); }
 std::vector<std::pair<uint32_t, std::string>> g_pending_names;
 uint32_t g_name_label[kMaxNames] = {};
@@ -67,9 +66,10 @@ struct SongText {
     int active;
     std::atomic<uint32_t> label;
 };
-// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..57 of your own: objects
-// at +0x3400 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400), below the
-// name buffers (kSongStations is set above, with the names).
+// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..41 of your own: objects
+// at +0x3400 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400): with 42
+// stations up to +0x32000, below the name buffers.
+constexpr int kSongStations = 42;
 constexpr size_t kSongObjBase = 0x3400;
 static_assert(0x8000 + 0x800 * (2 * kSongStations) <= kNameBufBase, "song buffers below the name buffers");
 static_assert(kSongObjBase + 0x10 * (2 * kSongStations) <= 0x4000 && 0x3000 + 0x10 * kMaxNames <= kSongObjBase, "text objects apart");
