@@ -136,7 +136,7 @@ With game audio on, set `separate_stations=1` in `radio.ini` (or turn on **Separ
 
 Turn `separate_stations` off again and everything goes back into Custom. The folders and their settings are kept.
 
-The wheel has room for 41 stations of your own. Stations past that are listed on the **Stations** page with "not on the wheel".
+The wheel has room for 57 stations of your own (a group counts as one). Stations past that are listed on the **Stations** page with "not on the wheel".
 
 ### Station settings
 
