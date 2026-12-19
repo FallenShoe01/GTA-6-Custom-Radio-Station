@@ -19,7 +19,7 @@ struct VolumeSaves {
     int station_ix=-1;
     int adjust(bool is_custom, int delta, uint64_t now){
         // One of your stations plays in your car: the volume is that station's (kept in its station.ini).
-        if(is_custom && g_x_live && g_cur_x>=0 && g_xeng[g_cur_x]){
+        if(is_custom && x_here() && g_cur_x>=0 && g_xeng[g_cur_x]){
             auto& e=*g_xeng[g_cur_x];
             const int before=e.volume();
             e.change_volume(delta);

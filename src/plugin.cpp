@@ -1829,6 +1829,8 @@ std::thread g_xwatch[fm::kMaxExtraStations];   // a local station's folder watch
 // controls, the song bar and the "now playing" card follow its engine.
 int g_cur_x = -1;
 bool g_x_live = false;   // in a vehicle, radio on, one of your stations (with its own music) tuned
+bool g_x_foot = false;   // on foot, the radio you used last (a speaker, headphones) is on one of your stations
+bool x_here() { return g_x_live || g_x_foot; }
 fm::RadioEngine& cur_engine() { return (g_cur_x >= 0 && g_xeng[g_cur_x]) ? *g_xeng[g_cur_x] : g_engine; }
 bool our_live() { return g_custom_live || g_x_live; }   // Custom or one of your stations plays in your car
 
@@ -3312,13 +3314,13 @@ void VISE_CALL on_tick(void*, double dt)
     // On foot (headphones) Custom's voice can pause for a moment between songs, and a key pressed then
     // was ignored. Keep taking keys for 10 s after the last sound there; a car or a speaker tuned to
     // Custom counts as before.
-    const bool custom_selected_prev = g_custom_live || g_custom_here || g_x_live ||
+    const bool custom_selected_prev = g_custom_live || g_custom_here || x_here() ||
         (g_game_sound && !in_vehicle && fm::game_audio_custom_heard(10000));
     // A group of yours (several sources): the source button switches between them, as on Custom.
-    if ((k_next || k_prev) && g_x_live && g_cur_x >= 0 && g_xeng[g_cur_x] && g_xeng[g_cur_x]->visible_count() > 1)
+    if ((k_next || k_prev) && x_here() && g_cur_x >= 0 && g_xeng[g_cur_x] && g_xeng[g_cur_x]->visible_count() > 1)
         switch_group_source(k_next);
     // (A station of your own with one source: no source switch on it.)
-    if ((k_next || k_prev) && custom_selected_prev && !g_x_live && g_engine.visible_count() > 1) {
+    if ((k_next || k_prev) && custom_selected_prev && !x_here() && g_engine.visible_count() > 1) {
         if (k_next) g_engine.next_station(); else g_engine.prev_station();
         resume_after_pause("switched source");
         announce();
@@ -3585,8 +3587,23 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     g_custom_live = selected && in_vehicle;
-    if (!in_vehicle) { g_x_live = false; g_cur_x = -1; fm::real_station_set_tuned(-1); }
-    else if (!g_rename_notes.empty()) {   // a folder rename that failed at startup: told once you're in a car
+    if (in_vehicle) g_x_foot = false;
+    else {
+        // On foot the controls follow the radio whose wheel you used last (the game asked for its song lines), while
+        // that wheel is open or its station was heard a moment ago. They went to Custom, so a skip on a speaker
+        // tuned to one of your stations changed Custom's song and left the station's alone.
+        g_x_live = false;
+        const int line = fm::song_hook_last_radio_station();
+        const unsigned long long asked = fm::song_hook_last_radio_answer_ms();
+        int cur = line > 0 && line <= (int)g_extras.size() && g_xeng[line - 1] ? line - 1 : -1;
+        if (cur >= 0 && !(asked && GetTickCount64() - asked < 10000) && !fm::game_audio_custom_heard(10000, line)) cur = -1;
+        if (cur != g_cur_x && cur >= 0)
+            logf("custom-radio: the controls follow your station %s (the radio you use on foot)", g_extras[cur].name.c_str());
+        g_cur_x = cur;
+        g_x_foot = cur >= 0;
+        fm::real_station_set_tuned(-1);
+    }
+    if (in_vehicle && !g_rename_notes.empty()) {   // a folder rename that failed at startup: told once you're in a car
         std::string all;
         for (const auto& n : g_rename_notes) all += (all.empty() ? "" : "\n") + n;
         g_rename_notes.clear();
@@ -3653,12 +3670,12 @@ void VISE_CALL on_tick(void*, double dt)
         // closed; on the open wheel the hold does it, once.
         else if(pad_repeat_on_hold && input && !wheel_buttons && pad_combo(g_cfg.pad_repeat))toggle_repeat("shortcut");
         const auto held_key=[&](int key){return focused && key && (GetAsyncKeyState(key)&0x8000);};
-        const int seek=wheel_seek.poll(allowed && sample && (g_active || g_x_live) && !g_user_paused && !step,sample,now,g_lt,g_rt,
+        const int seek=wheel_seek.poll(allowed && sample && (g_active || x_here()) && !g_user_paused && !step,sample,now,g_lt,g_rt,
                                        held_key(g_cfg.key_scrub_fwd),held_key(g_cfg.key_scrub_back),g_cfg.scrub_step);
         if(step) {
             if(step>0)cur_engine().next_track(); else cur_engine().prev_track();
             g_np_skip_ms=now;
-            logf("custom-radio: %s track%s",step>0?"next":"previous",g_x_live?" (your station)":"");
+            logf("custom-radio: %s track%s",step>0?"next":"previous",x_here()?" (your station)":"");
         }else if(seek)cur_engine().seek_by(seek*1000);
     }
 
@@ -3861,11 +3878,11 @@ void VISE_CALL on_tick(void*, double dt)
         // on-foot wheel signal on the frame the hold completes must not drop it.
         const bool held_source = held_on_wheel.next_source || held_on_wheel.prev_source;
         const bool any_source = (wheel_next_source && ((wheel_open && g_custom_live) || speaker_input)) || held_source;
-        const bool group_here = g_x_live && g_cur_x >= 0 && g_xeng[g_cur_x] && g_xeng[g_cur_x]->visible_count() > 1;
-        if (group_here && ((wheel_next_source && wheel_open) || held_source)) {   // a group of yours: its sources
+        const bool group_here = x_here() && g_cur_x >= 0 && g_xeng[g_cur_x] && g_xeng[g_cur_x]->visible_count() > 1;
+        if (group_here && ((wheel_next_source && (wheel_open || speaker_input)) || held_source)) {   // a group of yours: its sources
             switch_group_source(!(held_on_wheel.prev_source && !held_on_wheel.next_source && !wheel_next_source));
             menu_source_ms = g_source_ms;
-        } else if (g_engine.visible_count() > 1 && any_source) {
+        } else if (!x_here() && g_engine.visible_count() > 1 && any_source) {   // (one source: nothing to switch)
             if (held_on_wheel.prev_source && !held_on_wheel.next_source && !wheel_next_source) g_engine.prev_station();
             else g_engine.next_station();
             resume_after_pause("switched source");
@@ -3892,7 +3909,7 @@ void VISE_CALL on_tick(void*, double dt)
         g_vol_ms = GetTickCount64();
         g_vol_shown = volume_saves.adjust(true, k_up ? 5 : -5, g_vol_ms);
         if (!session.visible)
-            note((g_x_live && g_cur_x >= 0 ? g_extras[g_cur_x].name : std::string("Custom Radio")) + " volume " +
+            note((x_here() && g_cur_x >= 0 ? g_extras[g_cur_x].name : std::string("Custom Radio")) + " volume " +
                  std::to_string(g_vol_shown) + "%");
     }
     if (g_song_state == 0 && g_cfg.wheel_mode &&
@@ -3956,7 +3973,7 @@ void VISE_CALL on_tick(void*, double dt)
                 g_np_skip_ms = 0;
                 // (A song that changes while its card is up, such as a streaming app's a moment after you tune
                 // in, updates the card.)
-                const bool card_up = our_live() && g_np_card_ms && now - g_np_card_ms < g_cfg.now_playing_seconds * 1000.f;
+                const bool card_up = (our_live() || g_x_foot) && g_np_card_ms && now - g_np_card_ms < g_cfg.now_playing_seconds * 1000.f;
                 const bool want = g_cfg.now_playing == 2 ? our_live() : (g_cfg.now_playing == 1 && (skipped || card_up));
                 if (want && !cur.text.empty()) {
                     g_np_title = np_cut(cur.title.empty() ? cur.text : cur.title);
@@ -4005,12 +4022,12 @@ void VISE_CALL on_tick(void*, double dt)
         o.np_y = g_cfg.now_playing_y;
         // Cover art: the song's picture for the "Now playing" card (a cover picture next to the file, the
         // file's own cover art, or the streaming app's picture). Loaded once per song by the worker.
-        if (g_cfg.cover_art && (g_custom_live || g_x_live) && !np.title.empty()) {
+        if (g_cfg.cover_art && (g_custom_live || x_here()) && !np.title.empty()) {
             std::wstring file = np.file;
             std::string key;
             // One of your stations: its logo for a song without a picture (in a group, the logo of the station playing).
             std::wstring fallback;
-            if (g_x_live && g_cur_x >= 0 && g_cur_x < (int)g_extras.size()) {
+            if (x_here() && g_cur_x >= 0 && g_cur_x < (int)g_extras.size()) {
                 const ExtraStation& xs = g_extras[g_cur_x];
                 if (!xs.members.empty() && g_xeng[g_cur_x]) {
                     const std::string src = narrow(g_xeng[g_cur_x]->station_name(g_xeng[g_cur_x]->station_index()));

@@ -100,6 +100,7 @@ int plays_custom(const uint64_t* entity, uint32_t game_line)
 }
 
 std::atomic<unsigned long long> g_last_radio_answer_ms{0};   // a speaker's menu asked for Custom's line
+std::atomic<int> g_last_radio_lines{0};                      // ... or a station of yours: whose line it got
 LogFn g_log = nullptr;
 
 uint32_t answer(int which, const uint64_t* entity)
@@ -120,7 +121,10 @@ uint32_t answer(int which, const uint64_t* entity)
         return r;
     }
     const bool known_car = lo == g_veh_lo.load(std::memory_order_relaxed) && hi == g_veh_hi.load(std::memory_order_relaxed);
-    if (!player && !known_car) g_last_radio_answer_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    if (!player && !known_car) {
+        g_last_radio_lines.store(lines, std::memory_order_relaxed);
+        g_last_radio_answer_ms.store(GetTickCount64(), std::memory_order_release);
+    }
     if (!text_hook_ready()) return r;
     const uint32_t label = text_hook_song_label(which == 1, lines);
     if (label) {
@@ -221,6 +225,7 @@ bool song_hook_install(LogFn L)
 }
 
 unsigned long long song_hook_last_radio_answer_ms() { return g_last_radio_answer_ms.load(); }
+int song_hook_last_radio_station() { return g_last_radio_lines.load(); }
 
 void song_hook_set_radios(const std::vector<std::pair<uint64_t, uint64_t>>& radios)
 {
