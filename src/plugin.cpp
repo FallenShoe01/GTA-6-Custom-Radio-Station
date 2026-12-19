@@ -2909,6 +2909,11 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
             if (const std::string problem = station_name_problem(g); !problem.empty()) return problem;
             if (same_name(g, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name)) return "Custom is already called " + g + ". Choose another name.";
         }
+        {
+            wchar_t had[256] = {};
+            GetPrivateProfileStringW(L"station", L"group", L"", had, 256, (r.dir + L"\\station.ini").c_str());
+            if (same_name(trim(narrow(had)), g)) return "";   // no change (the choice passed over it)
+        }
         if (!WritePrivateProfileStringW(L"station", L"group", g.empty() ? nullptr : widen(g).c_str(), (r.dir + L"\\station.ini").c_str()))
             return "Could not save.";
         logf("stations: %s: group %s (from the next game start)", r.name.c_str(), g.empty() ? "(none)" : g.c_str());

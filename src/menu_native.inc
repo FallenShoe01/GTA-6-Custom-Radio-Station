@@ -486,10 +486,11 @@ void NativePane::context_rows(){
             const std::string mine=get("group");
             int cur=0;
             for(int i=0;i<int(groups.size());++i)if(upper(groups[i])==upper(mine))cur=i+1;
+            // Choices: none, each group in use, then "New group..." (opens the name editor).
             add(current_tab,title,"st.group","Group: "+(cur?groups[cur-1]:std::string("none")),
-                "Put this station in a group: the stations in a group are one station on the radio wheel, and the source button switches between them.\n\nNone: a station of its own. Takes effect the next time the game starts.",
-                NativeRow::choice,cur,int(groups.size()),true);
-            action(title,"st.group.new","New group...","Make a new group with this station in it. Other stations can then join it.\n\nTakes effect the next time the game starts.");
+                "Put this station in a group: the stations in a group are one station on the radio wheel, and the source button switches between them.\n\n"
+                "None: a station of its own.\nNew group... (the last choice): type a name for a new group; other stations can then join it.\n\nTakes effect the next time the game starts.",
+                NativeRow::choice,cur,int(groups.size())+1,true);
         }else{   // a group: its stations, each can leave it
             const auto members=split_lines(get("members"));
             for(int k=0;k<int(members.size());++k)
@@ -583,11 +584,16 @@ void NativePane::library_event(const std::string& id,int value){
             }
             if(id=="st.shuffle")menu.message=a.station_set(lib.index,"shuffle",value?"1":"0");
             if(id=="st.on_wheel")menu.message=a.station_set(lib.index,"on_wheel",value?"1":"0");
+            bool new_group=false;
             if(id=="st.group"){
                 const auto groups=split_lines(a.station_get(lib.index)["groups"]);
-                menu.message=a.station_set(lib.index,"group",value>0 && value<=int(groups.size())?groups[value-1]:std::string());
+                if(value>int(groups.size()))new_group=true;   // the last choice: New group...
+                else{
+                    const std::string msg=a.station_set(lib.index,"group",value>0?groups[value-1]:std::string());
+                    if(!msg.empty())menu.message=msg;
+                }
             }
-            if(id=="st.group.new"){
+            if(new_group){
                 station_group_field.def="";
                 menu.data[station_group_field.key]="";
                 menu.start_edit(station_group_field,4);
@@ -767,8 +773,9 @@ void NativePane::draft_event(const std::string& id,int value){
     if(id=="more" || id=="less")menu.adjust_number(id=="more"?1:-1);
     if(id=="save" && f->key==station_group_field.key){
         if(menu.draft.empty()){menu.message="Enter a group name.";return;}
-        const auto msg=menu.act.station_set?menu.act.station_set(stations.index,"group",menu.draft):std::string("Settings unavailable.");
-        if(!msg.starts_with("Saved")){menu.message=msg;return;}   // refused: fix it here
+        auto msg=menu.act.station_set?menu.act.station_set(stations.index,"group",menu.draft):std::string("Settings unavailable.");
+        if(msg.empty())msg="Already in the group "+menu.draft+".";
+        else if(!msg.starts_with("Saved")){menu.message=msg;return;}   // refused: fix it here
         back();menu.message=msg;feedback="st.group";
         return;
     }
