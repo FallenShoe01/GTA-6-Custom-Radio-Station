@@ -120,6 +120,24 @@ std::string control_name(const Field& f){
 // Renaming a station of your own: edited like Station name, saved to the station's station.ini.
 Field station_rename_field{"@station_name","Station name","Music sources","","text","",0,0,false,Tier::regular,
                            "Change the name shown on the radio wheel."};
+// A new group for a station of your own: its name, edited like a station name, saved as group = in its station.ini.
+Field station_group_field{"@station_group","Group name","Music sources","","text","",0,0,false,Tier::regular,
+                          "Name a new group. Stations in the same group are one station on the radio wheel."};
+static std::vector<std::string> split_lines(const std::string& s){
+    std::vector<std::string> v;
+    size_t p=0;
+    while(!s.empty() && p<=s.size()){
+        size_t q=s.find('\n',p);
+        if(q==std::string::npos)q=s.size();
+        v.push_back(s.substr(p,q-p));
+        p=q+1;
+    }
+    return v;
+}
+static const Field* world_genre_field(){
+    for(const auto& f:fields())if(f.key=="world_genre")return &f;
+    return nullptr;
+}
 void NativePane::layout(){
     if(!pages[0].empty())return;
     for(const auto& p:settings_order){
@@ -463,6 +481,38 @@ void NativePane::context_rows(){
                 NativeRow::slider,pos,positions,true);
             rows.back().step=1;
         }
+        if(get("is_group")!="1"){   // a station: its group (one station on the wheel with the others in it)
+            const auto groups=split_lines(get("groups"));
+            const std::string mine=get("group");
+            int cur=0;
+            for(int i=0;i<int(groups.size());++i)if(upper(groups[i])==upper(mine))cur=i+1;
+            add(current_tab,title,"st.group","Group: "+(cur?groups[cur-1]:std::string("none")),
+                "Put this station in a group: the stations in a group are one station on the radio wheel, and the source button switches between them.\n\nNone: a station of its own. Takes effect the next time the game starts.",
+                NativeRow::choice,cur,int(groups.size()),true);
+            action(title,"st.group.new","New group...","Make a new group with this station in it. Other stations can then join it.\n\nTakes effect the next time the game starts.");
+        }else{   // a group: its stations, each can leave it
+            const auto members=split_lines(get("members"));
+            for(int k=0;k<int(members.size());++k)
+                action(title,"st.leave."+std::to_string(k),"Remove "+members[k]+" from the group",
+                       members[k]+" becomes a station of its own again. Takes effect the next time the game starts.");
+        }
+        if(const Field* wg=world_genre_field()){   // its place in the world: genre and chance (used at once)
+            const auto choices=split(wg->choices);
+            const std::string own=get("world_genre");
+            int cur=0;
+            for(int i=0;i<int(choices.size());++i)if(upper(choices[i])==upper(own))cur=i+1;
+            const std::string general=get("general_genre");
+            add(current_tab,title,"st.world_genre","World genre: "+(cur?menu.display(*wg,choices[cur-1]):"Same as Custom ("+menu.display(*wg,general)+")"),
+                "Choose which cars and places can play this station.\n\nSame as Custom: Custom's genre filter.\nAny taste: set the chance below.\nOff: only you can tune in.\nA genre: cars and places that like it may tune in.",
+                NativeRow::choice,cur,int(choices.size()),true);
+            const bool any_taste=cur?upper(choices[cur-1])=="ANY":upper(general)=="ANY";
+            const int share=std::clamp(std::atoi(get("world_share").c_str()),-1,100);
+            add(current_tab,title,"st.world_share",share<0?std::string("World chance: shared"):"World chance: "+std::to_string(share)+"%",
+                any_taste?"How often cars and places choose this station.\n\nShared (far left): Custom Radio chance is shared by Custom and the stations without a chance of their own."
+                         :"Only with the Any taste genre.",
+                NativeRow::slider,share+1,101,any_taste);
+            rows.back().step=1;
+        }
         if(!on_wheel_now)return;   // hidden, or no room: only the wheel settings
         action(title,"st.name","Name: "+get("name"),"Change the name shown on the radio wheel.\n\nKept in the station's station.ini. Reopen the radio wheel to see it.");
         const bool local=get("local")=="1",engine=get("has_engine")=="1";
@@ -533,6 +583,29 @@ void NativePane::library_event(const std::string& id,int value){
             }
             if(id=="st.shuffle")menu.message=a.station_set(lib.index,"shuffle",value?"1":"0");
             if(id=="st.on_wheel")menu.message=a.station_set(lib.index,"on_wheel",value?"1":"0");
+            if(id=="st.group"){
+                const auto groups=split_lines(a.station_get(lib.index)["groups"]);
+                menu.message=a.station_set(lib.index,"group",value>0 && value<=int(groups.size())?groups[value-1]:std::string());
+            }
+            if(id=="st.group.new"){
+                station_group_field.def="";
+                menu.data[station_group_field.key]="";
+                menu.start_edit(station_group_field,4);
+                menu.capture=false;
+                navigate(Page::value,"save");
+            }
+            if(id.starts_with("st.leave."))menu.message=a.station_set(lib.index,"leave",id.substr(9));
+            if(id=="st.world_genre"){
+                if(const Field* wg=world_genre_field()){
+                    const auto choices=split(wg->choices);
+                    const std::string msg=a.station_set(lib.index,"world_genre",value>0 && value<=int(choices.size())?choices[value-1]:std::string());
+                    if(!msg.empty())menu.message=msg;
+                }
+            }
+            if(id=="st.world_share"){
+                const std::string msg=a.station_set(lib.index,"world_share",std::to_string(std::max(0,value)-1));
+                if(!msg.empty())menu.message=msg;
+            }
             if(id=="st.position")menu.message=a.station_set(lib.index,"position",std::to_string(std::max(0,value)));
             if(id=="st.volume")a.station_set(lib.index,"volume",std::to_string(std::clamp((value+2)/5*5,0,100)));
         }
@@ -621,7 +694,7 @@ void NativePane::draft_rows(){
     const auto f=menu.spec;
     if(shortcut(*f)){binding_rows(*f);mark_input();return;}
     const std::string title=f->label;
-    if(f->key=="station_name" || f->key==station_rename_field.key){
+    if(f->key=="station_name" || f->key==station_rename_field.key || f->key==station_group_field.key){
         const auto& name=menu.draft;
         const auto detail="Type a new name, paste one, or pick characters with Character and Insert character.\n\nEnter: Save\nEsc: Cancel\nBackspace: Delete a character\n\nNew name: "+
             (name.empty()?std::string("(empty)"):name)+"\nCurrent: "+menu.original+"\nDefault: "+f->def;
@@ -692,6 +765,13 @@ void NativePane::draft_event(const std::string& id,int value){
     if(id=="clear"){menu.draft.clear();menu.capture=false;menu.replace_input=false;}
     if(id=="fine"){menu.fine=fine=value!=0;}
     if(id=="more" || id=="less")menu.adjust_number(id=="more"?1:-1);
+    if(id=="save" && f->key==station_group_field.key){
+        if(menu.draft.empty()){menu.message="Enter a group name.";return;}
+        const auto msg=menu.act.station_set?menu.act.station_set(stations.index,"group",menu.draft):std::string("Settings unavailable.");
+        if(!msg.starts_with("Saved")){menu.message=msg;return;}   // refused: fix it here
+        back();menu.message=msg;feedback="st.group";
+        return;
+    }
     if(id=="save" && f->key==station_rename_field.key){
         const auto msg=menu.act.station_set?menu.act.station_set(stations.index,"name",menu.draft):std::string("Settings unavailable.");
         if(!msg.starts_with("Saved") && msg!="No changes."){menu.message=msg;return;}   // refused: fix it here

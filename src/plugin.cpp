@@ -1846,7 +1846,8 @@ void classify_station(ExtraStation& s)
 
 bool server_source(const fm::Station& st) { return st.url.rfind("plex:", 0) == 0 || st.url.rfind("subsonic:", 0) == 0; }
 // Plex / Subsonic sources of Custom's that are stations of their own: Custom's source -> the station (g_extras index).
-std::map<int, std::pair<int, int>> g_server_x;   // -> {station (g_extras index), its source there (a group's member)}
+std::map<int, std::pair<int, int>> g_server_x;
+std::atomic<bool> g_world_dirty{false};   // a station's world settings changed on the Stations page   // -> {station (g_extras index), its source there (a group's member)}
 
 // A source as station.ini writes it: spotify / apple / tidal, or its link.
 std::string source_key(const fm::Station& st)
@@ -2824,6 +2825,49 @@ static void station_wheel_settings(const StationRef& r, std::map<std::string, st
     m["position"] = std::to_string(std::clamp((int)GetPrivateProfileIntW(L"station", L"position", 0, ini.c_str()), 0, 999));
     m["positions"] = std::to_string(g_extras.size() + g_hidden.size() + g_left_out.size());
     m["place"] = r.kind == 1 ? std::to_string(r.x + 1) : "0";
+    // Groups: this station's group (not for a group itself) and every group name in use, one per line.
+    const bool is_group = r.kind == 1 && !g_extras[r.x].members.empty();
+    m["is_group"] = is_group ? "1" : "0";
+    if (!is_group) {
+        wchar_t gr[256] = {};
+        GetPrivateProfileStringW(L"station", L"group", L"", gr, 256, ini.c_str());
+        m["group"] = trim(narrow(gr));
+    } else {
+        std::string mem;
+        for (const auto& x : g_extras[r.x].members) mem += (mem.empty() ? "" : "\n") + x.name;
+        m["members"] = mem;
+    }
+    {
+        std::vector<std::wstring> dirs;
+        for (const auto& s : g_extras) {
+            if (s.members.empty()) dirs.push_back(s.dir);
+            for (const auto& x : s.members) dirs.push_back(x.dir);
+        }
+        for (const auto& h : g_hidden) dirs.push_back(h.second);
+        for (const auto& l : g_left_out) dirs.push_back(l.second);
+        std::vector<std::string> names;
+        for (const auto& d : dirs) {
+            wchar_t gr[256] = {};
+            GetPrivateProfileStringW(L"station", L"group", L"", gr, 256, (d + L"\\station.ini").c_str());
+            const std::string g = trim(narrow(gr));
+            if (g.empty()) continue;
+            bool seen = false;
+            for (const auto& n : names) if (same_name(n, g)) seen = true;
+            if (!seen) names.push_back(g);
+        }
+        std::sort(names.begin(), names.end());
+        std::string all;
+        for (const auto& n : names) all += (all.empty() ? "" : "\n") + n;
+        m["groups"] = all;
+    }
+    // Its place in the world: its own genre ("" = Custom's) and chance (-1 = shared), and the general genre.
+    {
+        wchar_t g[128] = {};
+        GetPrivateProfileStringW(L"station", L"world_genre", L"", g, 128, ini.c_str());
+        m["world_genre"] = trim(narrow(g));
+        m["world_share"] = std::to_string(std::clamp((int)GetPrivateProfileIntW(L"station", L"world_share", -1, ini.c_str()), -1, 100));
+        m["general_genre"] = g_cfg.world_genre;
+    }
 }
 // D2: a station of your own's settings for the Stations page (ix = its place there; 0 is Custom).
 static std::map<std::string, std::string> menu_station_get(int ix)
@@ -2848,6 +2892,43 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
 {
     const StationRef r = station_ref(ix);
     if (r.kind == 0) return "This station is gone. Reopen the list.";
+    if (key == "group" || key == "leave") {   // group membership: saved now, used at the next game start
+        if (key == "leave") {
+            if (r.kind != 1 || g_extras[r.x].members.empty()) return "Not a group.";
+            const int k = atoi(value.c_str());
+            const auto& mem = g_extras[r.x].members;
+            if (k < 0 || k >= (int)mem.size()) return "This station is gone. Reopen the list.";
+            if (!WritePrivateProfileStringW(L"station", L"group", nullptr, (mem[k].dir + L"\\station.ini").c_str())) return "Could not save.";
+            logf("stations: %s leaves the group %s (from the next game start)", mem[k].name.c_str(), r.name.c_str());
+            return "Saved. " + mem[k].name + " becomes a station of its own the next time the game starts.";
+        }
+        if (r.kind == 1 && !g_extras[r.x].members.empty()) return "This is a group.";
+        const size_t a = value.find_first_not_of(" \t"), b = value.find_last_not_of(" \t");
+        const std::string g = a == std::string::npos ? std::string() : value.substr(a, b - a + 1);
+        if (!g.empty()) {
+            if (const std::string problem = station_name_problem(g); !problem.empty()) return problem;
+            if (same_name(g, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name)) return "Custom is already called " + g + ". Choose another name.";
+        }
+        if (!WritePrivateProfileStringW(L"station", L"group", g.empty() ? nullptr : widen(g).c_str(), (r.dir + L"\\station.ini").c_str()))
+            return "Could not save.";
+        logf("stations: %s: group %s (from the next game start)", r.name.c_str(), g.empty() ? "(none)" : g.c_str());
+        return g.empty() ? "Saved. It becomes a station of its own the next time the game starts."
+                         : "Saved. It joins the group " + g + " the next time the game starts.";
+    }
+    if (key == "world_genre" || key == "world_share") {   // its place in the world: saved, and used at once
+        const std::wstring ini = r.dir + L"\\station.ini";
+        if (key == "world_genre") {
+            if (!WritePrivateProfileStringW(L"station", L"world_genre", value.empty() ? nullptr : widen(value).c_str(), ini.c_str())) return "Could not save.";
+            if (r.kind == 1) g_extras[r.x].world_genre = value;
+        } else {
+            const int v = std::clamp(atoi(value.c_str()), -1, 100);
+            if (!WritePrivateProfileStringW(L"station", L"world_share", v < 0 ? nullptr : std::to_wstring(v).c_str(), ini.c_str())) return "Could not save.";
+            if (r.kind == 1) g_extras[r.x].world_share = v;
+        }
+        if (r.kind == 1) g_world_dirty = true;   // applied on the next script tick
+        logf("stations: %s: %s = %s", r.name.c_str(), key.c_str(), value.empty() ? "(Custom's)" : value.c_str());
+        return r.kind == 1 ? "" : "Saved. Used when the station is on the radio wheel.";
+    }
     if (key == "on_wheel" || key == "position") {   // wheel settings: saved now, used at the next game start
         const std::wstring ini = r.dir + L"\\station.ini";
         if (key == "on_wheel") {
@@ -2983,6 +3064,7 @@ void VISE_CALL on_tick(void*, double dt)
             if (i < g_extras.size() && g_xeng[i]->media_source(g_xeng[i]->station_index())) g_xeng[i]->request_media();   // its app: it is the source
         }
     if (g_game_sound) fm::real_station_tick();
+    if (g_world_dirty.exchange(false) && g_game_sound) apply_world_own();   // world settings from the Stations page
 
     const vise::game::NativeInvoker inv(g_host);
 
