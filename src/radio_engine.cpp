@@ -1245,6 +1245,9 @@ void RadioEngine::worker()
         double back_s = -1;   // coming back to a source with its own clock: where it has got to
         if (switched) {
             if (src && st != src_station) remember();
+            // A local source with songs of its own (a group's station folder): its songs become the local files.
+            if (stations_[st].url.empty() && !stations_[st].youtube && stations_[st].media == 0 && stations_[st].files)
+                files_ = *stations_[st].files;
             order_station = st;
             tracks = latest;
             reshuffle();
