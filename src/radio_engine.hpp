@@ -92,6 +92,19 @@ public:
     // A new list of local music files (any thread): new songs join the play order at random places among
     // the ones not played yet, removed ones drop out, the song playing goes on.
     void set_files(std::vector<std::wstring> files);
+    // Remember song position (#94): the song to start a source on, and where in it. Used once, on that source.
+    void set_resume(int station, std::wstring song, double pos_s) {
+        std::lock_guard<std::mutex> lk(resume_mu_);
+        resume_station_ = station; resume_song_ = std::move(song); resume_pos_ = pos_s;
+    }
+    // The song playing now (its file, or its YouTube / server id) and where in it. False for streams and apps.
+    bool now_song(int& station, std::wstring& song, double& pos_s) const {
+        std::lock_guard<std::mutex> lk(resume_mu_);
+        if (cur_song_.empty() || cur_station_ < 0) return false;
+        const unsigned rate = np_rate_.load();
+        station = cur_station_; song = cur_song_; pos_s = rate ? (double)np_pos_.load() / rate : 0.0;
+        return true;
+    }
 
     int          volume() const { return volume_.load(); }
     int          station_index() const { return station_.load(); }
@@ -164,6 +177,12 @@ private:
     std::atomic<int>  seek_ms_{0};     // 0 = next file, 2 = previous file
     std::atomic<unsigned long long> np_pos_{0}, np_len_{0};   // frames
     std::atomic<unsigned> np_rate_{0};
+    mutable std::mutex resume_mu_;
+    int resume_station_ = -1;
+    std::wstring resume_song_;
+    double resume_pos_ = 0;
+    int cur_station_ = -1;
+    std::wstring cur_song_;
     bool is_stream(int i) const { return i >= 0 && i < count() && !stations_[i].url.empty() && !stations_[i].youtube; }
     bool is_spotify(int i) const { return i >= 0 && i < count() && stations_[i].media != 0; }
 };

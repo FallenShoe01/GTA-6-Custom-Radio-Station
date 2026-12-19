@@ -5,11 +5,11 @@
 use std::sync::atomic::AtomicUsize;
 pub(crate) fn detour(
     target: usize,
-    _entry: &[u8],
+    entry: &[u8],
     hook: usize,
     original: &AtomicUsize,
 ) -> Result<(), String> {
-    crate::prepare(target, hook, original)
+    crate::prepare(target, entry, hook, original)
 }
 
 /// Reads a pointer-sized slot at `addr`.

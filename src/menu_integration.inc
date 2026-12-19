@@ -162,6 +162,13 @@ static std::string save_options(const std::vector<fm::menu::SettingEdit>& edits)
     }
     if(preload_follows)g_cfg.yt_preload_mb=c.yt_preload_mb;
     for(const auto& edit:edits) if(!edit.field->restart)apply_live_option(*edit.field);
+    bool level=false, restore=false;
+    for (const auto& edit:edits) if (edit.before!=edit.after) {
+        const auto& key=edit.field->key;
+        level |= key=="soloist_volume_mode" || key=="soloist_game_volume";
+        restore |= key=="soloist_restore_volume";
+    }
+    if (level || restore) notify_soloist(level);
     return {};
 }
 std::string save_option(const fm::menu::Field &f, const std::string &expected, const std::string &value) {

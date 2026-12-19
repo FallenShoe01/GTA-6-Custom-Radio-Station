@@ -336,9 +336,9 @@ function Select-ViseMode($state, [switch]$SkipVise) {
     if (!$state.Complete) {
         Write-Warn 'No complete VISE install detected. Without a compatible loader the radio will not load.'
     } elseif (!$state.Version) {
-        Write-Warn 'VISE version unknown. It may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2 and 0.7.1.'
-    } elseif ($state.Version -notin '0.4.0','0.5.0','0.5.2','0.6.2','0.7.1') {
-        Write-Warn "VISE $($state.Version) may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2 and 0.7.1."
+        Write-Warn 'VISE version unknown. It may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1 and 0.8.0.'
+    } elseif ($state.Version -notin '0.4.0','0.5.0','0.5.2','0.6.2','0.7.1','0.8.0') {
+        Write-Warn "VISE $($state.Version) may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1 and 0.8.0."
     } else {
         Write-Info "Detected VISE $($state.Version)."
     }
@@ -433,6 +433,22 @@ function Repair-ViseLoader([string]$dir) {
     Copy-Item -LiteralPath $loader -Destination (Join-Path $keep 'xinput1_4.dll') -Force
     Copy-Item -LiteralPath $saved[0].FullName -Destination $loader -Force
     Write-Ok "VISE's loader is back. The one it replaced is in $keep"
+}
+
+# Kerosene installed through VISE (plugins\Kerosene.asi) next to what Kerosene's own installer left in mods\:
+# both load, so its menu opens and closes by itself and scrolls too fast (issue #104). Keep VISE's.
+function Remove-KeroseneLeftovers([string]$dir) {
+    if (!(Test-Path -LiteralPath (Join-Path $dir 'plugins\Kerosene.asi') -PathType Leaf)) { return }
+    $extra = @('mods\Kerosene.asi', 'mods\ViceHook.dll' | ForEach-Object { Join-Path $dir $_ } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    if ($extra.Count -eq 0) { return }
+    Write-Warn 'Kerosene is installed twice: through VISE (plugins) and by Kerosene''s own installer (mods).'
+    Write-Info 'Two copies make Kerosene''s menu open and close by itself and scroll too fast.'
+    if (!(Read-YesNo '  Move the copy in mods out of the way?' $true)) { return }
+    $keep = Join-Path $dir ('Kerosene-backup\mods-moved-by-custom-radio-' + (Get-Date -Format 'yyyy-MM-dd_HHmmss'))
+    New-Item -ItemType Directory -Path $keep -Force | Out-Null
+    foreach ($f in $extra) { Move-Item -LiteralPath $f -Destination $keep -Force }
+    Write-Ok "Kerosene now loads once, through VISE. The moved files are in $keep"
 }
 
 # The mod draws its bars inside the game through VISE's overlay: enable_overlay = true in vise.ini.
@@ -586,6 +602,12 @@ function Copy-ModFiles([string]$src, [string]$dir, [string]$profilePath) {
     New-Item -ItemType Directory -Force -Path $data | Out-Null
     Copy-Item -LiteralPath (Join-Path $src "plugins\$DATA_NAME.asi") -Destination (Join-Path $plugins "$DATA_NAME.asi") -Force
     $srcData = Join-Path $src "plugins\$DATA_NAME"
+    # Only Vodka uses the optional Soloist worker. Older release ZIPs do not include it.
+    $soloist = Join-Path $srcData 'Soloist.Native.exe'
+    if ((Test-Path -LiteralPath (Join-Path $dir 'vodka.exe') -PathType Leaf) -and
+        (Test-Path -LiteralPath $soloist -PathType Leaf)) {
+        Copy-Item -LiteralPath $soloist -Destination $data -Force
+    }
     # The HUD loads its theme next to the plugin, not from an integrated host's shared profile.
     # Fill gaps on updates without replacing a player's own font or button artwork.
     $srcTheme = Join-Path $srcData 'radio-menu-theme'
@@ -709,6 +731,7 @@ function Invoke-Install([string]$preselected, [switch]$SkipVise, [switch]$Kerose
         Set-ViseOverlay $dir
     }
     Repair-ViseLoader $dir
+    Remove-KeroseneLeftovers $dir
     if (-not (Install-Mod $layout.Target $layout.Data)) { return 1 }
     if ($mode -eq 'install') { Set-LarpMnk $layout.Target }
     $data = $layout.Data
@@ -751,6 +774,10 @@ function Invoke-Uninstall([string]$preselected) {
     }
     if (-not (Wait-RunnerClosed $dir)) { return 3 }
     if (Test-Path -LiteralPath $asi) { Remove-Item -LiteralPath $asi -Force; Write-Ok "Removed plugins\$DATA_NAME.asi" }
+    $soloist = Join-Path $data 'Soloist.Native.exe'
+    if (!$layout.Integrated -and (Test-Path -LiteralPath $soloist -PathType Leaf)) {
+        Remove-Item -LiteralPath $soloist -Force
+    }
     if ($layout.Integrated) {
         Write-Ok 'Shared profile kept. You can now re-enable the built-in radio.'
         return 0

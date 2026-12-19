@@ -1011,6 +1011,18 @@ void RadioEngine::worker()
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
         if (shuffle_) std::shuffle(order.begin(), order.end(), rng);
         order_pos = 0;
+        // Remember song position (#94): the remembered song goes first, once.
+        {
+            std::lock_guard<std::mutex> lk(resume_mu_);
+            if (resume_station_ == order_station && !resume_song_.empty()) {
+                for (size_t k = 0; k < order.size(); ++k) {
+                    const std::wstring key = remote ? (tracks && order[k] < tracks->size() ? widen((*tracks)[order[k]].id) : std::wstring())
+                                                    : (order[k] < files_.size() ? files_[order[k]] : std::wstring());
+                    if (key == resume_song_) { std::swap(order[0], order[k]); return; }
+                }
+                if (!remote || (tracks && !tracks->empty())) resume_song_.clear();   // not there any more
+            }
+        }
         // A YouTube station starts on a song that is already downloaded, if there is one, so it
         // plays at once (the rest download while it plays).
         if (shuffle_ && tracks) {
@@ -1377,6 +1389,27 @@ void RadioEngine::worker()
             current_song = is_stream(st) ? std::wstring() : song_key(st, cur_pos);
             played = 0;
             cur_rate_ = src->rate;
+            {
+                std::lock_guard<std::mutex> lk(resume_mu_);
+                cur_station_ = stations_[st].media ? -1 : st;
+                cur_song_ = current_song;
+                if (resume_station_ == st && !resume_song_.empty()) {
+                    if (current_song == resume_song_) {
+                        const uint64_t len = src->length();
+                        const double len_s = len && src->rate ? (double)len / src->rate : 0;
+                        const double at = resume_pos_;
+                        if (at > 3 && (len_s <= 0 || at < len_s - 5) && src->seek((uint64_t)(at * src->rate))) {
+                            played = (uint64_t)(at * src->rate);
+                            np_pos_ = played;
+                            clock_skip_s = 0;
+                            log_("custom-radio: carries on where it was: %u:%02u into %s", (unsigned)at / 60,
+                                 (unsigned)at % 60, src->title.c_str());
+                        }
+                    }
+                    resume_song_.clear();
+                    resume_station_ = -1;
+                }
+            }
             if (clock_skip_s > 0 && !is_stream(st)) {
                 const uint64_t len = src->length();
                 const double len_s = len && src->rate ? (double)len / src->rate : 0;

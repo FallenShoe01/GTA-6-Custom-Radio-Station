@@ -3,7 +3,7 @@
 //! Add Custom Radio Settings directly after Settings in the live pause sidebar.
 
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 // `the text lookup` (labels of our entries). First 12 bytes, 0 RIP-relative.
 const RVA_TEXT_LOOKUP: usize = 0x0375_D280;
@@ -828,19 +828,50 @@ pub(crate) unsafe fn after_radio_exit() {
     }
 }
 
+/// Why the last sidebar bind failed (issue #93: Larpcity's own pause sidebar), and whether it is failing now.
+static SIDEBAR_WHY: AtomicU32 = AtomicU32::new(0);
+static SIDEBAR_FAILED: AtomicBool = AtomicBool::new(false);
+
+fn sidebar_fail(why: u32) -> bool {
+    SIDEBAR_WHY.store(why, Ordering::Release);
+    false
+}
+
+fn sidebar_reason(why: u32) -> &'static str {
+    match why {
+        1 => "no live pause view",
+        2 => "no sidebar list in the pause view",
+        3 => "the sidebar list has no rows",
+        4 => "two rows claim to be Custom Radio Settings",
+        5 => "no stock Settings row in the sidebar",
+        6 => "VISE's Custom Radio Settings row is not in the sidebar",
+        7 => "the Custom Radio Settings row could not be remembered",
+        8 => "the Custom Radio Settings row could not be added",
+        9 => "Settings and Custom Radio Settings share one action",
+        _ => "unknown",
+    }
+}
+
+/// The pause sidebar can't carry Custom Radio Settings in this session (issue #93); the host then offers its
+/// own settings panel instead.
+#[unsafe(no_mangle)]
+pub extern "C" fn cr_sidebar_failed() -> bool {
+    SIDEBAR_FAILED.load(Ordering::Acquire)
+}
+
 unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
     let hosted = official();
     let returning = hosted && RETURN_FOCUS.load(Ordering::Acquire) != 0;
     let view = unsafe { lookup_live_pause_view(base) };
     if view.is_null() {
-        return false;
+        return sidebar_fail(1);
     }
     let stack_panel = unsafe { find_sidebar_stack_panel(base, view, 0) };
     if stack_panel.is_null() {
-        return false;
+        return sidebar_fail(2);
     }
     let Some((count, children)) = (unsafe { container_children(base, stack_panel) }) else {
-        return false;
+        return sidebar_fail(3);
     };
     let mut settings: Option<(u32, *mut c_void, *mut c_void)> = None;
     let mut button = std::ptr::null_mut::<c_void>();
@@ -869,7 +900,7 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
         if hosted {
             if unsafe { is_host_radio(base, label) } {
                 if !button.is_null() {
-                    return false;
+                    return sidebar_fail(4);
                 }
                 button = child;
             } else if returning {
@@ -895,13 +926,13 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
         }
     }
     let Some((settings_idx, settings_btn, settings_text)) = settings else {
-        return false;
+        return sidebar_fail(5);
     };
     if hosted {
         // VISE still owns registration and dispatch. Keep the animation name
         // and its native lookup key together for the entire life of this panel.
         if button.is_null() || button == settings_btn {
-            return false;
+            return sidebar_fail(6);
         }
         if !unsafe { radio_identity(base, stack_panel, settings_btn, button, name_taken) } {
             cr_cancel_sidebar_return();
@@ -921,7 +952,7 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
             return true;
         }
         if !unsafe { remember_radio(base, stack_panel, button) } {
-            return false;
+            return sidebar_fail(7);
         }
         let _ = RETURN_FOCUS.compare_exchange(stamp, 0, Ordering::AcqRel, Ordering::Acquire);
         crate::log(&format!(
@@ -943,13 +974,13 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
         };
     }
     if button.is_null() {
-        return false;
+        return sidebar_fail(8);
     }
     let (stock, _) = unsafe { button_behaviours(base, settings_btn) };
     let (radio, focus) = unsafe { button_behaviours(base, button) };
     if stock == 0 || radio == 0 || stock == radio {
         crate::log("sidebar: no distinct Settings actions; leaving stock navigation alone");
-        return false;
+        return sidebar_fail(9);
     }
     STOCK_ACCEPT.store(stock, Ordering::Release);
     RADIO_ACCEPT.store(radio, Ordering::Release);
@@ -1009,9 +1040,18 @@ unsafe extern "system" fn hook_page_enter(
     RADIO_PRESS.store(0, Ordering::Release);
     if crate::READY.load(Ordering::Acquire)
         && unsafe { *((host as usize + 0x181) as *const u8) } != 0
-        && !unsafe { bind_sidebar(base, false) }
     {
-        crate::log("sidebar: no usable radio action on landing setup");
+        if unsafe { bind_sidebar(base, false) } {
+            SIDEBAR_FAILED.store(false, Ordering::Release);
+        } else {
+            let why = SIDEBAR_WHY.swap(0, Ordering::AcqRel);
+            if !SIDEBAR_FAILED.swap(true, Ordering::AcqRel) {
+                crate::log(&format!(
+                    "sidebar: no usable radio action on landing setup ({}); F7 opens the settings panel",
+                    sidebar_reason(why)
+                ));
+            }
+        }
     }
     ret
 }

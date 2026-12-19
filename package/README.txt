@@ -124,9 +124,20 @@ through Spotify, not the mod. The mod uses Windows media controls.
   Volume changes affect the whole browser, so keep other tabs quiet.
 - Microsoft Store and Spotifast: The Spotify app from the Microsoft Store and
   Spotifast count as the desktop app too.
+- Spotifast with Soloist on Windows / Vodka. Start Spotifast with local Soloist
+  selected before starting the game. Use wheel mode, game sound and the Automatic
+  or Desktop app player. Under Advanced > Spotifast / Soloist, Prepare early
+  lowers the extra Windows session and holds it through pauses. Restart after
+  changing this switch. Separate playback (game_sound=0) skips this helper.
+  In-app volume is a saved target. Limit only lowers a higher app level.
+  Fixed may raise it. Unmanaged leaves it alone. 75% is a quality reference.
+  Start low. High levels can distort audio and damage hearing. Pause before
+  exiting. The worker can wait up to 60 seconds for safe restoration.
+  Manual changes take priority. See soloist-mixer.log next to radio.ini.
 
-When you switch sources or close the game normally, the mod restores the mixer
-levels it changed. It respects later manual adjustments.
+The Soloist worker keeps the desktop level low across source changes. For other
+Spotify players the mod restores the mixer levels it changed when you switch
+sources or close the game normally. It respects later manual adjustments.
 
 Advanced > Spotify > Player defaults to Automatic, which prefers the desktop app.
 Open Spotify if closed can launch the app when you select Spotify. Loading a save
@@ -427,8 +438,8 @@ installation. Otherwise it chooses 1. If you see No complete VISE install
 detected, choose 1 to install VISE unless your runner provides its own compatible
 loader.
 
-Custom Radio is built for the newest VISE (0.7.1) and has been tested with VISE
-0.4.0, 0.5.0, 0.5.2, 0.6.2 and 0.7.1. If one of these is already working, choose 2 to
+Custom Radio is built for the newest VISE (0.8.0) and has been tested with VISE
+0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1 and 0.8.0. If one of these is already working, choose 2 to
 update just the radio. Other versions may work. If setup
 reports an incompatible interface, the radio won't load with that version.
 
@@ -543,8 +554,9 @@ abi_mismatch in vise.log
 No settings row
   On VISE 0.5.0, update Custom Radio to 1.7.3 or newer and let your save finish
   loading. If the row is still missing, pause and look for Custom Radio Settings
-  at the lower left. This alternate panel works best with a mouse. Try borderless
-  mode if you can't see it.
+  at the lower left. Click it or press F7: it opens with the keyboard in it
+  (arrows to move, Left / Right to change, Enter to select, Tab between parts,
+  F7 or Esc to go back). Try borderless mode if you can't see it.
 
 No Custom station
   Get out of the car and back in. Check wheel: lines in radio.log and look for an

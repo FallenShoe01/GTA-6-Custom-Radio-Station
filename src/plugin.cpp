@@ -52,6 +52,7 @@
 #include <vise_game.hpp>
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <xinput.h>
 
 #include <algorithm>
@@ -136,6 +137,7 @@ struct Config {
     std::string custom_logo = "logo.png";   // picture in the data folder; shown as Custom's logo if it exists
     bool mute_game_radio = true;
     bool shuffle = true;
+    bool remember_position = false;   // start on the song and place you left (#94)
     int repeat_count = 1;                             // repeat (issue #57): times the song plays again; 0 = until you stop it
     bool radio_clock = true;
     int  volume = 90;
@@ -224,6 +226,9 @@ struct Config {
     bool tidal_launch = true;                         // start the TIDAL app when its source is selected
     bool hide_uninstalled = true;                     // a source whose app is missing stays hidden (Spotify, TIDAL)
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
+    bool soloist_prepare_early = true, soloist_restore_volume = true;
+    int soloist_game_volume = 75;
+    std::string soloist_volume_mode = "limit";
     float apple_music_boost = 0.0f;                   // dB on top of Apple Music's automatic level
     float music_boost = 6.0f;                         // dB on Custom heard through the game (game_sound=1)
     bool level_songs = true;                          // even out how loud songs are (ReplayGain / measured)
@@ -326,6 +331,9 @@ const char kDefaultIni[] =
     "; silence the car's own radio while Custom is on\n"
     "mute_game_radio=1\n"
     "shuffle=1\n"
+    "; 1 = after a restart, Custom carries on with the song you were on, where you left it (music folder,\n"
+    "; YouTube / SoundCloud links, Plex and Subsonic; Spotify, Apple Music and TIDAL remember on their own)\n"
+    "remember_position=0\n"
     "; Repeat: hold R3 on the radio wheel (pad_wheel_hold_repeat) to play the song again when it ends,\n"
     "; repeat_count times (0-99; 0 = until you repeat again or change the song). Every source but live streams.\n"
     "; Controller presets repeat on a held X / Square, the keyboard preset on [\n"
@@ -536,7 +544,16 @@ const char kDefaultIni[] =
     "; With the Spotify app and game_sound=1, Spotify is heard through the game like your music (the app\n"
     "; itself is turned almost silent meanwhile) and brought to a normal music level automatically.\n"
     "; spotify_boost: extra loudness in dB on top of that (e.g. 3 = louder, -3 = quieter)\n"
-    "spotify_boost=0\n";
+    "spotify_boost=0\n"
+    "; Spotifast with local Soloist on Vodka. Prepare early starts with the game.\n"
+    "soloist_prepare_early=1\n"
+    "; limit only lowers. fixed can raise. unmanaged leaves the app alone.\n"
+    "soloist_volume_mode=limit\n"
+    "; Start low. High levels can distort sound and damage hearing.\n"
+    "; 75% is a quality reference for one setup. No percentage guarantees safe listening.\n"
+    "soloist_game_volume=75\n"
+    "; Restore only an unchanged paused local player on exit.\n"
+    "soloist_restore_volume=1\n";
 
 std::string trim(std::string s)
 {
@@ -737,6 +754,7 @@ Config parse_config(const std::string& text)
         else if (k == "CUSTOM_LOGO") c.custom_logo = v;
         else if (k == "MUTE_GAME_RADIO") c.mute_game_radio = atoi(v.c_str()) != 0;
         else if (k == "SHUFFLE") c.shuffle = atoi(v.c_str()) != 0;
+        else if (k == "REMEMBER_POSITION") c.remember_position = atoi(v.c_str()) != 0;
         else if (k == "REPEAT_COUNT") c.repeat_count = std::clamp(atoi(v.c_str()), 0, 99);
         else if (k == "RADIO_CLOCK") c.radio_clock = atoi(v.c_str()) != 0;
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
@@ -761,6 +779,13 @@ Config parse_config(const std::string& text)
         else if (k == "CAR_SHARE") c.car_share = v.empty() ? -1 : atoi(v.c_str());
         else if (k == "PLACE_SHARE") c.place_share = v.empty() ? -1 : atoi(v.c_str());
         else if (k == "SPOTIFY_BOOST") c.spotify_boost = (float)atof(v.c_str());
+        else if (k == "SOLOIST_PREPARE_EARLY") c.soloist_prepare_early = v == "1";
+        else if (k == "SOLOIST_RESTORE_VOLUME") c.soloist_restore_volume = v == "1";
+        else if (k == "SOLOIST_GAME_VOLUME") c.soloist_game_volume = bounded_setting("soloist_game_volume",v,c.soloist_game_volume);
+        else if (k == "SOLOIST_VOLUME_MODE") {
+            c.soloist_volume_mode = v;
+            for(auto &ch:c.soloist_volume_mode) ch = (char)tolower((unsigned char)ch);
+        }
         else if (k == "APPLE_MUSIC_BOOST") c.apple_music_boost = (float)atof(v.c_str());
         else if (k == "APPLE_MUSIC_LAUNCH") c.apple_music_launch = atoi(v.c_str()) != 0;
         else if (k == "TIDAL") c.tidal = atoi(v.c_str()) != 0;
@@ -1106,6 +1131,8 @@ void note(const std::string& text)
 bool g_last_custom = false;            // the player's last radio choice was Custom
 std::string g_saved_source;            // legacy name + position for older profiles
 std::string g_saved_id, pending_source;
+std::string g_resume_source, g_resume_song;   // remember_position: the source id, and the song's file or id (UTF-8)
+double g_resume_pos = 0;
 std::array<std::string,fm::RadioEngine::kMaxStations> source_ids; // game tick owns these
 std::string plex_scope, subsonic_scope;   // empty = off
 
@@ -1134,6 +1161,8 @@ void save_state()
     if (g_state_path.empty()) return;
     if (FILE* f = _wfopen(g_state_path.c_str(), L"wb")) {
         if(!g_saved_id.empty()) fprintf(f,"custom_source_id=%s\n",g_saved_id.c_str());
+        if(!g_resume_source.empty() && !g_resume_song.empty())
+            fprintf(f,"resume_source=%s\nresume_song=%s\nresume_pos=%.1f\n",g_resume_source.c_str(),g_resume_song.c_str(),g_resume_pos);
         fprintf(f, "; GTA6 Custom Radio state (written by the plugin)\nlast_custom=%d\ncustom_station=%d\ncustom_source=%s\n",
                 g_last_custom ? 1 : 0, g_saved_station, g_saved_source.c_str());
         fclose(f);
@@ -1154,6 +1183,9 @@ void load_state()
         else if (k == "CUSTOM_SOURCE_ID") g_saved_id=trim(line.substr(eq+1));
         else if (k == "CUSTOM_SOURCE") g_saved_source = trim(line.substr(eq + 1));
         else if (k == "CUSTOM_STATION") g_saved_station = v;
+        else if (k == "RESUME_SOURCE") g_resume_source = trim(line.substr(eq + 1));
+        else if (k == "RESUME_SONG") g_resume_song = trim(line.substr(eq + 1));
+        else if (k == "RESUME_POS") g_resume_pos = atof(line.c_str() + eq + 1);
     });
 }
 
@@ -3028,6 +3060,7 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
     }
     return "Unknown setting.";
 }
+#include "soloist_native.inc"
 #include "menu_integration.inc"
 
 // The Custom Radio Settings page is served on the script tick. VISE 0.6 runs script ticks only while the
@@ -3059,6 +3092,65 @@ void pause_menu_frame()
     // paused the game) stays held, and the name editor waits for it to be let go forever.
     poll_pad();
     service_pause_menu(true, game_focused());
+}
+
+// A connected phone call (VISE 0.7+ watches the game's call screen): Custom pauses for it like the game's own
+// stations go quiet, and carries on after (issue #100). Older VISE: no call is ever seen.
+bool phone_call_connected()
+{
+    struct CallInfo { uint32_t size, state, active_id, screen_registered, applied, is_on_call, can_launch, reserved; };
+    using CallState = vise_status_t (VISE_CALL*)(void* ctx, CallInfo* out);
+    using GetGameUi = int (VISE_CALL*)(void* out_api, uint32_t api_size);
+    constexpr size_t kCtx = 16, kCallState = 504;   // vise_gameui_api_v1: ctx, phone_call_state (VISE 0.7.1 / 0.8.0)
+    static void* ctx = nullptr;
+    static CallState call_state = nullptr;
+    static ULONGLONG retry = 0;
+    if (!call_state) {
+        const ULONGLONG now = GetTickCount64();
+        if (now < retry) return false;
+        retry = now + 5000;
+        HMODULE core = GetModuleHandleW(L"vise_core.dll");
+        const auto get = core ? reinterpret_cast<GetGameUi>(GetProcAddress(core, "vise_core_get_gameui_api")) : nullptr;
+        alignas(8) uint8_t table[1024] = {};
+        if (!get || !get(table, sizeof table)) return false;
+        uint32_t size = 0, version = 0;
+        memcpy(&size, table, 4);
+        memcpy(&version, table + 4, 4);
+        if (version != 1 || size < kCallState + sizeof(void*)) { retry = ~0ull; return false; }   // this VISE can't tell
+        memcpy(&ctx, table + kCtx, sizeof ctx);
+        memcpy(&call_state, table + kCallState, sizeof call_state);
+        if (!ctx || !call_state) { call_state = nullptr; retry = ~0ull; return false; }
+    }
+    CallInfo info{};
+    info.size = sizeof info;
+    return call_state(ctx, &info) == VISE_OK && info.screen_registered && info.is_on_call;
+}
+
+// remember_position: keep the song and place in state.ini (#94).
+void remember_position(bool now)
+{
+    if (!g_cfg.remember_position || !g_engine_started) return;
+    int st = -1;
+    std::wstring song;
+    double pos = 0;
+    if (!g_engine.now_song(st, song, pos) || st < 0 || (size_t)st >= source_ids.size() || source_ids[st].empty()) return;
+    const std::string id = source_ids[st], key = narrow(song);
+    if (!now && id == g_resume_source && key == g_resume_song && std::fabs(pos - g_resume_pos) < 5.0) return;
+    g_resume_source = id;
+    g_resume_song = key;
+    g_resume_pos = pos;
+    save_state();
+}
+
+std::wstring g_logo_file;          // Custom's logo picture (empty: the bundled CUSTOM artwork)
+bool g_logo_hook = false;          // the plugin's own DirectStorage logo hook is running
+
+// The plugin's own logo hook, for VISE versions that can't show pictures on the wheel.
+void start_logo_hook()
+{
+    if (g_logo_hook) return;
+    g_logo_hook = true;
+    fm::custom_logo_start(&logf, g_logo_file);
 }
 
 void VISE_CALL on_tick(void*, double dt)
@@ -3127,15 +3219,33 @@ void VISE_CALL on_tick(void*, double dt)
     // A bicycle has no radio: on one you hear what you heard on foot (headphones, speakers), and the radio wheel
     // works as it does on foot. Counting it as a car stopped Custom on a BMX with headphones on (#87, #85).
     static vise::NativeHandle s_bike_checked{};
-    static bool s_bike = false;
+    static bool s_bike = false, s_bicycle = false;
+    static int s_radioless = 0;        // checks in a row the game said this vehicle has no radio
+    static double s_radio_check = 0.0;
     if (veh.valid() && !same(veh, s_bike_checked)) {
         s_bike_checked = veh;
         const auto model = inv.call<uint32_t>(N::ENTITY::GET_ENTITY_MODEL, veh);
-        s_bike = model && inv.call<bool>(N::VEHICLE::IS_THIS_MODEL_A_BICYCLE, model);
+        s_bicycle = model && inv.call<bool>(N::VEHICLE::IS_THIS_MODEL_A_BICYCLE, model);
+        s_radioless = 0;
+        s_radio_check = 0.0;
+        s_bike = s_bicycle;
         if (s_bike) logf("custom-radio: on a bicycle (no radio of its own): Custom plays as on foot");
     } else if (!veh.valid()) {
         s_bike_checked = {};
-        s_bike = false;
+        s_bike = s_bicycle = false;
+        s_radioless = 0;
+    }
+    // The game's own "does it have a radio" covers what the model check misses (#96). Asked again every second and
+    // only once fully seated, so a car's answer while still getting in never takes its radio away.
+    if (veh.valid() && !s_bicycle && (s_radio_check -= dt) <= 0.0) {
+        s_radio_check = 1.0;
+        const bool seated = inv.call<bool>(N::PED::IS_PED_IN_VEHICLE, ped, veh, false);
+        const auto has_radio = seated ? inv.try_call<bool>(N::AUDIO::DOES_PLAYER_VEH_HAVE_RADIO) : std::nullopt;
+        s_radioless = has_radio.has_value() && !*has_radio ? std::min(s_radioless + 1, 2) : 0;
+        const bool none = s_radioless >= 2;
+        if (none != s_bike) logf("custom-radio: %s", none ? "this vehicle has no radio of its own: Custom plays as on foot"
+                                                          : "this vehicle has a radio after all");
+        s_bike = none;
     }
     const bool in_vehicle = veh.valid() && !s_bike;
 
@@ -3165,7 +3275,13 @@ void VISE_CALL on_tick(void*, double dt)
     check_youtube_txt();
     take_added_youtube();
     take_server_lists();
+    static double s_remember = 10.0;
+    if ((s_remember -= dt) <= 0.0) { s_remember = 10.0; if (g_active) remember_position(false); }
     fm::logo_off_tick(dt, !(g_custom_live || g_custom_here));
+    if (fm::logo_pictures_failed() && !g_logo_hook) {
+        logf("logo: VISE can't show it; the plugin puts the logo in itself");
+        start_logo_hook();
+    }
     // The music folder got its first songs and Custom had no Local Music source: add it.
     if (!g_has_local && g_local_songs.load()) {
         fm::Station local;
@@ -3989,9 +4105,18 @@ void VISE_CALL on_tick(void*, double dt)
         g_cfg.world_share > 0 || g_cfg.car_share > 0 || g_cfg.place_share > 0);
     const bool heard = g_game_sound && !in_vehicle &&
         (g_custom_speaker_near || ((left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
-    const bool active = ((selected && in_vehicle) || outside || heard) && !g_user_paused && !g_game_paused &&
+    static bool s_call = false;
+    static double s_call_check = 0.0;
+    s_call_check -= dt;
+    if (s_call_check <= 0.0) {
+        s_call_check = 0.25;
+        const bool call = phone_call_connected();
+        if (call != s_call) logf("custom-radio: phone call %s", call ? "connected: Custom pauses" : "over: Custom carries on");
+        s_call = call;
+    }
+    const bool active = ((selected && in_vehicle) || outside || heard) && !g_user_paused && !g_game_paused && !s_call &&
                         (focused || !g_cfg.pause_unfocused);
-    g_engine.set_clock_running(!g_user_paused && !g_game_paused && (focused || !g_cfg.pause_unfocused));
+    g_engine.set_clock_running(!g_user_paused && !g_game_paused && !s_call && (focused || !g_cfg.pause_unfocused));
     // Custom tuned near you (your car, or a speaker), whether playing or paused.
     // (A speaker or car radio on Custom within 40 m counts too, before its song is recognized.)
     g_custom_here = (selected && in_vehicle) || outside || left_car || heard || (g_game_sound && g_custom_speaker_near);
@@ -4020,7 +4145,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
     // PROTOTYPE (multi-native): a station of your own's music runs while the game plays it near you.
     {
-        const bool clock_ok = !g_user_paused && !g_game_paused && (focused || !g_cfg.pause_unfocused);
+        const bool clock_ok = !g_user_paused && !g_game_paused && !s_call && (focused || !g_cfg.pause_unfocused);   // a call pauses them too
         static bool s_run[fm::kMaxExtraStations] = {};
         for (size_t i = 0; i < g_extras.size(); ++i) {
             const auto& e = g_xeng[i];
@@ -4173,7 +4298,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!host) return VISE_ERR_INVALID_ARG;
     if (host->abi_major != VISE_ABI_MAJOR || host->abi_minor < 1 || host->size < kAbi11TableSize)
         return VISE_ERR_ABI_MISMATCH;
-    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "1.9.1", "based on GTA6-FM by mastersword64"); status != VISE_OK)
+    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "1.9.2", "based on GTA6-FM by mastersword64"); status != VISE_OK)
         return status;
     if (info->abi_minor > host->abi_minor) info->abi_minor = host->abi_minor;
     const std::wstring mdir = module_dir();
@@ -4227,6 +4352,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         return VISE_OK;
     }
     g_cfg = load_config(dir + L"\\radio.ini");
+    // Only launch from the normal plugin directory on the supported runner.
+    if (g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.soloist_prepare_early &&
+        g_cfg.spotify && g_cfg.spotify_player != "browser" &&
+        data_root == mdir && !_wcsicmp(executable.c_str(),(bin+L"\\vodka.exe").c_str()) &&
+        !_wcsicmp(mdir.c_str(),(bin+L"\\plugins").c_str()))
+        start_soloist_worker(dir,mdir);
     volume_saves={};
     setup_radio_menu();
     fm::wheel_set_icon_slot(g_cfg.station_icon);
@@ -4413,6 +4544,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             const fm::Station& st = stations[k];
             if (st.media || st.youtube || !st.url.empty()) autos.push_back({st, (int)k});
         }
+    if (g_cfg.remember_position && !g_resume_song.empty() && start >= 0 && (size_t)start < source_ids.size() &&
+        g_resume_source == source_ids[start]) {
+        g_engine.set_resume(start, widen(g_resume_song), g_resume_pos);
+        logf("custom-radio: remember position: starts on the song you were on, at %u:%02u", (unsigned)g_resume_pos / 60,
+             (unsigned)g_resume_pos % 60);
+    }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
     bool x_media[4] = {};   // a station of your own uses this app (1 Spotify, 2 Apple Music, 3 TIDAL)
     if (!separate && g_cfg.wheel_mode && g_cfg.game_sound)
@@ -4582,12 +4719,20 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (choice != LogoChoice::station) {
             const bool bundled = choice == LogoChoice::bundled;
             fm::wheel_set_icon_slot(-1);
-            fm::custom_logo_start(&logf, bundled ? std::wstring{} : logo);
+            g_logo_file = bundled ? std::wstring{} : logo;
             logf("logo: using %s as Custom's logo", bundled ? "bundled CUSTOM artwork" : g_cfg.custom_logo.c_str());
             // "<logo>-off.png" beside it: the wheel shows that while Custom isn't the station that plays.
-            if (const std::wstring off = fm::logo_off_file(logo); !off.empty()) {
-                fm::logo_off_start(&logf, off);
+            const std::wstring off = fm::logo_off_file(logo);
+            if (!off.empty())
                 logf("logo: %s shows while Custom isn't tuned in", narrow(off.substr(off.find_last_of(L"\\/") + 1)).c_str());
+            // VISE 0.4+ shows pictures on the wheel itself. Only without that does the plugin change the logo in the
+            // game's DirectStorage reads, which every texture and shader goes through (issue #101).
+            if (!fm::logo_pictures_start(&logf, g_logo_file, off)) start_logo_hook();
+            // PROTOTYPE (multi-native): the stations of your own get their logos only through the plugin's hook (VISE's
+            // pictures can only replace a picture the game has, and their wheel slots are new), so it runs with them.
+            if (!g_extras.empty() && !g_logo_hook) {
+                logf("logo: your stations' logos come from the plugin's own hook");
+                start_logo_hook();
             }
         }
     }
@@ -4629,6 +4774,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     g_cover.stop();
     fm::yt_stop();
     fm::plex_stop();
+    remember_position(true);
     fm::logo_off_stop();
     fm::subsonic_stop();
     fm::custom_logo_stop();

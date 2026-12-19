@@ -72,7 +72,10 @@ std::wstring logo_off_file(const std::wstring& logo);
 
 // Once, at the start (any thread): the off picture, and where VISE is (the folder of vise_core.dll; its scripts
 // folder from vise.ini).
-void logo_off_start(LogFn log, const std::wstring& picture);
+// Custom's logo (empty: the CUSTOM artwork) and the optional off logo through VISE's pictures (VISE 0.4+).
+// False when this VISE has no game UI pictures; logo_pictures_failed() turns true when it can't use them later.
+bool logo_pictures_start(LogFn log, const std::wstring& logo, const std::wstring& off);
+bool logo_pictures_failed();
 // From the game's script thread, every tick: whether the off picture should show now. Does nothing until VISE's
 // game UI is there; checks 4 times a second.
 void logo_off_tick(double dt, bool off);
