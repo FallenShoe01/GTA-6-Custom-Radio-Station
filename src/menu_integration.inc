@@ -77,7 +77,7 @@ static void apply_live_option(const fm::menu::Field& f) {
             if (g_xeng[i] && g_extras[i].volume < 0) g_xeng[i]->change_volume(g_cfg.volume - g_xeng[i]->volume());
     }
     if (f.key == "now_playing" && g_cfg.now_playing == 0) {
-        g_np_card_ms = g_np_skip_ms = g_np_radio_ms = g_np_src_ms = 0;
+        g_np.clear();
     }
     if (f.key == "shuffle") {
         g_engine.set_shuffle(g_cfg.shuffle);

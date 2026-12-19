@@ -88,6 +88,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/tests/Release/gta6cr_switch_raster.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/tests/Release/gta6cr_station_controls.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/check_log.py --self-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/tests/Release/gta6cr_menu_persistence.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 

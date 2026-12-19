@@ -21,6 +21,11 @@ target_compile_options(gta6cr_menu_persistence PRIVATE /utf-8)
 target_compile_definitions(gta6cr_menu_persistence PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(gta6cr_menu_persistence PRIVATE user32 gdi32 ole32 windowscodecs)
 
+# The station decisions, played through thousands of made-up sessions.
+add_executable(gta6cr_station_controls station_controls_test.cpp)
+target_compile_features(gta6cr_station_controls PRIVATE cxx_std_20)
+target_compile_options(gta6cr_station_controls PRIVATE /utf-8 /W4)
+
 # The Subsonic client and what it shares with Plex, against a server in the test itself (127.0.0.1 only).
 add_executable(gta6cr_subsonic_tests subsonic_test.cpp ../src/subsonic.cpp ../src/plex.cpp ../src/server_music.cpp)
 target_compile_features(gta6cr_subsonic_tests PRIVATE cxx_std_20)

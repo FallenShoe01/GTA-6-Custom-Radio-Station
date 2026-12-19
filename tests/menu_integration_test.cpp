@@ -575,9 +575,9 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(save_option(*fm::menu::field("now_playing"), "1", "2").empty());
     REQUIRE(g_cfg.now_playing == 2 &&
             fm::menu::values(get(root / L"radio.ini")).at("now_playing") == "2");
-    g_np_card_ms = g_np_skip_ms = g_np_radio_ms = g_np_src_ms = 123;
+    g_np.card_ms = g_np.skip_ms = g_np.radio_ms = g_np.src_ms = 123;
     REQUIRE(save_option(*fm::menu::field("now_playing"), "2", "0").empty());
-    REQUIRE(g_cfg.now_playing == 0 && !(g_np_card_ms || g_np_skip_ms || g_np_radio_ms || g_np_src_ms));
+    REQUIRE(g_cfg.now_playing == 0 && !(g_np.card_ms || g_np.skip_ms || g_np.radio_ms || g_np.src_ms));
     // An old INI may still contain obsolete keys. They are inert and ordinary
     // option edits must not rewrite unrelated entries on disk.
     REQUIRE(get(root / L"radio.ini").find("key_menu=F7\r\npad_menu=CREATE+R3")!=std::string::npos);
