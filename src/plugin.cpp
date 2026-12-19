@@ -3486,11 +3486,13 @@ void VISE_CALL on_tick(void*, double dt)
             if (!autoplay && on && h != 0 && h != g_np_station) {
                 if (g_np_station != 0 && g_cfg.now_playing) g_np_radio_ms = GetTickCount64();
                 g_np_station = h;
+                g_np_card_ms = g_np_skip_ms = g_np_src_ms = 0;   // the last station's card (or a wait for one) ends here
             }
-            // "Now playing" card for the song on the radio just turned on: Custom's comes from the engine
-            // (below, with the overlay), a game station's from the lines the game has for it. The game may
+            // "Now playing" card for the song on the radio just turned on: Custom's and your stations' come from
+            // their engines (below, with the overlay; the game has no song text for them, and the plugin's own
+            // lookups don't get its lines), a game station's from the lines the game has for it. The game may
             // need a moment after the radio comes on; talk, ads or no song for 6 s: no card.
-            if (g_np_radio_ms && on && h != 0 && h != fm::kCustomHash && fm::text_hook_ready()) {
+            if (g_np_radio_ms && on && h != 0 && h != fm::kCustomHash && !extra_by_hash(h) && fm::text_hook_ready()) {
                 if (GetTickCount64() - g_np_radio_ms > 6000) {
                     g_np_radio_ms = 0;
                 } else {
@@ -3952,7 +3954,10 @@ void VISE_CALL on_tick(void*, double dt)
                 const fm::NowPlaying cur = cur_engine().now_playing();   // read after seq: at least that new
                 const bool skipped = g_np_skip_ms != 0;
                 g_np_skip_ms = 0;
-                const bool want = g_cfg.now_playing == 2 ? our_live() : (g_cfg.now_playing == 1 && skipped);
+                // (A song that changes while its card is up, such as a streaming app's a moment after you tune
+                // in, updates the card.)
+                const bool card_up = our_live() && g_np_card_ms && now - g_np_card_ms < g_cfg.now_playing_seconds * 1000.f;
+                const bool want = g_cfg.now_playing == 2 ? our_live() : (g_cfg.now_playing == 1 && (skipped || card_up));
                 if (want && !cur.text.empty()) {
                     g_np_title = np_cut(cur.title.empty() ? cur.text : cur.title);
                     g_np_artist = np_cut(cur.title.empty() ? std::string() : cur.artist);
@@ -3960,15 +3965,16 @@ void VISE_CALL on_tick(void*, double dt)
                 }
             }
         }
-        // The car radio just came on, on Custom: its song (once Custom has one).
-        if (g_np_radio_ms && g_last_station_hash == fm::kCustomHash) {
-            const fm::NowPlaying cur = g_engine.now_playing();
+        // The car radio just came on, on Custom or one of your stations, or you switched to it: its song (once it has
+        // one; a station of yours with a YouTube link may take a few seconds to start).
+        if (g_np_radio_ms && (g_last_station_hash == fm::kCustomHash || g_x_live)) {
+            const fm::NowPlaying cur = cur_engine().now_playing();
             if (!cur.text.empty()) {
                 g_np_title = np_cut(cur.title.empty() ? cur.text : cur.title);
                 g_np_artist = np_cut(cur.title.empty() ? std::string() : cur.artist);
                 g_np_card_ms = GetTickCount64();
                 g_np_radio_ms = 0;
-            } else if (GetTickCount64() - g_np_radio_ms > 6000) {
+            } else if (GetTickCount64() - g_np_radio_ms > (g_x_live ? 20000u : 6000u)) {
                 g_np_radio_ms = 0;
             }
         }
