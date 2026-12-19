@@ -59,7 +59,8 @@ void write_silence(const fs::path& path) {
 }
 struct Fixture {
     fm::RadioEngine engine;
-    explicit Fixture(const std::vector<std::wstring>& files) {
+    explicit Fixture(const std::vector<std::wstring>& files, const std::wstring& resume = {}) {
+        if (!resume.empty()) engine.set_resume(0, resume, 4.0);
         engine.start(silent, {{L"Local",""}, {L"Offline Spotify","",false,1},
                               {L"Offline playlist","fixture",true}}, files, false, 0, 0);
         engine.set_radio_clock(true);
@@ -87,6 +88,26 @@ struct Fixture {
     }
 };
 #define CHECK(expr) do { if (!(expr)) { std::cerr << " FAIL line " << __LINE__ << ": " #expr << '\n'; return false; } } while (0)
+bool resume_in_order(const std::vector<std::wstring>& files, bool remote) {
+    Fixture f(files, remote ? L"" : files[1]);
+    if (remote) {
+        f.engine.set_resume(2, L"plex-b", 4.0);
+        f.engine.set_tracks(2, {{"plex-a","A","",12}, {"plex-b","B","",12}, {"plex-c","C","",12}});
+        f.engine.prev_station();
+    }
+    CHECK(f.hear("B", 3.9));
+    f.engine.next_track(); CHECK(f.hear("C"));
+    f.engine.next_track(); CHECK(f.hear("A"));
+    f.engine.next_track(); CHECK(f.hear("B"));
+    return true;
+}
+bool unreadable_resume(std::vector<std::wstring> files) {
+    files.back() += L".missing";
+    Fixture f(files, files.back());
+    CHECK(f.hear("A"));
+    CHECK(f.engine.now_playing().pos_s < 3.0);
+    return true;
+}
 bool refresh(const std::vector<std::wstring>& files, bool ready) {
     Fixture f(files);
     CHECK(f.hear("A", 0.1));
@@ -209,6 +230,9 @@ int wmain(int argc, wchar_t** argv) {
     auto run = [&](const char* name, bool pass) {
         std::cout << ' ' << name << (pass ? ": PASS\n" : ": FAIL\n"); failures += !pass;
     };
+    run("resume in order, local", resume_in_order(files, false));
+    run("resume in order, server", resume_in_order(files, true));
+    run("unreadable last song on resume wraps to first", unreadable_resume(files));
     run("unrelated playlist ready", refresh(files, true));
     run("unrelated playlist empty", refresh(files, false));
     run("removed current", remove_current(files, added, 0));
