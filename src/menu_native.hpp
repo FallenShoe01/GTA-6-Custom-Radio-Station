@@ -50,7 +50,6 @@ private:
     Page page=Page::root;
     bool youtube=false;
     bool station_list=false;   // the Stations page (read-only list of your stations)
-    bool group_pick=false;     // a station's page shows the group choices (No group / each group / New group...)
     Library& lib_now(){return station_list?stations:youtube?links:files;}
     std::string return_id,focus_id;
     unsigned roots=0;

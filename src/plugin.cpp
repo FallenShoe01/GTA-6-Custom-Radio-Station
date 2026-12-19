@@ -1682,10 +1682,12 @@ struct ExtraStation {
     // (position = 1, 2, ...; 0 = after those, by number).
     bool on_wheel = true;
     int position = 0;
-    // Groups (station.ini group = <name>): stations with the same group are one station on the wheel, named after the
-    // group, and the source button switches between them. The group takes its number, folder (logo, settings) from its
-    // first station; members holds every station in it (empty = not a group).
+    // Groups: a folder in stations\ with a group.ini in it is one station on the wheel (its name, logo.png, number and
+    // settings are the group folder's, in group.ini), and each of its subfolders is a station in it; the source button
+    // switches between them. group: for a station in a group, its group folder (lower case) while the stations are
+    // found; members: a group's stations (empty = not a group).
     std::string group;
+    bool is_group = false;
     struct Member {
         std::string name;
         std::wstring dir;
@@ -1693,6 +1695,7 @@ struct ExtraStation {
         std::vector<std::wstring> files;
         bool streaming = false;
         int custom_index = -1;
+        std::wstring logo;   // its own logo (shown on the plugin's card while it plays, when the song has no picture)
     };
     std::vector<Member> members;
     std::string rename_to;   // the folder gets this name at the next game start (station.ini rename_folder = 1)
@@ -1871,6 +1874,13 @@ std::wstring station_folder_for(const std::wstring& root, const std::string& nam
     return dir;
 }
 
+// A station folder's settings file: group.ini for a group folder, else station.ini.
+std::wstring ini_of(const std::wstring& dir)
+{
+    const std::wstring g = dir + L"\\group.ini";
+    return GetFileAttributesW(g.c_str()) != INVALID_FILE_ATTRIBUTES ? g : dir + L"\\station.ini";
+}
+
 // The stations of your own (switch on): one per folder in <dir>\stations, and one per source turned on for Custom
 // (`autos`: Spotify, Apple Music, TIDAL, each YouTube or stream link). A source's station keeps its folder (made the
 // first time, station.ini auto = 1 and its source), found again by its source; such a folder stays hidden while its
@@ -1882,20 +1892,25 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
     CreateDirectoryW(root.c_str(), nullptr);
     rename_station_folders(root);
     std::vector<ExtraStation> found;
-    auto read_folder = [&](const std::wstring& n) {
+    std::vector<std::wstring> group_dirs;   // the group folders (names below stations\)
+    auto lower_key = [](const std::wstring& n) { std::string k; for (char c : narrow(n)) k += (c >= 'A' && c <= 'Z') ? char(c + 32) : c; return k; };
+    auto read_folder = [&](const std::wstring& n) {   // n: below stations\ ("Rock\\Classic" for a station in a group)
         ExtraStation s;
         s.dir = root + L"\\" + n;
+        const size_t cut = n.find_last_of(L'\\');
+        const std::wstring leaf = cut == std::wstring::npos ? n : n.substr(cut + 1);
         const std::wstring ini = s.dir + L"\\station.ini";
         wchar_t buf[256] = {};
-        GetPrivateProfileStringW(L"station", L"name", n.c_str(), buf, 256, ini.c_str());
+        GetPrivateProfileStringW(L"station", L"name", leaf.c_str(), buf, 256, ini.c_str());
         s.name = narrow(buf);
-        if (s.name.empty()) s.name = narrow(n);
+        if (s.name.empty()) s.name = narrow(leaf);
         s.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
         s.is_auto = GetPrivateProfileIntW(L"station", L"auto", 0, ini.c_str()) != 0;
         s.shuffle = (int)GetPrivateProfileIntW(L"station", L"shuffle", -1, ini.c_str());
         if (s.shuffle > 1) s.shuffle = 1;
         s.volume = (int)GetPrivateProfileIntW(L"station", L"volume", -1, ini.c_str());
-        if (GetPrivateProfileIntW(L"station", L"rename_folder", 0, ini.c_str()) && widen(s.name) != n) s.rename_to = s.name;
+        if (cut == std::wstring::npos && GetPrivateProfileIntW(L"station", L"rename_folder", 0, ini.c_str()) && widen(s.name) != leaf)
+            s.rename_to = s.name;
         if (s.volume > 100) s.volume = 100;
         {
             wchar_t g[128] = {};
@@ -1906,11 +1921,6 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         }
         s.on_wheel = GetPrivateProfileIntW(L"station", L"on_wheel", 1, ini.c_str()) != 0;
         s.position = (int)GetPrivateProfileIntW(L"station", L"position", 0, ini.c_str());
-        {
-            wchar_t gr[256] = {};
-            GetPrivateProfileStringW(L"station", L"group", L"", gr, 256, ini.c_str());
-            s.group = trim(narrow(gr));
-        }
         if (s.position < 0 || s.position > 999) s.position = 0;
         wchar_t src[1024] = {}, link[1024] = {};
         GetPrivateProfileStringW(L"station", L"source", L"", src, 1024, ini.c_str());
@@ -1926,7 +1936,23 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         do {
             const std::wstring n = fd.cFileName;
             if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n == L"." || n == L"..") continue;
-            found.push_back(read_folder(n));
+            if (GetFileAttributesW((root + L"\\" + n + L"\\group.ini").c_str()) == INVALID_FILE_ATTRIBUTES) {
+                found.push_back(read_folder(n));
+                continue;
+            }
+            // A group folder: each subfolder is a station in it.
+            group_dirs.push_back(n);
+            WIN32_FIND_DATAW gd;
+            HANDLE gh = FindFirstFileW((root + L"\\" + n + L"\\*").c_str(), &gd);
+            if (gh == INVALID_HANDLE_VALUE) continue;
+            do {
+                const std::wstring m = gd.cFileName;
+                if (!(gd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || m == L"." || m == L"..") continue;
+                ExtraStation s = read_folder(n + L"\\" + m);
+                s.group = lower_key(n);
+                found.push_back(std::move(s));
+            } while (FindNextFileW(gh, &gd));
+            FindClose(gh);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
@@ -1969,6 +1995,36 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         WritePrivateProfileStringW(L"station", L"id", std::to_wstring(id).c_str(), (s.dir + L"\\station.ini").c_str());
         logf("stations: %s gets the permanent id %d (written to its station.ini)", narrow(s.dir).c_str(), id);
     }
+    // The groups: one station each, with a number of its own (in group.ini) and its settings there.
+    for (const std::wstring& n : group_dirs) {
+        ExtraStation g;
+        g.is_group = true;
+        g.dir = root + L"\\" + n;
+        g.group = lower_key(n);
+        const std::wstring ini = g.dir + L"\\group.ini";
+        wchar_t buf[256] = {};
+        GetPrivateProfileStringW(L"station", L"name", n.c_str(), buf, 256, ini.c_str());
+        g.name = trim(narrow(buf));
+        if (g.name.empty()) g.name = narrow(n);
+        g.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
+        if (g.id < 2 || g.id > 9999 || used.count(g.id)) {
+            int id = 2;
+            while (used.count(id)) ++id;
+            g.id = id;
+            WritePrivateProfileStringW(L"station", L"id", std::to_wstring(id).c_str(), ini.c_str());
+            logf("stations: group %s gets the permanent id %d (written to its group.ini)", narrow(n).c_str(), id);
+        }
+        used.insert(g.id);
+        g.shuffle = std::min(1, (int)GetPrivateProfileIntW(L"station", L"shuffle", -1, ini.c_str()));
+        g.volume = std::min(100, (int)GetPrivateProfileIntW(L"station", L"volume", -1, ini.c_str()));
+        wchar_t wg[128] = {};
+        GetPrivateProfileStringW(L"station", L"world_genre", L"", wg, 128, ini.c_str());
+        g.world_genre = trim(narrow(wg));
+        g.world_share = std::min(100, (int)GetPrivateProfileIntW(L"station", L"world_share", -1, ini.c_str()));
+        g.on_wheel = GetPrivateProfileIntW(L"station", L"on_wheel", 1, ini.c_str()) != 0;
+        g.position = std::clamp((int)GetPrivateProfileIntW(L"station", L"position", 0, ini.c_str()), 0, 999);
+        found.push_back(std::move(g));
+    }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
     // Hidden by its station.ini (on_wheel = 0): kept, and listed on the Stations page.
     g_hidden.clear();
@@ -1978,31 +2034,32 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         logf("stations: \"%s\" is hidden (on_wheel = 0 in its station.ini)", s.name.c_str());
         return true;
     }), found.end());
-    // Groups: the stations with the same group = (case ignored) become one, where the first of them (by number) is.
+    // Groups: the stations in a group folder go into the group's station (in their number order).
     {
         std::vector<ExtraStation> merged;
-        std::map<std::string, size_t> at;   // group (lower case) -> its place in merged
+        std::map<std::string, size_t> at;   // group folder (lower case) -> the group's place in merged
+        for (ExtraStation& s : found)
+            if (s.is_group) { at[s.group] = merged.size(); merged.push_back(std::move(s)); }
         for (ExtraStation& s : found) {
+            if (s.is_group) continue;
             if (s.group.empty()) { merged.push_back(std::move(s)); continue; }
-            std::string key;
-            for (char c : s.group) key += (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
-            ExtraStation::Member m{s.name, s.dir, s.src, {}, s.streaming, s.custom_index};
-            const auto it = at.find(key);
-            if (it == at.end()) {
-                at[key] = merged.size();
-                ExtraStation g = std::move(s);
-                g.name = g.group;
-                g.members.push_back(std::move(m));
-                g.src = {};
-                g.custom_index = -1;
-                g.is_auto = false;
-                g.source.clear();
-                g.link.clear();
-                merged.push_back(std::move(g));
-            } else {
-                merged[it->second].members.push_back(std::move(m));
-            }
+            const auto it = at.find(s.group);
+            if (it == at.end()) continue;
+            std::wstring logo;
+            for (const wchar_t* f : {L"logo.png", L"logo.jpg", L"logo.jpeg", L"logo.bmp"})
+                if (GetFileAttributesW((s.dir + L"\\" + f).c_str()) != INVALID_FILE_ATTRIBUTES) { logo = s.dir + L"\\" + f; break; }
+            merged[it->second].members.push_back({s.name, s.dir, s.src, {}, s.streaming, s.custom_index, logo});
         }
+        // A group hidden in its group.ini (on_wheel = 0), or with no stations in it: not on the wheel.
+        merged.erase(std::remove_if(merged.begin(), merged.end(), [](const ExtraStation& g) {
+            if (!g.is_group) return false;
+            if (g.members.empty()) { logf("stations: group folder %s has no station folders in it; not on the wheel", narrow(g.dir).c_str()); return true; }
+            if (g.on_wheel) return false;
+            g_hidden.emplace_back(g.name, g.dir);
+            logf("stations: group \"%s\" is hidden (on_wheel = 0 in its group.ini)", g.name.c_str());
+            return true;
+        }), merged.end());
+        std::sort(merged.begin(), merged.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
         for (ExtraStation& g : merged) {
             if (g.members.empty()) continue;
             g.streaming = true;
@@ -2092,8 +2149,21 @@ void collect_absent_stations(const std::wstring& dir)
         do {
             const std::wstring n = fd.cFileName;
             if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n == L"." || n == L"..") continue;
-            const int id = (int)GetPrivateProfileIntW(L"station", L"id", 0, (root + L"\\" + n + L"\\station.ini").c_str());
+            const int id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini_of(root + L"\\" + n).c_str());
             if (id >= 2 && id <= 9999) known.insert(id);
+            if (GetFileAttributesW((root + L"\\" + n + L"\\group.ini").c_str()) != INVALID_FILE_ATTRIBUTES) {   // the stations in a group
+                WIN32_FIND_DATAW gd;
+                HANDLE gh = FindFirstFileW((root + L"\\" + n + L"\\*").c_str(), &gd);
+                if (gh != INVALID_HANDLE_VALUE) {
+                    do {
+                        const std::wstring m = gd.cFileName;
+                        if (!(gd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || m == L"." || m == L"..") continue;
+                        const int mid = (int)GetPrivateProfileIntW(L"station", L"id", 0, (root + L"\\" + n + L"\\" + m + L"\\station.ini").c_str());
+                        if (mid >= 2 && mid <= 9999) known.insert(mid);
+                    } while (FindNextFileW(gh, &gd));
+                    FindClose(gh);
+                }
+            }
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
@@ -2724,6 +2794,7 @@ void switch_group_source(bool next)
          narrow(e.station_name(i)).c_str());
     e.request_media();
     g_source_ms = GetTickCount64();
+    if (g_cfg.now_playing) { g_np_src_ms = g_source_ms; g_np_src_seq = e.now_playing_seq(); }   // the card: its song
 }
 
 void announce()
@@ -2756,9 +2827,9 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
                 const size_t c = m.dir.find_last_of(L"\\/");
                 what += "\n- " + m.name + " (stations\\" + narrow(c == std::wstring::npos ? m.dir : m.dir.substr(c + 1)) + ")";
             }
-            what += "\n\nThe source button switches between them. To change the group, edit group = in their station.ini, "
-                    "then restart the game.";
-            what += s.logo.empty() ? "\n\nLogo: Custom's (put a logo.png in the first station's folder)" : "\n\nLogo: the first station's";
+            what += "\n\nThe source button switches between them. To change the group, move station folders in or out of its "
+                    "folder (stations\\" + narrow(folder_name(s.dir)) + "), then restart the game.";
+            what += s.logo.empty() ? "\n\nLogo: Custom's (put a logo.png in the group's folder)" : "\n\nLogo: the group's own";
             out.emplace_back(what, s.name + " (group)");
             continue;
         }
@@ -2819,47 +2890,14 @@ static StationRef station_ref(int ix)
 // The wheel settings every station of yours has (also hidden ones and those with no room), read from its station.ini.
 static void station_wheel_settings(const StationRef& r, std::map<std::string, std::string>& m)
 {
-    const std::wstring ini = r.dir + L"\\station.ini";
+    const std::wstring ini = ini_of(r.dir);
     m["kind"] = std::to_string(r.kind);
     m["on_wheel"] = GetPrivateProfileIntW(L"station", L"on_wheel", 1, ini.c_str()) ? "1" : "0";
     m["position"] = std::to_string(std::clamp((int)GetPrivateProfileIntW(L"station", L"position", 0, ini.c_str()), 0, 999));
     m["positions"] = std::to_string(g_extras.size() + g_hidden.size() + g_left_out.size());
     m["place"] = r.kind == 1 ? std::to_string(r.x + 1) : "0";
-    // Groups: this station's group (not for a group itself) and every group name in use, one per line.
     const bool is_group = r.kind == 1 && !g_extras[r.x].members.empty();
     m["is_group"] = is_group ? "1" : "0";
-    if (!is_group) {
-        wchar_t gr[256] = {};
-        GetPrivateProfileStringW(L"station", L"group", L"", gr, 256, ini.c_str());
-        m["group"] = trim(narrow(gr));
-    } else {
-        std::string mem;
-        for (const auto& x : g_extras[r.x].members) mem += (mem.empty() ? "" : "\n") + x.name;
-        m["members"] = mem;
-    }
-    {
-        std::vector<std::wstring> dirs;
-        for (const auto& s : g_extras) {
-            if (s.members.empty()) dirs.push_back(s.dir);
-            for (const auto& x : s.members) dirs.push_back(x.dir);
-        }
-        for (const auto& h : g_hidden) dirs.push_back(h.second);
-        for (const auto& l : g_left_out) dirs.push_back(l.second);
-        std::vector<std::string> names;
-        for (const auto& d : dirs) {
-            wchar_t gr[256] = {};
-            GetPrivateProfileStringW(L"station", L"group", L"", gr, 256, (d + L"\\station.ini").c_str());
-            const std::string g = trim(narrow(gr));
-            if (g.empty()) continue;
-            bool seen = false;
-            for (const auto& n : names) if (same_name(n, g)) seen = true;
-            if (!seen) names.push_back(g);
-        }
-        std::sort(names.begin(), names.end());
-        std::string all;
-        for (const auto& n : names) all += (all.empty() ? "" : "\n") + n;
-        m["groups"] = all;
-    }
     // Its place in the world: its own genre ("" = Custom's) and chance (-1 = shared), and the general genre.
     {
         wchar_t g[128] = {};
@@ -2892,36 +2930,8 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
 {
     const StationRef r = station_ref(ix);
     if (r.kind == 0) return "This station is gone. Reopen the list.";
-    if (key == "group" || key == "leave") {   // group membership: saved now, used at the next game start
-        if (key == "leave") {
-            if (r.kind != 1 || g_extras[r.x].members.empty()) return "Not a group.";
-            const int k = atoi(value.c_str());
-            const auto& mem = g_extras[r.x].members;
-            if (k < 0 || k >= (int)mem.size()) return "This station is gone. Reopen the list.";
-            if (!WritePrivateProfileStringW(L"station", L"group", nullptr, (mem[k].dir + L"\\station.ini").c_str())) return "Could not save.";
-            logf("stations: %s leaves the group %s (from the next game start)", mem[k].name.c_str(), r.name.c_str());
-            return "Saved. " + mem[k].name + " becomes a station of its own the next time the game starts.";
-        }
-        if (r.kind == 1 && !g_extras[r.x].members.empty()) return "This is a group.";
-        const size_t a = value.find_first_not_of(" \t"), b = value.find_last_not_of(" \t");
-        const std::string g = a == std::string::npos ? std::string() : value.substr(a, b - a + 1);
-        if (!g.empty()) {
-            if (const std::string problem = station_name_problem(g); !problem.empty()) return problem;
-            if (same_name(g, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name)) return "Custom is already called " + g + ". Choose another name.";
-        }
-        {
-            wchar_t had[256] = {};
-            GetPrivateProfileStringW(L"station", L"group", L"", had, 256, (r.dir + L"\\station.ini").c_str());
-            if (same_name(trim(narrow(had)), g)) return "";   // no change (the choice passed over it)
-        }
-        if (!WritePrivateProfileStringW(L"station", L"group", g.empty() ? nullptr : widen(g).c_str(), (r.dir + L"\\station.ini").c_str()))
-            return "Could not save.";
-        logf("stations: %s: group %s (from the next game start)", r.name.c_str(), g.empty() ? "(none)" : g.c_str());
-        return g.empty() ? "Saved. It becomes a station of its own the next time the game starts."
-                         : "Saved. It joins the group " + g + " the next time the game starts.";
-    }
     if (key == "world_genre" || key == "world_share") {   // its place in the world: saved, and used at once
-        const std::wstring ini = r.dir + L"\\station.ini";
+        const std::wstring ini = ini_of(r.dir);
         if (key == "world_genre") {
             if (!WritePrivateProfileStringW(L"station", L"world_genre", value.empty() ? nullptr : widen(value).c_str(), ini.c_str())) return "Could not save.";
             if (r.kind == 1) g_extras[r.x].world_genre = value;
@@ -2935,13 +2945,10 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
         return r.kind == 1 ? "" : "Saved. Used when the station is on the radio wheel.";
     }
     if (key == "on_wheel" || key == "position") {   // wheel settings: saved now, used at the next game start
-        const std::wstring ini = r.dir + L"\\station.ini";
+        const std::wstring ini = ini_of(r.dir);
         if (key == "on_wheel") {
             const bool on = value == "1";
             if (!WritePrivateProfileStringW(L"station", L"on_wheel", on ? nullptr : L"0", ini.c_str())) return "Could not save.";
-            if (r.kind == 1)   // a group: every station in it
-                for (const auto& m : g_extras[r.x].members)
-                    WritePrivateProfileStringW(L"station", L"on_wheel", on ? nullptr : L"0", (m.dir + L"\\station.ini").c_str());
             logf("stations: %s: %s the wheel from the next game start", r.name.c_str(), on ? "back on" : "off");
             const bool now_on = r.kind != 2;
             if (on == now_on) return on ? "On the radio wheel." : "Off the radio wheel.";
@@ -2956,7 +2963,7 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
     if (r.kind != 1) return "This station is not on the radio wheel now.";
     const int i = r.x;
     ExtraStation& s = g_extras[i];
-    const std::wstring ini = s.dir + L"\\station.ini";
+    const std::wstring ini = ini_of(s.dir);
     if (key == "name") {
         const size_t a = value.find_first_not_of(" \t"), b = value.find_last_not_of(" \t");
         const std::string name = a == std::string::npos ? std::string() : value.substr(a, b - a + 1);
@@ -2973,13 +2980,10 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
             if (same_name(name, lo.first)) return "Another station is already called " + lo.first + ". Choose another name.";
         for (const auto& hd : g_hidden)
             if (same_name(name, hd.first)) return "Another station is already called " + hd.first + ". Choose another name.";
-        if (!s.members.empty()) {   // a group: its name is the group = of each station in it
-            for (const auto& m : s.members)
-                if (!WritePrivateProfileStringW(L"station", L"group", widen(name).c_str(), (m.dir + L"\\station.ini").c_str()))
-                    return "Could not save the name.";
+        if (s.is_group) {   // a group: its name in group.ini (its folder keeps its name)
+            if (!WritePrivateProfileStringW(L"station", L"name", widen(name).c_str(), ini.c_str())) return "Could not save the name.";
             logf("stations: group \"%s\" renamed \"%s\"", s.name.c_str(), name.c_str());
             s.name = name;
-            s.group = name;
             fm::text_hook_rename_station(s.hash, name);
             return "Saved. Reopen the radio wheel to see the new name.";
         }
@@ -3855,8 +3859,8 @@ void VISE_CALL on_tick(void*, double dt)
         // Custom's music source was just switched: the new source's song, once it has one (a YouTube song
         // may take a few seconds to start).
         if (g_np_src_ms) {
-            const unsigned seq = g_engine.now_playing_seq();
-            const fm::NowPlaying cur = g_engine.now_playing();
+            const unsigned seq = cur_engine().now_playing_seq();   // Custom's, or a group of yours (its source switched)
+            const fm::NowPlaying cur = cur_engine().now_playing();
             if (seq != g_np_src_seq && !cur.text.empty()) {
                 g_np_title = np_cut(cur.title.empty() ? cur.text : cur.title);
                 g_np_artist = np_cut(cur.title.empty() ? std::string() : cur.artist);
@@ -3879,14 +3883,25 @@ void VISE_CALL on_tick(void*, double dt)
         o.np_y = g_cfg.now_playing_y;
         // Cover art: the song's picture for the "Now playing" card (a cover picture next to the file, the
         // file's own cover art, or the streaming app's picture). Loaded once per song by the worker.
-        if (g_cfg.cover_art && g_custom_live && !np.title.empty()) {
+        if (g_cfg.cover_art && (g_custom_live || g_x_live) && !np.title.empty()) {
             std::wstring file = np.file;
             std::string key;
+            // One of your stations: its logo for a song without a picture (in a group, the logo of the station playing).
+            std::wstring fallback;
+            if (g_x_live && g_cur_x >= 0 && g_cur_x < (int)g_extras.size()) {
+                const ExtraStation& xs = g_extras[g_cur_x];
+                if (!xs.members.empty() && g_xeng[g_cur_x]) {
+                    const std::string src = narrow(g_xeng[g_cur_x]->station_name(g_xeng[g_cur_x]->station_index()));
+                    for (const auto& m : xs.members) if (m.name == src) fallback = m.logo;
+                }
+                if (fallback.empty()) fallback = xs.logo;
+            }
             if (!file.empty()) key = "f:" + narrow(file);
             else key = "m:" + np.title + '\x1f' + np.artist + '\x1f' +
                        (np.art ? std::to_string(reinterpret_cast<size_t>(np.art.get())) : "-");
             const std::string what = np.artist.empty() ? np.title : np.artist + " - " + np.title;
-            o.np_cover = g_cover.tick(key, file, np.art, what);
+            if (!fallback.empty()) key += "\x1f" + narrow(fallback);
+            o.np_cover = g_cover.tick(key, file, np.art, what, fallback);
         }
         // A card can start later in this tick than the wheel sample.
         // Track the real session even with Show Controls disabled, including

@@ -126,6 +126,52 @@ Choose what to add to Custom:
 
 Formats the mod can't play, such as Opus, are converted to MP3 by the server, which needs FFmpeg for that. **Gonic** only converts for apps you've set up: in its web page, add an MP3 transcoding profile for the client `GTA6CustomRadio`.
 
+## Stations of your own
+
+With game audio on, set `separate_stations=1` in `radio.ini` (or turn on **Separate stations**) and restart the game. Custom then plays your `music` folder, and every other source gets a station of its own on the radio wheel:
+
+- **A folder in `stations`** is a station. Put songs and a square `logo.png` in it.
+- **Spotify, Apple Music, TIDAL, each YouTube link and each Plex or Subsonic playlist** you turned on become stations too. The mod makes a small folder for each one in `stations`, to keep its number, logo and settings.
+
+Turn `separate_stations` off again and everything goes back into Custom. The folders and their settings are kept.
+
+The wheel has room for 41 stations of your own. Stations past that are listed on the **Stations** page with "not on the wheel".
+
+### Station settings
+
+Open **Stations** in the Custom Radio settings and select a station:
+
+| Setting | What it does |
+|---|---|
+| Name | The name shown on the wheel. |
+| Shuffle, Volume | The station's own; the volume keys change it while it plays. |
+| On the radio wheel | Off keeps the station, its music and settings, but leaves it off the wheel. |
+| Position | Its place among your stations. 1 = right after Custom. |
+| World genre, World chance | Which cars and places can play it, and how often. **Custom Radio chance** is shared by Custom and the stations without a chance of their own. |
+
+Changes are saved in the station's `station.ini`. On the wheel, hiding and position apply the next time the game starts. Everything else applies at once.
+
+### Groups
+
+Many stations make a crowded wheel. A group puts several stations in one place on the wheel, and the **source button** switches between them, as it does on Custom.
+
+Make a folder in `stations` with an empty file called `group.ini` in it, then move station folders into it:
+
+```
+stations\
+  Rock\
+    group.ini       makes this folder a group
+    logo.png        the group's logo on the wheel
+    Classic\        a station: songs and its own logo.png
+    Metal\
+    Spotify\        a source's station, moved in
+  Lo-fi\            a station of its own, as before
+```
+
+Restart the game: the wheel shows **Rock** with the group's logo. Its name, number and settings are kept in `group.ini`; rename it on the **Stations** page. Each station inside keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
+
+To take a station out of a group, move its folder back to `stations` and restart.
+
 ## Controls
 
 These are the defaults for a fresh install (`controls_preset=custom`). Updates keep your existing bindings. The wheel shows your assigned shortcuts. A dash means unassigned. The Custom on/off shortcut and controller shortcuts for when the wheel is closed start unassigned.
