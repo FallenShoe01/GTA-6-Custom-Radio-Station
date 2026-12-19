@@ -78,6 +78,14 @@ SoundCloud links work like YouTube links: add them the same way (**Sources → Y
 - SoundCloud Go+ tracks may only play a 30-second preview, and some tracks are blocked in some countries. Private links with a secret token aren't supported.
 - Check [SoundCloud's terms](https://soundcloud.com/terms-of-use) before using this feature.
 
+### Live radio
+
+Put HTTP(S) AAC or HLS (`.m3u8`) URLs in `plugins\gta6-custom-radio\streams.txt`, one per line.
+Prefix a URL with `Name=` to name the source. Restart the game after editing, then choose Custom
+and switch sources with Page Down or the source button. Live streams cannot be sought or repeated.
+The existing YouTube tools (yt-dlp, Deno and FFmpeg) must be installed; the mod downloads them
+on first use unless `youtube_auto_download=0`. Check `radio.log` if a stream fails.
+
 ### Spotify
 
 Start a song in Spotify, then select **Spotify** as your source on Custom. You sign in through Spotify, not the mod. The mod uses Windows media controls.

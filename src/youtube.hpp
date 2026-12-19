@@ -75,9 +75,10 @@ public:
     ~PcmProcess() { stop(); }
     // background: measuring, not playing; runs at the lowest priority so it never holds up the song
     // that plays.
-    bool start(const std::string& input, double start_seconds, bool is_page, bool background = false);
+    bool start(const std::string& input, double start_seconds, bool is_page, bool background = false, bool live = false);
     // False while a download is starting and there is no sound yet (read() would wait for it).
     bool ready();
+    bool ready_stream(size_t frames);
     // Throws away up to `frames` frames that have already arrived, without waiting (counts them off).
     // False when the sound has ended.
     bool discard(uint64_t& frames);

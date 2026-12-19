@@ -970,6 +970,43 @@ std::vector<fm::Station> load_youtube(const std::wstring& path, bool* loaded = n
     return out;
 }
 
+const char kDefaultStreams[] =
+    "# Live radio streams: one Name=https://... URL per line.\n"
+    "# AAC and HLS (m3u8) are supported. Restart the game after editing.\n";
+
+std::vector<fm::Station> load_streams(const std::wstring& path)
+{
+    std::vector<fm::Station> out;
+    std::string text;
+    if (!read_text(path, text)) {
+        logf("custom-radio: could not read streams.txt");
+        return out;
+    }
+    std::unordered_set<std::string> seen;
+    unsigned line_number = 0;
+    for_each_line(text, [&](const std::string& raw) {
+        ++line_number;
+        const std::string line = trim(raw);
+        if (line.empty() || line[0] == '#' || line[0] == ';') return;
+        const std::string url = fm::menu::stream_url(line);
+        if (url.empty()) {
+            logf("custom-radio: invalid stream URL on streams.txt line %u", line_number);
+            return;
+        }
+        if (!seen.insert(url).second) return;
+        const size_t h = line.find("http");
+        std::string name = h ? trim(line.substr(0, h)) : std::string();
+        if (!name.empty() && name.back() == '=') name = trim(name.substr(0, name.size() - 1));
+        if (name.empty()) name = "Live Radio " + std::to_string(out.size() + 1);
+        fm::Station s;
+        s.name = widen(name);
+        s.url = url;
+        s.live_ffmpeg = true;
+        out.push_back(std::move(s));
+    });
+    return out;
+}
+
 const char kDefaultPlex[] =
     "# GTA6 Custom Radio - Plex Media Server\n"
     "#\n"
@@ -3533,6 +3570,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         yt_urls.push_back(s.url);
         stations.push_back(std::move(s));
     }
+    write_text_if_missing(dir + L"\\streams.txt", kDefaultStreams);
+    bool has_live_streams = false;
+    for (auto& s : load_streams(dir + L"\\streams.txt")) {
+        if (stations.size() >= startup_source_limit) {
+            logf("custom-radio: source limit reached; remaining live streams were not added");
+            break;
+        }
+        has_live_streams = true;
+        stations.push_back(std::move(s));
+    }
     // Plex: a source for each playlist named in plex.txt (and "library"); "*" adds the server's playlists
     // once they're read.
     write_text_if_missing(dir + L"\\plex.txt", kDefaultPlex);
@@ -3626,7 +3673,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         }else if(s.url.starts_with("subsonic:")){
             const auto key=s.url.substr(9);
             source_ids[i]=key.starts_with("name:")?subsonic_scope+source_key("",key):subsonic_id(key);
-        }else source_ids[i]=youtube_id(s.url);
+        }else if(s.live_ffmpeg)source_ids[i]=source_key("stream:",s.url);
+        else source_ids[i]=youtube_id(s.url);
     }
     const int start=initial_source(stations,plex.on() || subsonic.on());
     if(pending_source.empty() && g_saved_id.empty() && !g_saved_source.empty() &&
@@ -3668,7 +3716,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         fm::spotcap_set_apple_boost_db(g_cfg.apple_music_boost);
         fm::game_feed_set_boost_db(g_cfg.music_boost);
     }
-    if (!yt_urls.empty()) {
+    if (!yt_urls.empty() || has_live_streams) {
         fm::yt_start(&logf, yt_config(), yt_urls, [yt_station](int i, std::vector<fm::YtTrack> t) {
             if (i >= 0 && i < (int)yt_station.size()) g_engine.set_tracks(yt_station[i], std::move(t));
         });
