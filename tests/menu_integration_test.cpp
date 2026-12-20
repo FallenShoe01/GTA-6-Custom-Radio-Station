@@ -618,7 +618,46 @@ int wmain(int argc, wchar_t **argv) {
         REQUIRE(saved.at("volume")=="55" && saved.at("shuffle")=="0" && saved.at("name")=="Uno" && saved.at("id")=="3");
         REQUIRE(fm::menu::values(get(dir/"group.ini")).at("volume")=="40");
         REQUIRE(menu_station_set(1,"on_wheel","0").find("group")!=std::string::npos);
+        REQUIRE(menu_station_get(1).at("group_at")=="Group" && menu_station_get(1).at("group_to").empty());
         g_extras.clear();
+    }
+    {   // Groups from the menu: a new group's folder, a station's move asked for, and the move at the next start.
+        const auto st=root/"stations";
+        REQUIRE(menu_group_new("Rock").starts_with("Made") && fs::exists(st/"Rock"/"group.ini"));
+        REQUIRE(menu_group_new("Rock").find("already")!=std::string::npos && menu_group_new("a/b").find("Group names can't contain")!=std::string::npos);
+        REQUIRE(menu_group_new(" ").find("Enter a group name")!=std::string::npos);
+        const auto groups=menu_groups();
+        REQUIRE(std::count_if(groups.begin(),groups.end(),[](auto& g){return g.first=="Rock" && g.second=="Rock";})==1);
+        fs::create_directories(st/"Solo");
+        put(st/"Solo"/"station.ini","[station]\r\nid=11\r\n");
+        ExtraStation solo;
+        solo.name="Solo";solo.dir=(st/"Solo").wstring();
+        g_extras.push_back(solo);
+        REQUIRE(menu_station_get(0).at("group_to").empty());
+        REQUIRE(menu_station_set(0,"group","Rock").find("moves to the group Rock")!=std::string::npos);
+        REQUIRE(fm::menu::values(get(st/"Solo"/"station.ini")).at("move_to_group")=="Rock" && menu_station_get(0).at("group_to")=="Rock");
+        REQUIRE(menu_station_set(0,"group","").starts_with("No change") && !fm::menu::values(get(st/"Solo"/"station.ini")).count("move_to_group"));
+        REQUIRE(menu_station_set(0,"group","Gone").find("gone")!=std::string::npos);
+        menu_station_set(0,"group","Rock");
+        g_extras.clear();
+        // At the next start: in, then out again.
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Rock"/"Solo"/"station.ini") && !fs::exists(st/"Solo"));
+        REQUIRE(!fm::menu::values(get(st/"Rock"/"Solo"/"station.ini")).count("move_to_group"));
+        WritePrivateProfileStringW(L"station",L"move_to_group",L"-",(st/"Rock"/"Solo"/"station.ini").wstring().c_str());
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Solo"/"station.ini") && !fs::exists(st/"Rock"/"Solo"));
+        // Into a group that is gone, or onto a folder with the same name: it stays, and says why.
+        g_rename_notes.clear();
+        WritePrivateProfileStringW(L"station",L"move_to_group",L"Gone",(st/"Solo"/"station.ini").wstring().c_str());
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Solo") && g_rename_notes.size()==1 && !fm::menu::values(get(st/"Solo"/"station.ini")).count("move_to_group"));
+        fs::create_directories(st/"Rock"/"Solo");
+        WritePrivateProfileStringW(L"station",L"move_to_group",L"Rock",(st/"Solo"/"station.ini").wstring().c_str());
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Solo"/"station.ini") && g_rename_notes.size()==2 && fm::menu::values(get(st/"Solo"/"station.ini")).count("move_to_group"));
+        g_rename_notes.clear();
+        fs::remove_all(st/"Solo");fs::remove_all(st/"Rock");
     }
     {   // The Stations tab says when the switch waits for a restart, and no longer once it is put back.
         const bool wheel=g_cfg.wheel_mode,sound=g_cfg.game_sound;

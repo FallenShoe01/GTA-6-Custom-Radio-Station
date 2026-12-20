@@ -33,6 +33,9 @@ struct Actions {
     // has_engine; empty = none to change. Setting one returns the message to show.
     std::function<std::map<std::string, std::string>(int)> station_get;
     std::function<std::string(int, const std::string &, const std::string &)> station_set;
+    // Groups: the group folders in stations\ (folder, name), and making a new one by its name (returns the message).
+    std::function<std::vector<std::pair<std::string, std::string>>()> groups;
+    std::function<std::string(const std::string &)> group_new;
     std::function<std::string(const std::string &)> remove, link_status, retry;
     std::function<AudioPath()> audio;
     std::function<bool()> spotify_capture_failed, apple_capture_failed, xbox_prompts;

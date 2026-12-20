@@ -335,6 +335,8 @@ void setup_radio_menu() {
     a.station_open=[](int ix) {return menu_station_open(ix);};
     a.station_get=[](int ix) {return menu_station_get(ix);};
     a.station_set=[](int ix,const std::string &k,const std::string &v) {return menu_station_set(ix,k,v);};
+    a.groups=[] {return menu_groups();};
+    a.group_new=[](const std::string &name) {return menu_group_new(name);};
     a.stations_folder=[]() -> std::string {
         const auto folder=g_dir+L"\\stations";
         CreateDirectoryW(folder.c_str(),nullptr);

@@ -124,6 +124,9 @@ std::string control_name(const Field& f){
 // Renaming a station of your own: edited like Station name, saved to the station's station.ini.
 Field station_rename_field{"@station_name","Station name","Music sources","","text","",0,0,false,Tier::regular,
                            "Change the name shown on the radio wheel."};
+// A new group, made from the Advanced tab: its name is also its folder's.
+Field group_name_field{"@group_name","Group name","Music sources","","text","",0,0,false,Tier::regular,
+                       "Name the new group. Its folder in the stations folder gets the same name."};
 void NativePane::layout(){
     if(!pages[0].empty())return;
     for(const auto& p:settings_order){
@@ -228,11 +231,16 @@ void NativePane::refresh(){
                 add(t,"Groups","grp."+std::to_string(g),stations.items[g].second+" ("+std::to_string(members)+(members==1?" station)":" stations)"),
                     stations.items[g].first,NativeRow::action,0,1,true);
             }
+            add(t,"Groups","groups.new","New group...",
+                "Make a group: type its name, and its folder is made in the stations folder.\n\nThen put stations in it: on a "
+                "station's page (Stations tab), choose the group in Group, under After a restart. Restart the game to see it on the wheel.",
+                NativeRow::action,0,1,true);
             add(t,"Groups","groups.how","How to make a group",
                 "A group puts several stations in one place on the radio wheel. While it plays, the source button switches between them.\n\n"
-                "1. In the stations folder, make a folder for the group.\n2. Put an empty file called group.ini in it.\n"
-                "3. Move station folders into it, and a logo.png for the group if you like.\n4. Restart the game.\n\n"
-                "Select to open the stations folder. Each station keeps its own name, volume and shuffle, on the Stations tab.\n\n"
+                "From the menu: New group, then choose the group on each station's page (Group), and restart the game.\n\n"
+                "By hand: in the stations folder, make a folder for the group with an empty file called group.ini in it, move "
+                "station folders into it, and restart the game. A logo.png in the group's folder is its logo; without one it "
+                "uses its first station's.\n\nSelect to open the stations folder. Each station keeps its own name, volume and shuffle, on the Stations tab.\n\n"
                 "Needs Multiple stations on, in the Stations tab.",
                 NativeRow::action,0,1,true);
         }
@@ -636,7 +644,26 @@ void NativePane::station_rows(){
         add(current_tab,title,"st.shuffle","Shuffle",local?"Play this station's songs in random order.\n\nStarts with the next song."
             :"Only for stations that play the songs in their folder.",NativeRow::toggle,get("shuffle")=="1",1,local);
     }
-    if(kind==4){action(title,"st.open","Open folder",about);return;}
+    // Its group: which one it is in (or will be after the next start), chosen from the group folders.
+    auto group_row=[&](const std::string& section){
+        station_groups=menu.act.groups?menu.act.groups():std::vector<std::pair<std::string,std::string>>{};
+        const std::string to=get("group_to");
+        const std::string now=to.empty()?get("group_at"):to=="-"?std::string():to;
+        int cur=0;
+        for(int i=0;i<int(station_groups.size());++i)if(upper(station_groups[i].first)==upper(now))cur=i+1;
+        const bool any=!station_groups.empty();
+        add(current_tab,section,"st.group","Group: "+(cur?station_groups[cur-1].second:std::string("None")),
+            std::string("Put this station in a group, move it to another one, or take it out (None). A group is one place on the "
+                        "radio wheel; the source button switches between its stations.\n\n")+
+            (any?"Takes effect the next time the game starts: its folder moves then."
+                :"Make a group first: Advanced tab, Groups, New group."),
+            NativeRow::choice,cur,int(station_groups.size()),any);
+    };
+    if(kind==4){
+        group_row("After a restart");
+        action("More","st.open","Open folder",about);
+        return;
+    }
     const std::string wheel="Radio wheel - after a restart";
     add(current_tab,wheel,"st.on_wheel","Show on the radio wheel","Off takes it off the wheel but keeps its folder, music and settings.\n\nTakes effect the next time the game starts.",
         NativeRow::toggle,get("on_wheel")=="1",1,true);
@@ -649,6 +676,7 @@ void NativePane::station_rows(){
             NativeRow::slider,pos,positions,true);
     }
     if(group)return;
+    if(kind==1)group_row(wheel);
     action("More","st.world","World radios...","Choose which cars and places can play this station, and how often.");
     action("More","st.open","Open folder",about);
 }
@@ -742,6 +770,10 @@ void NativePane::library_event(const std::string& id,int value){
                 const std::string msg=a.station_set(lib.index,"world_share",std::to_string(std::max(0,value)-1));
                 if(!msg.empty())menu.message=msg;
             }
+            if(id=="st.group"){
+                const std::string to=value>0 && value<=int(station_groups.size())?station_groups[value-1].first:std::string();
+                menu.message=a.station_set(lib.index,"group",to);
+            }
             if(id=="st.position")menu.message=a.station_set(lib.index,"position",std::to_string(std::max(0,value)));
             if(id=="st.volume")a.station_set(lib.index,"volume",std::to_string(std::clamp((value+2)/5*5,0,100)));
         }
@@ -830,7 +862,7 @@ void NativePane::draft_rows(){
     const auto f=menu.spec;
     if(shortcut(*f)){binding_rows(*f);mark_input();return;}
     const std::string title=f->label;
-    if(f->key=="station_name" || f->key==station_rename_field.key){
+    if(f->key=="station_name" || f->key==station_rename_field.key || f->key==group_name_field.key){
         const auto& name=menu.draft;
         const auto detail="Type a new name, paste one, or pick characters with Character and Insert character.\n\nEnter: Save\nEsc: Cancel\nBackspace: Delete a character\n\nNew name: "+
             (name.empty()?std::string("(empty)"):name)+"\nCurrent: "+menu.original+"\nDefault: "+f->def;
@@ -901,6 +933,12 @@ void NativePane::draft_event(const std::string& id,int value){
     if(id=="clear"){menu.draft.clear();menu.capture=false;menu.replace_input=false;}
     if(id=="fine"){menu.fine=fine=value!=0;}
     if(id=="more" || id=="less")menu.adjust_number(id=="more"?1:-1);
+    if(id=="save" && f->key==group_name_field.key){
+        const auto msg=menu.act.group_new?menu.act.group_new(menu.draft):std::string("Settings unavailable.");
+        if(!msg.starts_with("Made")){menu.message=msg;return;}   // refused: fix it here
+        back();menu.message=msg;feedback="groups.new";
+        return;
+    }
     if(id=="save" && f->key==station_rename_field.key){
         const auto msg=menu.act.station_set?menu.act.station_set(stations.index,"name",menu.draft):std::string("Settings unavailable.");
         if(!msg.starts_with("Saved") && msg!="No changes."){menu.message=msg;return;}   // refused: fix it here
@@ -957,6 +995,14 @@ bool NativePane::apply(unsigned ix,int value,uint32_t token){
         cancel();return_id=id;station_list=true;from_advanced=true;
         load_library();stations.index=std::clamp(g,0,std::max(0,int(stations.items.size())-1));
         navigate(Page::item,"list");
+    }
+    else if(id=="groups.new"){   // type the new group's name
+        cancel();return_id=id;
+        group_name_field.def.clear();
+        menu.data[group_name_field.key].clear();
+        menu.start_edit(group_name_field,4);
+        menu.capture=false;
+        navigate(Page::value,"save");
     }
     else if(id=="groups.how"){
         if(menu.act.stations_folder)menu.message=menu.act.stations_folder();

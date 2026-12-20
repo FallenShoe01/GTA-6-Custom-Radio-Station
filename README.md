@@ -156,13 +156,15 @@ Changes are saved in the station's `station.ini`. On the wheel, hiding and posit
 
 Many stations make a crowded wheel. A group puts several stations in one place on the wheel, and the **source button** switches between them, as it does on Custom.
 
-Make a folder in `stations` with an empty file called `group.ini` in it, then move station folders into it:
+From the menu: **Advanced**, **Groups**, **New group...**, then on each station's page (**Stations** tab) choose the group in **Group**, and restart the game. The station folders move into the group's folder at the next start, before the radio loads them.
+
+Or by hand: make a folder in `stations` with an empty file called `group.ini` in it, then move station folders into it:
 
 ```
 stations\
   Rock\
     group.ini       makes this folder a group
-    logo.png        the group's logo on the wheel
+    logo.png        the group's logo on the wheel (without one: its first station's)
     Classic\        a station: songs and its own logo.png
     Metal\
     Spotify\        a source's station, moved in
