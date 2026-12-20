@@ -55,7 +55,7 @@ enum : LONG { kCmdNext = 1, kCmdPrev = 2, kCmdShuffleOn = 3, kCmdShuffleOff = 4,
               kCmdRepeatOn = 100 };   // kCmdRepeatOn + n: repeat the song n more times (0 = until stopped)
 std::deque<LONG> g_cmds;
 std::atomic<SpotifyPlayback> g_playback{};
-const char* const kName[4] = {"", "Spotify", "Apple Music", "TIDAL"};
+const char* const kName[5] = {"", "Spotify", "Apple Music", "TIDAL", "media app"};
 std::atomic<int> g_seek_ms{0};
 
 #define L(...) do { if (g_log) g_log(__VA_ARGS__); } while (0)
@@ -82,8 +82,14 @@ bool is_spotify_app(const std::wstring& aumid)
     return a.find(L"spotify") != std::wstring::npos || a.find(L"spotifast") != std::wstring::npos;
 }
 bool is_tidal_app(const std::wstring& aumid) { return lower(aumid).find(L"tidal") != std::wstring::npos; }   // com.squirrel.TIDAL.TIDAL
+// Any media app (#113): a player that isn't one of the three with a source of their own.
+bool is_other_app(const std::wstring& aumid)
+{
+    return !aumid.empty() && !is_spotify_app(aumid) && !is_tidal_app(aumid) && !apple_is_app(aumid);
+}
 bool is_app(int target, const std::wstring& aumid)
 {
+    if (target == 4) return is_other_app(aumid);
     return target == 1 ? is_spotify_app(aumid) : target == 3 ? is_tidal_app(aumid) : apple_is_app(aumid);
 }
 
@@ -111,6 +117,19 @@ std::vector<std::wstring> mixer_names(const std::wstring& aumid)
     if (a.find(L"brave") != std::wstring::npos) return {L"brave.exe"};
     if (a.find(L"vivaldi") != std::wstring::npos) return {L"vivaldi.exe"};
     return {L"chrome.exe"};
+}
+
+// Any media app (#113): the program whose sound is recorded and turned down, from what Windows calls the player:
+// a browser, or a desktop program whose name is "<something>.exe". Empty when it can't be told (a Store app):
+// that one plays directly, not through the game.
+std::wstring other_exe(const std::wstring& aumid)
+{
+    if (is_browser(aumid)) return mixer_names(aumid).front();
+    std::wstring a = lower(aumid);
+    const size_t slash = a.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) a = a.substr(slash + 1);
+    if (a.size() > 4 && a.compare(a.size() - 4, 4, L".exe") == 0 && a.find(L'!') == std::wstring::npos) return a;
+    return {};
 }
 
 // What the mod turned down, kept on disk until it is turned back up (#126). Only the controlling thread uses it.
@@ -264,6 +283,18 @@ std::shared_ptr<const std::vector<uint8_t>> read_thumbnail(GlobalSystemMediaTran
 GlobalSystemMediaTransportControlsSession pick(GlobalSystemMediaTransportControlsSessionManager const& mgr, int target, std::string_view player)
 {
     GlobalSystemMediaTransportControlsSession app{nullptr}, browser{nullptr}, any_browser{nullptr};
+    if (target == 4) {
+        // Any media app: the one playing; then the one Windows shows as current; then any.
+        GlobalSystemMediaTransportControlsSession first{nullptr};
+        for (auto const& s : mgr.GetSessions()) {
+            if (!is_other_app(std::wstring{s.SourceAppUserModelId()})) continue;
+            if (!first) first = s;
+            const auto pb = s.GetPlaybackInfo();
+            if (pb && pb.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) return s;
+        }
+        if (auto c = mgr.GetCurrentSession(); c && is_other_app(std::wstring{c.SourceAppUserModelId()})) return c;
+        return first;
+    }
     if (target < 1 || target > 3) return app;
     for (auto const& s : mgr.GetSessions()) {
         const std::wstring id{s.SourceAppUserModelId()};
@@ -607,11 +638,18 @@ void run()
             pause = {};
             mixer_deadline = 0;
             L("media: %s: using the player '%s'", kName[target], narrow(aumid).c_str());
+            if (target == 4) {
+                const std::wstring exe = other_exe(aumid);
+                if (exe.empty()) L("media: its sound can't be recorded (no program name, a Store app?); it plays directly");
+                else L("media: its sound is recorded from %s", narrow(exe).c_str());
+            }
             applied_vol = -1.f;
             last_play = -1;
         }
         cur = s;
-        const auto names = mixer_names(aumid);
+        const std::wstring media_exe = target == 4 ? other_exe(aumid) : std::wstring();
+        const auto names = target == 4 ? (media_exe.empty() ? std::vector<std::wstring>{} : std::vector<std::wstring>{media_exe})
+                                       : mixer_names(aumid);
 
         try {
             // Repeat: back to the start of the song (the Apple Music app moves by its own slider).
@@ -791,7 +829,8 @@ void run()
                 // The capturable desktop players: Spotify.exe, Apple Music, and TIDAL (its audio
                 // renders in the child TIDALPlayer.exe, inside the captured process tree).
                 g_state.desktop_app = (target == 1 && is_spotify_app(aumid)) || (target == 2 && apple_is_app(aumid)) ||
-                                      (target == 3 && is_tidal_app(aumid));
+                                      (target == 3 && is_tidal_app(aumid)) || (target == 4 && !media_exe.empty());
+                g_state.exe = media_exe;
                 g_state.playing = playing;
                 g_state.title = narrow(title);
                 g_state.artist = narrow(artist);
@@ -844,6 +883,7 @@ struct Shared {
     volatile ULONGLONG helper_ms;     // helper heartbeat
     LONG target;                      // which app the state belongs to
     LONG repeat;                      // the player repeats the song (issue #57)
+    wchar_t exe[64];                  // target 4: the program recorded
 };
 Shared* g_shm = nullptr;
 HANDLE g_map = nullptr;
@@ -911,6 +951,7 @@ bool start_helper()
                 st.playing = g_shm->playing != 0;
                 st.desktop_app = g_shm->desktop_app != 0;
                 st.target = g_shm->target;
+                st.exe.assign(g_shm->exe, wcsnlen(g_shm->exe, 63));
                 st.song_id = g_shm->song_id;
                 st.repeat = g_shm->repeat != 0;
                 st.pos_s = g_shm->pos_s;
@@ -949,12 +990,24 @@ void helper_log(const char* fmt, ...)
 
 } // namespace
 
+namespace { bool g_apps_on = false, g_media_app_on = false; }
 void spotify_set_available(bool spotify, bool apple, bool tidal)
 {
     {
         std::lock_guard<std::mutex> lk(g_service_mu);
-        g_available = spotify || apple || tidal;
-        g_capture = spotify || apple || tidal;   // all three are captured through the game (process loopback)
+        g_apps_on = spotify || apple || tidal;
+        g_available = g_apps_on || g_media_app_on;
+        g_capture = g_available;   // all of them are captured through the game (process loopback)
+    }
+    g_service_cv.notify_one();
+}
+void spotify_set_media_app(bool on)
+{
+    {
+        std::lock_guard<std::mutex> lk(g_service_mu);
+        g_media_app_on = on;
+        g_available = g_apps_on || g_media_app_on;
+        g_capture = g_available;
     }
     g_service_cv.notify_one();
 }
@@ -1126,6 +1179,8 @@ extern "C" __declspec(dllexport) void CALLBACK SpotifyHelperW(HWND, HINSTANCE, L
         g_shm->song_id = st.song_id;
         g_shm->repeat = st.repeat;
         g_shm->target = st.target;
+        wcsncpy(g_shm->exe, st.exe.c_str(), 63);
+        g_shm->exe[63] = 0;
         g_shm->pos_s = st.pos_s;
         g_shm->len_s = st.len_s;
         strncpy(g_shm->title, st.title.c_str(), 255);

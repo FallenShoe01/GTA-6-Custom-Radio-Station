@@ -1336,7 +1336,7 @@ void RadioEngine::worker()
             const bool audible = SpotifyPower::allow_play(follow, play, can_probe, capture_watch.failed());
             spotify_set_playback(audible, quiet || native_lease || (follow && audible)
                 ? kSpotifyQuietVolume : (follow ? 0.f : base * envelope));
-            const char* app = media == 2 ? "Apple Music" : media == 3 ? "TIDAL" : "Spotify";
+            const char* app = media == 2 ? "Apple Music" : media == 3 ? "TIDAL" : media == 4 ? "Media app" : "Spotify";
             if (sp.target != media) {
                 // The controller hasn't switched over yet: don't show the last app's song.
                 np_len_ = 0; np_pos_ = 0; seek_ms_ = 0;

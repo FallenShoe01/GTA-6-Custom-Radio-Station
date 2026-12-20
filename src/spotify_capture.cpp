@@ -36,8 +36,10 @@ LogFn g_log = nullptr;
 constexpr double kTargetRms = 0.16;   // a normal music level (about -16 dB)
 std::atomic<bool> g_run{false}, g_on{false};
 std::atomic<int> g_target{1};
-std::atomic<bool> g_ok[4]{{false}, {false}, {false}, {false}};
-std::atomic<bool> g_failed[4]{{false}, {false}, {false}, {false}};
+std::atomic<bool> g_ok[5]{{false}, {false}, {false}, {false}, {false}};
+std::atomic<bool> g_failed[5]{{false}, {false}, {false}, {false}, {false}};
+// Target 4 (any media app, #113): the program recorded, as the controller found it. Capture thread only.
+std::wstring g_media_exe;
 std::atomic<float> g_gain{1.0f};
 std::atomic<std::uint64_t> g_signal_ms{0};
 // Serializes route switches with the last push to the game. A late COM
@@ -48,15 +50,16 @@ std::atomic<float> g_boost{1.0f};         // Spotify extra loudness on top of au
 std::atomic<float> g_apple_boost{1.0f};   // Apple Music extra loudness on top of automatic level (1 = none)
 std::thread g_thread;
 
-// 1 = Spotify, 2 = Apple Music, 3 = TIDAL.
-int clamp_target(int t) { return t == 2 || t == 3 ? t : 1; }
-const char* target_tag(int t) { return t == 2 ? "apple" : t == 3 ? "tidal" : "spotify"; }
-const char* target_name(int t) { return t == 2 ? "Apple Music" : t == 3 ? "TIDAL" : "Spotify"; }
+// 1 = Spotify, 2 = Apple Music, 3 = TIDAL, 4 = any media app (#113).
+int clamp_target(int t) { return t >= 2 && t <= 4 ? t : 1; }
+const char* target_tag(int t) { return t == 2 ? "apple" : t == 3 ? "tidal" : t == 4 ? "media" : "spotify"; }
+const char* target_name(int t) { return t == 2 ? "Apple Music" : t == 3 ? "TIDAL" : t == 4 ? "the media app" : "Spotify"; }
 
 bool is_target_exe(int target, const wchar_t* exe)
 {
     if (!exe) return false;
     if (target == 2) return apple_is_capture_exe(exe);
+    if (target == 4) return !g_media_exe.empty() && !_wcsicmp(exe, g_media_exe.c_str());
     // TIDAL.exe is the app; its sound plays in the child TIDALPlayer.exe (inside the same tree).
     if (target == 3) return !_wcsicmp(exe, L"TIDAL.exe") || !_wcsicmp(exe, L"TIDALPlayer.exe");
     return !_wcsicmp(exe, L"Spotify.exe") || !_wcsicmp(exe, L"spotifast.exe");   // Spotifast plays in itself (#65)
@@ -313,7 +316,7 @@ void run()
     SpotifyResumeLevel spotify_level;
     ULONGLONG retry_at = 0, vol_at = 0;
     float vol = -1.f;
-    bool told_fail[4]{}, told_ok[4]{}, told_lost = false, told_loud = false;
+    bool told_fail[5]{}, told_ok[5]{}, told_lost = false, told_loud = false;
     ULONGLONG lost_since = 0, loud_since = 0;
     std::vector<int16_t> pcm;
     double lvl_ms = -1.0;   // recent loudness (mean square), -1 = not measured yet
@@ -363,6 +366,15 @@ void run()
             requested_epoch = g_epoch;
             target = clamp_target(g_target.load());
         }
+        // Any media app: another program can take over (a browser, then a music player): record that one.
+        const std::wstring want_exe = target == 4 ? spotify_state().exe : std::wstring();
+        if (target == 4 && want_exe != g_media_exe) {
+            close();
+            g_media_exe = want_exe;
+            told_ok[4] = told_fail[4] = false;
+            retry_at = 0;
+        }
+        if (target == 4 && g_media_exe.empty()) { Sleep(50); continue; }   // nothing to record (yet)
         if (target != cur_target || epoch != requested_epoch) {
             close();
             epoch = requested_epoch;

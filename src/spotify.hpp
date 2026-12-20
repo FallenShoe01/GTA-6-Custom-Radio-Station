@@ -30,7 +30,8 @@ struct SpotifyState {
     std::string title, artist;
     double pos_s = 0, len_s = 0;
     unsigned song_id = 0;          // changes with every new song
-    int target = 0;                // which app this state belongs to (1 Spotify, 2 Apple Music, 3 TIDAL)
+    int target = 0;                // which app this state belongs to (1 Spotify, 2 Apple Music, 3 TIDAL, 4 any media app)
+    std::wstring exe;              // target 4: the program whose sound is recorded (lower case), empty if it can't be
     bool repeat = false;           // the player repeats the song playing for Custom (issue #57)
     std::shared_ptr<const std::vector<uint8_t>> art;   // the song's cover picture from Windows' media controls, if any
 };
@@ -39,6 +40,7 @@ void spotify_start(LogFn log, const SpotifyConfig& cfg);
 void spotify_stop();
 void spotify_window_closed(); // ask the controller or helper to release its mixer leases
 void spotify_set_available(bool spotify, bool apple, bool tidal);
+void spotify_set_media_app(bool on);   // the "Media app" source (#113): any app or browser tab in Windows' media controls
 // Is the streaming app installed on this PC? (1 = Spotify, 3 = TIDAL.) The menu and startup use
 // this to hide a source that can never play. Tests swap in a stub with set_app_installed_probe.
 bool streaming_app_installed(int target);
