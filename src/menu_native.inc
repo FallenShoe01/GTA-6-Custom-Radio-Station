@@ -665,7 +665,7 @@ void NativePane::station_rows(){
         return;
     }
     const std::string wheel="Radio wheel - after a restart";
-    add(current_tab,wheel,"st.on_wheel","Show on the radio wheel","Off: not on the wheel. Its folder, music and settings are kept.\n\nTakes effect the next time the game starts.",
+    add(current_tab,wheel,"st.on_wheel","Show on the radio wheel","Off: not on the wheel and not played in the world. Its folder, music and settings are kept.\n\nTakes effect the next time the game starts.",
         NativeRow::toggle,get("on_wheel")=="1",1,true);
     {
         const int positions=std::max(1,std::atoi(get("positions").c_str()));
@@ -677,7 +677,8 @@ void NativePane::station_rows(){
     }
     if(group)return;
     if(kind==1)group_row(wheel);
-    action("More","st.world","World radios...","Choose which cars and places can play this station, and how often.");
+    action("More","st.world","World radios...",std::string("Choose which cars and places can play this station, and how often.")+
+        (kind==2 || kind==3?"\n\nOnly while it's on the radio wheel.":""));
     action("More","st.open","Open folder",about);
 }
 void NativePane::context_rows(){

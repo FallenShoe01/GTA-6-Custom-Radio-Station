@@ -2986,14 +2986,14 @@ static std::vector<fm::menu::StationRow> menu_stations()
     }
     for (const auto& [name, dir] : g_hidden) {
         const size_t cut = dir.find_last_of(L"\\/");
-        out.push_back({"Hidden: not on the radio wheel. Its folder, music and settings are kept.\n\nTo bring it back, select it, "
+        out.push_back({"Hidden: not on the radio wheel or in the world. Its folder, music and settings are kept.\n\nTo bring it back, select it, "
                          "turn on Show on the radio wheel and restart the game.\n\nFolder: stations\\" +
                          narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
                          name + " (hidden)", 2});
     }
     for (const auto& [name, dir] : g_left_out) {
         const size_t cut = dir.find_last_of(L"\\/");
-        out.push_back({"Not on the wheel: the game's radio wheel has room for " + std::to_string(fm::wheel_station_room()) +
+        out.push_back({"Not on the wheel or in the world: the game's radio wheel has room for " + std::to_string(fm::wheel_station_room()) +
                          " stations of your own, and this one comes after those (by position, then number).\n\nHide another station, "
                          "give this one a lower position, or move out another station's "
                          "folder, then restart the game.\n\nFolder: stations\\" +
