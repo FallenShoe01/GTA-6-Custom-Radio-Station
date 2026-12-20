@@ -154,6 +154,8 @@ static std::string save_options(const std::vector<fm::menu::SettingEdit>& edits)
     if(!fm::menu::replace_file(path,text,next,err))return err;
     // Do not activate unrelated startup-only or externally edited fields.
     for(const auto& edit:edits){
+        // Only read at startup and by the Stations tab, which says what waits for a restart.
+        if(edit.field->key=="separate_stations")g_cfg.separate_stations=c.separate_stations;
         if(edit.field->restart)continue;
         const auto& f=*edit.field;
 #define LIVE(name, member) if(f.key==name) g_cfg.member=c.member;

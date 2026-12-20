@@ -587,6 +587,16 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(save_option(*fm::menu::field("song_lines"),"1","0").empty() && !g_cfg.song_lines);
     REQUIRE(save_option(*fm::menu::field("world_share"),"10","22").empty() && g_cfg.world_share==22);
     REQUIRE(save_option(*fm::menu::field("world_genre"),"any","none").empty() && g_cfg.world_genre=="none");
+    {   // The Stations tab says when the switch waits for a restart, and no longer once it is put back.
+        const bool wheel=g_cfg.wheel_mode,sound=g_cfg.game_sound;
+        g_cfg.wheel_mode=g_cfg.game_sound=true;
+        const auto& multiple=*fm::menu::field("separate_stations");
+        REQUIRE(!g_started_separate && menu_stations_info().at("pending")=="0");
+        REQUIRE(save_option(multiple,"0","1").empty() && menu_stations_info().at("pending")=="1");
+        REQUIRE(menu_stations_info().at("changes").find("Multiple stations turns on")!=std::string::npos);
+        REQUIRE(save_option(multiple,"1","0").empty() && menu_stations_info().at("pending")=="0");
+        g_cfg.wheel_mode=wheel;g_cfg.game_sound=sound;
+    }
     REQUIRE(!save_option(*fm::menu::field("custom_logo"),"logo.png","next.png").empty() && g_cfg.custom_logo=="logo.png");
     auto saved = get(root / L"radio.ini");
     HANDLE lock =
