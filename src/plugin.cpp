@@ -2693,11 +2693,24 @@ void VISE_CALL on_tick(void*, double dt)
     bool selected = false;
     if (g_cfg.wheel_mode) {
         if (in_vehicle) {
-            const uint32_t h = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
+            uint32_t h = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
             if (h != g_last_station_hash) {
                 logf("custom-radio: game radio station %08X%s (wheel current=clone: %d)", h,
                      h == fm::kCustomHash ? " = Custom" : "", fm::wheel_custom_is_current() ? 1 : 0);
                 g_last_station_hash = h;
+            }
+            // Getting back in, the game reads "no station" for a moment before Custom again. Taken as a switch,
+            // it stopped Custom and paused Spotify, which then stayed paused. A blank of under 0.75 s after
+            // Custom is still Custom.
+            {
+                static uint32_t s_tuned = 0;
+                static double s_blank = 0.0;
+                if (h != 0) { s_tuned = h; s_blank = 0.0; }
+                else {
+                    s_blank += dt;
+                    if (s_tuned == fm::kCustomHash && s_blank < 0.75 && (same(veh, g_custom_veh) || !g_custom_veh.valid()))
+                        h = fm::kCustomHash;
+                }
             }
             // The car radio can be switched off with Custom still the tuned station: don't play then.
             const bool on = inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, veh);
