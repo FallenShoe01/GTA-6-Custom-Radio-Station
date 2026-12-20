@@ -91,6 +91,7 @@ def main():
                       ("menu: volume", menu, "--check-volume", out / "volume"),
                       ("menu: logo", menu, "--check-logo", "src/custom-default.png"),
                       ("menu: native rows", menu, "--check-native"),
+                      ("menu: stations page", menu, "--check-stations"),
                       ("menu: blockers", menu, "--check-blockers", out / "blockers"),
                       ("menu: focus", menu, "--check-focus"),
                       ("playback", m / "gta6cr_playback_tests.exe", out / "playback")])

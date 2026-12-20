@@ -158,6 +158,7 @@ int wmain(int argc, wchar_t **argv) {
     if(argc==3 && std::wstring(argv[1])==L"--check-volume")return check_volume_saves(argv[2]);
     if((argc==2 && std::wstring(argv[1])==L"--check-native") ||
        (argc==3 && std::wstring(argv[1])==L"--check-pause"))return check_native_radio();
+    if(argc==2 && std::wstring(argv[1])==L"--check-stations")return check_native_radio(true);
     if(argc==2 && std::wstring(argv[1])==L"--check-focus")return check_menu_focus_lifecycle();
     if(argc==3 && std::wstring(argv[1])==L"--mock-desktop")return mock_desktop_client(argv[2]);
     REQUIRE(argc >= 2);

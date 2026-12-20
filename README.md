@@ -140,7 +140,7 @@ The wheel has room for 41 stations of your own. Stations past that are listed on
 
 ### Station settings
 
-With it on, the **Stations** tab lists your extra stations in three parts that open and close when you select them, one at a time: **Stations** (in wheel order), **Groups** (select a [group](#groups) to see its settings and its stations) and **Not on the wheel**. Each station's volume is shown beside its name. Custom is always first on the wheel, and its settings stay in the other tabs. The tab also says which saved changes wait for a restart. Select a station to change it:
+With it on, the **Stations** tab lists your extra stations in wheel order, with each station's volume beside its name. The stations of a [group](#groups) are under the group's heading, and stations that are hidden or have no room are listed last. A group's own settings are in the **Advanced** tab, under **Groups**. Custom is always first on the wheel, and its settings stay in the other tabs. The tab also says which saved changes wait for a restart. Select a station to change it:
 
 | Setting | What it does |
 |---|---|
@@ -169,7 +169,7 @@ stations\
   Lo-fi\            a station of its own, as before
 ```
 
-Restart the game: the wheel shows **Rock** with the group's logo. While it plays, the wheel shows which of its stations is on, such as **Metal (2 of 3)**, and the song. The group has a name, a place on the wheel and its world radio settings, kept in `group.ini`. Each station inside has its own name, volume and shuffle, and keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
+Restart the game: the wheel shows **Rock** with the group's logo. While it plays, the wheel shows which of its stations is on, such as **Metal (2 of 3)**, and the song. The group has a name, a place on the wheel and its world radio settings, kept in `group.ini` and changed in the **Advanced** tab, under **Groups**. Each station inside has its own name, volume and shuffle, and keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
 
 To take a station out of a group, move its folder back to `stations` and restart.
 

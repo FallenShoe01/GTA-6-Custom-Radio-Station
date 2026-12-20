@@ -55,9 +55,9 @@ private:
     std::map<std::string,std::string> station_info;    // Actions::stations_info, read with the list
     void station_rows();
     std::vector<int> station_volumes;                  // each line's StationRow::volume
-    int stations_open=0;    // the part of the list that is open: 1 stations, 2 groups, 3 not on the wheel (one at a time)
-    int group_open=-1;      // the group open in it (its line), one at a time
     int station_start=0;    // the first row shown, when the list is too long for one go
+    bool from_advanced=false;   // a group's page, opened from the Advanced tab: Back goes there
+    void load_stations();       // the Stations list and what the Advanced tab's Groups show
     bool group_line(int line) const;   // a group: its stations' lines follow it
     bool tab_top() const {return station_list && page==Page::library;}   // the Stations tab itself
     Library& lib_now(){return station_list?stations:youtube?links:files;}
