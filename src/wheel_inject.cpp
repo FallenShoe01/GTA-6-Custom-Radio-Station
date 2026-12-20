@@ -126,7 +126,7 @@ uint64_t known_genre()
 {
     if (is_genre_obj(g_tpl_genre)) return g_tpl_genre;
     const uint32_t wheel = g_obj ? rd32(g_obj + O_WHEEL) : 0;
-    for (uint32_t i = 0; i < wheel && i < 64; ++i) {
+    for (uint32_t i = 0; i < wheel && i < kWheelWindow; ++i) {
         const uint64_t s = rq(g_obj + O_LIST + 8ull * i);
         if (s && s != (uint64_t)(uintptr_t)g_clone && is_genre_obj(rq((uintptr_t)s + ST_GENRE)))
             return rq((uintptr_t)s + ST_GENRE);

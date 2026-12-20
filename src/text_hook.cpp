@@ -44,12 +44,14 @@ bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
 int g_active = 0;                         // which name buffer the fake object points at
 
-constexpr size_t kMemSize = 0x49000;
-// PROTOTYPE (multi-native): the names of the stations of your own (up to 41, as many as the wheel takes): text objects at
-// +0x3000 + 0x10 * i (up to +0x3290), their two text buffers at +0x34000 + 0x800 * i (+0x400 for the second); label i is
-// the station's hash.
-constexpr int kMaxNames = 41;
-constexpr size_t kNameBufBase = 0x34000;
+// PROTOTYPE (multi-native): the names of the stations of your own (up to 89, as many as the wheel takes): text objects at
+// +0x4000 + 0x10 * i (kNameObjBase; up to +0x4590 for 89), their two text buffers after the song lines' (0x800 each, +0x400 for the second);
+// label i is the station's hash.
+constexpr int kMaxNames = 89;
+constexpr int kSongStations = 90;   // song lines: Custom and every station of your own (see SongText below)
+constexpr size_t kNameObjBase = 0x4000;   // the names' text objects (0x4000..0x8000 is free: up to 0x400 names)
+constexpr size_t kNameBufBase = 0x8000 + 0x800 * (2 * size_t(kSongStations));
+constexpr size_t kMemSize = (kNameBufBase + 0x800 * size_t(kMaxNames) + 0xFFF) & ~size_t(0xFFF);
 constexpr size_t name_buf(int i, int which) { return kNameBufBase + 0x800 * size_t(i) + 0x400 * size_t(which); }
 std::vector<std::pair<uint32_t, std::string>> g_pending_names;
 uint32_t g_name_label[kMaxNames] = {};
@@ -66,13 +68,12 @@ struct SongText {
     int active;
     std::atomic<uint32_t> label;
 };
-// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..41 of your own: objects
-// at +0x3400 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400): with 42
-// stations up to +0x32000, below the name buffers.
-constexpr int kSongStations = 42;
+// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..89 of your own: objects
+// at +0x3400 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400), below the
+// name buffers (kSongStations is set above, with the names).
 constexpr size_t kSongObjBase = 0x3400;
 static_assert(0x8000 + 0x800 * (2 * kSongStations) <= kNameBufBase, "song buffers below the name buffers");
-static_assert(kSongObjBase + 0x10 * (2 * kSongStations) <= 0x4000 && 0x3000 + 0x10 * kMaxNames <= kSongObjBase, "text objects apart");
+static_assert(kSongObjBase + 0x10 * (2 * kSongStations) <= kNameObjBase && kNameObjBase + 0x10 * kMaxNames <= 0x8000, "text objects apart");
 static_assert(kNameBufBase + 0x800 * kMaxNames <= kMemSize, "name buffers inside the block");
 // Raising kMaxExtraStations must raise these too (a smaller number left stations without names / song lines).
 static_assert(kMaxNames >= kMaxExtraStations, "a wheel name for every station of yours");
@@ -138,7 +139,7 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
         if (void* f = g_fake.load()) return f;
     }
     for (int i = 0, n = g_nnames.load(std::memory_order_acquire); i < n; ++i)
-        if (hash == g_name_label[i]) return g_mem + 0x3000 + 0x10 * i;
+        if (hash == g_name_label[i]) return g_mem + kNameObjBase + 0x10 * i;
     if (g_song_ready.load(std::memory_order_acquire) && hash) {
         for (const auto& st : g_song)
             for (const SongText& s : st)
@@ -319,7 +320,7 @@ bool text_hook_rename_station(uint32_t label, const std::string& name)
         const int next = g_name_active[i] ^ 1;
         uint8_t* b = g_mem + name_buf(i, next);
         if (!write_text(b, name)) return false;
-        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + 0x3000 + 0x10 * i + 8), (LONG64)(uintptr_t)b);
+        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + kNameObjBase + 0x10 * i + 8), (LONG64)(uintptr_t)b);
         g_name_active[i] = next;
         return true;
     }
@@ -382,7 +383,7 @@ bool text_hook_build(LogFn L, const std::string& name)
     int names = 0;
     for (const auto& [label, text] : g_pending_names) {
         if (names >= kMaxNames) break;
-        uint8_t* o = g_mem + 0x3000 + 0x10 * names;
+        uint8_t* o = g_mem + kNameObjBase + 0x10 * names;
         uint8_t* b = g_mem + name_buf(names, 0);
         memcpy(o, obj, 0x10);
         if (!write_text(b, text)) continue;

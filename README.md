@@ -136,7 +136,7 @@ With game audio on, open the **Stations** tab in the Custom Radio settings, turn
 
 Turn it off again and everything goes back into Custom. The folders and their settings are kept, but songs that are only in `stations` don't play.
 
-The wheel has room for 41 stations of your own. Stations past that are listed on the **Stations** tab as "no room".
+The wheel has room for 89 stations of your own (it gets crowded long before that: groups help). Stations past that are listed on the **Stations** tab as "no room".
 
 ### Station settings
 
