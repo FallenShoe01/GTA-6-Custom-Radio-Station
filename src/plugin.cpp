@@ -2076,6 +2076,15 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         if (s.id >= 2 && s.id <= 9999 && !used.count(s.id)) used.insert(s.id);
         else s.id = 0;
     }
+    // The groups' numbers already in their group.ini are taken too, before any new number is given out: a new
+    // station or group must never take a number a group already has (a new group sorted first did, and moved it).
+    std::vector<int> group_ids;
+    for (const std::wstring& n : group_dirs) {
+        int id = (int)GetPrivateProfileIntW(L"station", L"id", 0, (root + L"\\" + n + L"\\group.ini").c_str());
+        if (id >= 2 && id <= 9999 && !used.count(id)) used.insert(id);
+        else id = 0;
+        group_ids.push_back(id);
+    }
     for (auto& s : found) {
         if (s.id) continue;
         int id = 2;
@@ -2086,7 +2095,8 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         logf("stations: %s gets the permanent id %d (written to its station.ini)", narrow(s.dir).c_str(), id);
     }
     // The groups: one station each, with a number of its own (in group.ini) and its settings there.
-    for (const std::wstring& n : group_dirs) {
+    for (size_t gi = 0; gi < group_dirs.size(); ++gi) {
+        const std::wstring& n = group_dirs[gi];
         ExtraStation g;
         g.is_group = true;
         g.dir = root + L"\\" + n;
@@ -2096,8 +2106,8 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         GetPrivateProfileStringW(L"station", L"name", n.c_str(), buf, 256, ini.c_str());
         g.name = trim(narrow(buf));
         if (g.name.empty()) g.name = narrow(n);
-        g.id = (int)GetPrivateProfileIntW(L"station", L"id", 0, ini.c_str());
-        if (g.id < 2 || g.id > 9999 || used.count(g.id)) {
+        g.id = group_ids[gi];
+        if (!g.id) {
             int id = 2;
             while (used.count(id)) ++id;
             g.id = id;

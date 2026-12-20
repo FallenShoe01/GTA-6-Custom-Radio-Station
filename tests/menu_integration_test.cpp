@@ -659,6 +659,25 @@ int wmain(int argc, wchar_t **argv) {
         g_rename_notes.clear();
         fs::remove_all(st/"Solo");fs::remove_all(st/"Rock");
     }
+    {   // A new group sorted before an older one must not take the older group's number (it took Retro's 7 once).
+        const auto base=root/"idtest";
+        const auto st=base/"stations";
+        fs::create_directories(st/"Aaa"/"New one");
+        fs::create_directories(st/"Retro"/"Old one");
+        put(st/"Aaa"/"group.ini","[station]\r\nname=Aaa\r\n");
+        put(st/"Retro"/"group.ini","[station]\r\nname=Retro\r\nid=7\r\n");
+        put(st/"Retro"/"Old one"/"station.ini","[station]\r\nid=2\r\n");
+        put(st/"Aaa"/"New one"/"station.ini","[station]\r\nname=New one\r\n");
+        find_extra_stations(base.wstring(),{});
+        REQUIRE(fm::menu::values(get(st/"Retro"/"group.ini")).at("id")=="7");
+        const auto a=fm::menu::values(get(st/"Aaa"/"group.ini")).at("id");
+        const auto m=fm::menu::values(get(st/"Aaa"/"New one"/"station.ini")).at("id");
+        REQUIRE(a!="7" && a!="2" && m!="7" && m!="2" && a!=m);
+        find_extra_stations(base.wstring(),{});   // and they stay put the next time
+        REQUIRE(fm::menu::values(get(st/"Retro"/"group.ini")).at("id")=="7" && fm::menu::values(get(st/"Aaa"/"group.ini")).at("id")==a);
+        g_extras.clear();g_hidden.clear();g_start_wheel.clear();
+        fs::remove_all(base);
+    }
     {   // The Stations tab says when the switch waits for a restart, and no longer once it is put back.
         const bool wheel=g_cfg.wheel_mode,sound=g_cfg.game_sound;
         g_cfg.wheel_mode=g_cfg.game_sound=true;
