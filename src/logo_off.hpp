@@ -70,6 +70,9 @@ constexpr uint64_t kCustomLogoAsset = ui_texture_key("radio_mudclub");
 // "<logo>-off.png" beside the logo file, or "" when there is none.
 std::wstring logo_off_file(const std::wstring& logo);
 
+// VISE's scripts folder, the only place its overlay reads fonts and pictures from. "" without VISE.
+std::wstring vise_scripts_folder();
+
 // Once, at the start (any thread): the off picture, and where VISE is (the folder of vise_core.dll; its scripts
 // folder from vise.ini).
 // Custom's logo (empty: the CUSTOM artwork) and the optional off logo through VISE's pictures (VISE 0.4+).

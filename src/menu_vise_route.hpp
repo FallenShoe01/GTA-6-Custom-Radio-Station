@@ -113,10 +113,39 @@ inline uintptr_t callback(const unsigned char* entry) noexcept {
     return fn;
 }
 
+// VISE 0.9 places a five byte jump to a small stub near the game, and the stub jumps to its handler. The rest of the
+// entry is still the game's own code. Accept that shape only, and only when it ends at the first instruction of a
+// function inside vise_core.dll: whatever sits there takes the game's two arguments and returns its result.
+inline bool code_page(const unsigned char* at,size_t bytes) noexcept {
+    MEMORY_BASIC_INFORMATION m{};
+    if(!VirtualQuery(at,&m,sizeof(m)) || m.State!=MEM_COMMIT || (m.Protect&PAGE_GUARD)) return false;
+    const DWORD access=m.Protect&0xff;
+    if(access!=PAGE_EXECUTE_READ && access!=PAGE_EXECUTE_READWRITE && access!=PAGE_EXECUTE_WRITECOPY) return false;
+    const auto offset=reinterpret_cast<uintptr_t>(at)-reinterpret_cast<uintptr_t>(m.BaseAddress);
+    return bytes<=m.RegionSize && offset<=m.RegionSize-bytes;
+}
+
+inline uintptr_t near_callback(HMODULE core,const unsigned char* entry) noexcept {
+    constexpr unsigned char rest[]={0x30,0x48,0x89,0xcf,0x48,0x89,0xd6,0x8b,0x49,0x1c};
+    constexpr unsigned char jump[]={0xff,0x25,0,0,0,0};
+    if(!core || !entry || entry[0]!=0xe9 || entry[5]!=0xec || std::memcmp(entry+6,rest,sizeof(rest))) return 0;
+    int32_t displacement=0;
+    std::memcpy(&displacement,entry+1,sizeof(displacement));
+    const auto stub=entry+5+displacement;
+    if(!code_page(stub,sizeof(jump)+sizeof(uintptr_t)) || std::memcmp(stub,jump,sizeof(jump))) return 0;
+    uintptr_t fn=0;
+    std::memcpy(&fn,stub+sizeof(jump),sizeof(fn));
+    if(image_region(core,fn,1)!=PAGE_EXECUTE_READ) return 0;
+    DWORD64 base=0;
+    const auto info=RtlLookupFunctionEntry(fn,&base,nullptr);
+    return info && base==reinterpret_cast<uintptr_t>(core) && base+info->BeginAddress==fn ? fn : 0;
+}
+
 inline uintptr_t resolve(const unsigned char* entry) noexcept {
-    const auto fn=callback(entry);
     const auto core=GetModuleHandleW(L"vise_core.dll");
-    if(!fn || !core || !GetProcAddress(core,"vise_core_get_status")) return 0;
-    return verified(core,fn) ? fn : 0;
+    if(!entry || !core || !GetProcAddress(core,"vise_core_get_status")) return 0;
+    if(const auto fn=near_callback(core,entry)) return fn;
+    const auto fn=callback(entry);
+    return fn && verified(core,fn) ? fn : 0;
 }
 } // namespace fm::pause_row::vise_route

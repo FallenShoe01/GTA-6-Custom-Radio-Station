@@ -270,6 +270,16 @@ std::wstring logo_off_file(const std::wstring& logo)
     return GetFileAttributesW(off.c_str()) != INVALID_FILE_ATTRIBUTES ? off : std::wstring{};
 }
 
+std::wstring vise_scripts_folder()
+{
+    HMODULE core = GetModuleHandleW(L"vise_core.dll");
+    wchar_t path[MAX_PATH * 2] = {};
+    const DWORD n = core ? GetModuleFileNameW(core, path, (DWORD)std::size(path)) : 0;
+    if (!n || n >= std::size(path)) return {};
+    const std::wstring file(path);
+    return scripts_folder(file.substr(0, file.find_last_of(L"\\/")));
+}
+
 bool logo_pictures_start(LogFn log, const std::wstring& logo, const std::wstring& off)
 {
     g_log = log;

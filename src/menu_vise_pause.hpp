@@ -87,6 +87,12 @@ public:
         ops=table;
         return true;
     }
+    // VISE 0.9 (ABI 1.10) no longer passes the press on our row to the game. 0.9.0 never tells us about it and opens
+    // the normal Settings; 0.9.1 tells us, then swallows it, so nothing opens. The radio adds its own row there, as
+    // it does on 0.4.
+    static bool passes_press(const vise_host_api_v1* host) {
+        return host && host->abi_major==1 && host->abi_minor<10;
+    }
     // VISE 0.5.0 can crash while loading the initial UI if a pause entry
     // already exists. Prepare during plugin init; register once on a script tick.
     bool defer(void (*open)(),bool (*input)(void*)) {
