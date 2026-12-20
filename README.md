@@ -140,7 +140,7 @@ The wheel has room for 41 stations of your own. Stations past that are listed on
 
 ### Station settings
 
-With it on, the **Stations** tab lists your stations in wheel order, with a group's stations under it. It also says which saved changes wait for a restart. Select a station to change it:
+With it on, the **Stations** tab lists your extra stations in wheel order (Custom is always first on the wheel, and its settings stay in the other tabs), with a group's stations under it. It also says which saved changes wait for a restart. Select a station to change it:
 
 | Setting | What it does |
 |---|---|

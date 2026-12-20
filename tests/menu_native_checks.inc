@@ -5,7 +5,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     using namespace fm::menu;
     const auto kept=data;
     data["mode"]="wheel";data["game_sound"]="1";data["separate_stations"]="1";
-    std::vector<StationRow> list{{"Plays your music folder.","Custom",0},{"Folder","Rock",1},{"Group","Retro (group, 2 stations)",1},
+    std::vector<StationRow> list{{"Folder","Rock",1},{"Group","Retro (group, 2 stations)",1},
         {"In it","1991",4},{"In it","1993",4},{"Link","Mr Robot (YouTube)",1},{"Hidden","Jazz (hidden)",2},{"Full","Late (no room)",3}};
     a.save=[&](const Field& f,const std::string&,const std::string& v)->std::string{data[f.key]=v;return {};};   // not counted as the caller's
     std::string set,opened;
@@ -16,7 +16,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
         {"pending",std::to_string(waiting+(data["separate_stations"]!="1"))},{"changes","\n- something"}};};
     a.station_get=[&](int i){
         std::map<std::string,std::string> m;
-        if(i<1 || i>=int(list.size()))return m;
+        if(i<0 || i>=int(list.size()))return m;
         m["name"]=list[i].name;m["kind"]=std::to_string(list[i].kind);
         if(list[i].kind==4)return m;
         m["on_wheel"]=list[i].kind==2?"0":"1";m["position"]="0";m["positions"]="5";m["place"]="1";
@@ -48,33 +48,32 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     auto back=[&]{const auto i=ix(has("list")?"list":"st.separate");return p.command(7,i,p.items()[i].token);};
     REQUIRE(has("entry.0") && row("st.separate").current==1 && row("st.separate").label=="Multiple stations" && !has("st.pending"));
     REQUIRE((row("st.separate").flags & NativeRow::top) && !back());
-    REQUIRE(change("entry.1") && !(row("list").flags & NativeRow::top) && back() && has("entry.1"));
+    REQUIRE(change("entry.0") && !(row("list").flags & NativeRow::top) && back() && has("entry.0"));
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
     p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
-    REQUIRE(row("entry.1").section=="ON THE RADIO WHEEL: 3 OF 41 PLACES USED" && row("entry.5").section==row("entry.1").section);
-    REQUIRE(row("entry.3").label=="    - 1991" && row("entry.2").label=="Retro (group, 2 stations)");
-    REQUIRE(row("entry.6").section=="NOT ON THE RADIO WHEEL" && row("entry.7").section==row("entry.6").section);
+    REQUIRE(row("entry.0").section=="ON THE RADIO WHEEL: 3 OF 41 PLACES USED" && row("entry.4").section==row("entry.0").section);
+    REQUIRE(row("entry.2").label=="    - 1991" && row("entry.1").label=="Retro (group, 2 stations)");
+    REQUIRE(row("entry.5").section=="NOT ON THE RADIO WHEEL" && row("entry.6").section==row("entry.5").section);
     // A station in a group: only its folder.
-    REQUIRE(change("entry.3") && has("st.open") && !has("st.volume") && !has("st.on_wheel") && change("st.open") && opened=="1991");
-    REQUIRE(change("list") && (row("entry.3").flags & NativeRow::focus));
+    REQUIRE(change("entry.2") && has("st.open") && !has("st.volume") && !has("st.on_wheel") && change("st.open") && opened=="1991");
+    REQUIRE(change("list") && (row("entry.2").flags & NativeRow::focus));
     // A station after the group: settings reach its own line.
-    REQUIRE(change("entry.5") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
+    REQUIRE(change("entry.4") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
     REQUIRE(row("st.on_wheel").section=="RADIO WHEEL - AFTER A RESTART" && row("st.position").section==row("st.on_wheel").section);
-    REQUIRE(change("st.volume",43) && set=="5 volume=45");
+    REQUIRE(change("st.volume",43) && set=="4 volume=45");
     REQUIRE(!has("st.world_genre") && change("st.world") && has("st.world_genre") && !has("st.volume"));
-    REQUIRE(change("st.world_share",26) && set=="5 world_share=25" && change("st.world_genre",0) && set=="5 world_genre=");
+    REQUIRE(change("st.world_share",26) && set=="4 world_share=25" && change("st.world_genre",0) && set=="4 world_genre=");
     REQUIRE(change("list") && (row("st.world").flags & NativeRow::focus));
     // A change that waits for a restart is announced on the list, not by moving this page's rows.
     const auto count=p.items().size();
-    REQUIRE(change("st.on_wheel",0) && set=="5 on_wheel=0" && p.items().size()==count);
+    REQUIRE(change("st.on_wheel",0) && set=="4 on_wheel=0" && p.items().size()==count);
     REQUIRE(change("list") && row("st.pending").label=="Restart the game to apply 1 change");
-    REQUIRE((row("entry.5").flags & NativeRow::focus) && change("st.pending"));
+    REQUIRE((row("entry.4").flags & NativeRow::focus) && change("st.pending"));
     // Renaming shows in the list.
-    REQUIRE(change("entry.1") && change("st.name") && p.input("Metal") && change("save") && set=="1 name=Metal");
-    REQUIRE(change("list") && row("entry.1").label=="Metal");
-    // Hidden: the wheel and world settings only. Custom: its music folder.
-    REQUIRE(change("entry.6") && !has("st.name") && has("st.on_wheel") && has("st.world") && change("list"));
-    REQUIRE(change("entry.0") && has("st.open") && !has("st.on_wheel") && change("list"));
+    REQUIRE(change("entry.0") && change("st.name") && p.input("Metal") && change("save") && set=="0 name=Metal");
+    REQUIRE(change("list") && row("entry.0").label=="Metal");
+    // Hidden: the wheel and world settings only.
+    REQUIRE(change("entry.5") && !has("st.name") && has("st.on_wheel") && has("st.world") && change("list"));
     // The switch.
     REQUIRE(change("st.separate",0) && data["separate_stations"]=="0" && row("st.pending").label=="Restart the game to apply 2 changes");
     REQUIRE(row("st.separate").current==0 && (row("st.separate").flags & NativeRow::focus));

@@ -2836,17 +2836,10 @@ void announce()
 int g_game_w = 0, g_game_h = 0;   // the game's output size (0 = unknown)
 
 #include "menu_spotify_live.inc"
-// The menu's Stations page: Custom, then the stations of your own (as found when the game started).
+// The menu's Stations tab: the stations of your own (as found when the game started). Custom is not one of them.
 static std::vector<fm::menu::StationRow> menu_stations()
 {
     std::vector<fm::menu::StationRow> out;
-    const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
-    std::string custom = separate ? "Plays your music folder." : "Plays all your sources; the source button switches between them.";
-    if (!g_cfg.game_sound) custom += "\n\nStations of your own need music through the game's speakers (game_sound=1).";
-    else if (!g_started_separate) custom += "\n\nMultiple stations is off" + std::string(separate ? " until you restart the game." : ".");
-    else if (!separate) custom += "\n\nMultiple stations turns off when you restart the game.";
-    custom += "\n\nCustom's name, shuffle and volume are in Appearance and Playback.";
-    out.push_back({custom, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name, 0});
     for (size_t i = 0; i < g_extras.size(); ++i) {
         const ExtraStation& s = g_extras[i];
         std::string what, tag;   // tag: what plays, when the name doesn't say it
@@ -2908,13 +2901,13 @@ static std::vector<fm::menu::StationRow> menu_stations()
                          "then restart the game.", "No stations of your own yet", 0});
     return out;
 }
-// What each line of the Stations page is, in menu_stations' order. kind: 0 = Custom (or a line that is no station), 1 = on
+// What each line of the Stations page is, in menu_stations' order. kind: 0 = a line that is no station, 1 = on
 // the wheel (x = its g_extras index), 2 = hidden, 3 = no room, 4 = a station in group x.
 struct StationRef { int kind = 0; int x = -1; std::string name; std::wstring dir; };
 static StationRef station_on_wheel(int x) { return {1, x, g_extras[x].name, g_extras[x].dir}; }
 static std::vector<StationRef> station_refs()
 {
-    std::vector<StationRef> out(1);
+    std::vector<StationRef> out;
     for (int i = 0; i < (int)g_extras.size(); ++i) {
         out.push_back(station_on_wheel(i));
         for (const auto& m : g_extras[i].members) out.push_back({4, i, m.name, m.dir});
@@ -2981,7 +2974,7 @@ static void station_wheel_settings(const StationRef& r, std::map<std::string, st
         m["general_genre"] = g_cfg.world_genre;
     }
 }
-// D2: a station of your own's settings for the Stations page (ix = its line there; 0 is Custom).
+// D2: a station of your own's settings for the Stations page (ix = its line there).
 static std::map<std::string, std::string> menu_station_get(int ix)
 {
     std::map<std::string, std::string> m;

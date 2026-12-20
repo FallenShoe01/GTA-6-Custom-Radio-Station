@@ -9,7 +9,7 @@ struct SettingEdit {
     const Field* field;
     std::string before, after;
 };
-// One line of the Stations page. kind: 0 = Custom or a note, 1 = on the wheel, 2 = hidden, 3 = no room, 4 = in the group above it.
+// One line of the Stations page. kind: 0 = a note, 1 = on the wheel, 2 = hidden, 3 = no room, 4 = in the group above it.
 struct StationRow {
     std::string details, name;
     int kind = 0;
@@ -28,7 +28,7 @@ struct Actions {
     std::function<std::map<std::string, std::string>()> stations_info;
     std::function<std::string(int)> station_open;                              // opens a station's folder
     std::function<std::string()> stations_folder;                              // opens the stations folder
-    // A station's settings by its place on the Stations page (0 = Custom): name, folder, shuffle, volume, local,
+    // A station's settings by its line in the Stations tab: name, folder, shuffle, volume, local,
     // has_engine; empty = none to change. Setting one returns the message to show.
     std::function<std::map<std::string, std::string>(int)> station_get;
     std::function<std::string(int, const std::string &, const std::string &)> station_set;

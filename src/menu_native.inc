@@ -520,8 +520,8 @@ void NativePane::station_rows(){
             NativeRow::slider,share+1,101,any_taste);
         return;
     }
-    if(st.empty() || kind==4){   // Custom, or a station in a group: nothing to set here
-        if(kind==4 || stations.index==0)action(title,"st.open",kind==4?"Open folder":"Open music folder",about);
+    if(st.empty() || kind==4){   // a note, or a station in a group: nothing to set here
+        if(kind==4)action(title,"st.open","Open folder",about);
         return;
     }
     if(kind==1){
@@ -603,8 +603,7 @@ void NativePane::library_event(const std::string& id,int value){
             load_library();navigate(Page::library,id);   // the restart line comes or goes: a new page
         }
         if(id=="st.open"){
-            if(lib.index==0 && a.folder)menu.message=a.folder();
-            else if(a.station_open)menu.message=a.station_open(lib.index);
+            if(a.station_open)menu.message=a.station_open(lib.index);
         }
         if(id=="st.world")navigate(Page::world,"list");
         if(id.starts_with("entry.")){
