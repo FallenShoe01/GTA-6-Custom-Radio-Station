@@ -32,6 +32,7 @@
 {"key_vol_up","Keyboard: vol up","Controls","=","key","",0,0,false,Tier::regular,"Raise the volume of Custom Radio by 5 points.","Built-in stations are not affected."},
 {"key_vol_down","Keyboard: vol down","Controls","-","key","",0,0,false,Tier::regular,"Lower the volume of Custom Radio by 5 points.","Built-in stations are not affected."},
 {"pad_toggle","Controller: toggle","Controls","","pad","",0,0,false,Tier::advanced,"Turn Custom Radio on or off in a vehicle."},
+{"double_tap_custom","Double-tap Right for Custom","Controls","1","bool","",0,0,false,Tier::regular,"In a vehicle, double-tap D-pad Right to turn the radio on to Custom.","One tap stays the turn signal. Nothing happens when Custom is already on."},
 {"pad_pause","Controller: pause","Controls","","pad","",0,0,false,Tier::regular,"Pause or resume playback while tuned to Custom Radio."},
 {"pad_next_track","Controller: next track","Controls","","pad","",0,0,false,Tier::regular,"Skip to the next song while tuned to Custom Radio."},
 {"pad_prev_track","Controller: prev track","Controls","","pad","",0,0,false,Tier::regular,"Go back to the previous song while tuned to Custom Radio."},

@@ -240,6 +240,7 @@ struct Config {
     bool tidal = true;                                // "TIDAL" source on Custom
     bool tidal_launch = true;                         // start the TIDAL app when its source is selected
     bool media_app = false;                           // "Media app" source: any app or browser tab Windows lists (#113)
+    bool double_tap_custom = true;                    // double-tap D-pad Right in a vehicle: radio on, on Custom (#117)
     bool hide_uninstalled = true;                     // a source whose app is missing stays hidden (Spotify, TIDAL)
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
     bool soloist_prepare_early = true, soloist_restore_volume = true;
@@ -355,6 +356,9 @@ const char kDefaultIni[] =
     "; 1 = after a restart, Custom carries on with the song you were on, where you left it (music folder,\n"
     "; YouTube / SoundCloud links, Plex and Subsonic; Spotify, Apple Music and TIDAL remember on their own)\n"
     "remember_position=0\n"
+    "; 1 = in a vehicle, double-tap D-pad Right to turn the radio on and switch to Custom (one tap is still the\n"
+    "; turn signal). Nothing happens when the radio is already on Custom.\n"
+    "double_tap_custom=1\n"
     "; 1 = on a VISE that can't show pictures on the wheel, put your logo in through the game's file reads.\n"
     "; It can freeze loading on newer runners (Larp City 1.3.1, vodka 1.8). 0 = keep a station's logo there.\n"
     "logo_hook=0\n"
@@ -832,6 +836,7 @@ Config parse_config(const std::string& text)
         else if (k == "TIDAL") c.tidal = atoi(v.c_str()) != 0;
         else if (k == "TIDAL_LAUNCH") c.tidal_launch = atoi(v.c_str()) != 0;
         else if (k == "MEDIA_APP") c.media_app = atoi(v.c_str()) != 0;
+        else if (k == "DOUBLE_TAP_CUSTOM") c.double_tap_custom = atoi(v.c_str()) != 0;
         else if (k == "HIDE_UNINSTALLED") c.hide_uninstalled = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_UPDATE") c.yt_auto_update = atoi(v.c_str()) != 0;
@@ -1366,6 +1371,7 @@ std::string np_cut(std::string t)
     return t;
 }
 vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
+vise::NativeHandle previous_car_for_tap{};   // the car the double-tap Right timer counts seconds in
 bool g_outside_last = false;
 int g_outside_kind = 0;                 // 0 = none, 1 = the car (from outside), 2 = a radio object
 double g_radio_scan = 0.0;              // seconds until the radio objects are checked again
@@ -2754,6 +2760,36 @@ void VISE_CALL on_tick(void*, double dt)
                         g_np_radio_ms = 0;
                         logf("custom-radio: now playing on the radio: %s%s%s", g_np_title.c_str(),
                              g_np_artist.empty() ? "" : " - ", g_np_artist.c_str());
+                    }
+                }
+            }
+            // Double-tap D-pad Right (#117): the radio on and on Custom, like the game's double-tap Left turns it on
+            // and off. D-pad Right alone (a combo with another button is someone's binding); two presses within
+            // 0.35 s. Not in the first seconds in a car (the radio is still being set up), and only with Custom on
+            // the wheel: tuning a car the game can't put on Custom has crashed it after a load (1.0.0).
+            {
+                static uint64_t s_tap_ms = 0;
+                static double s_seated = 0.0;
+                s_seated = same(veh, previous_car_for_tap) ? s_seated + dt : 0.0;
+                previous_car_for_tap = veh;
+                const bool tap = (g_pad_now & XINPUT_GAMEPAD_DPAD_RIGHT) && !(g_pad_prev & XINPUT_GAMEPAD_DPAD_RIGHT) &&
+                                 (g_pad_now & ~XINPUT_GAMEPAD_DPAD_RIGHT) == 0;
+                if (tap && g_cfg.double_tap_custom && !g_game_paused) {
+                    const uint64_t now_ms = GetTickCount64();
+                    if (s_tap_ms && now_ms - s_tap_ms <= 350) {
+                        s_tap_ms = 0;
+                        if (on && h == fm::kCustomHash) {
+                            // Already on Custom: nothing to do.
+                        } else if (s_seated < 2.0 || !fm::wheel_custom_on_wheel()) {
+                            logf("custom-radio: double-tap Right: not now (%s)",
+                                 s_seated < 2.0 ? "just got in" : "Custom isn't on the radio wheel");
+                        } else {
+                            const auto r = inv.try_call<bool>(N::AUDIO::_CHANGE_ENTITY_RADIO_STATION, veh, fm::kCustomHash, true, false);
+                            logf("custom-radio: double-tap Right: radio on Custom (%s)",
+                                 r.has_value() ? (*r ? "ok" : "the game said no") : "call failed");
+                        }
+                    } else {
+                        s_tap_ms = now_ms;
                     }
                 }
             }
