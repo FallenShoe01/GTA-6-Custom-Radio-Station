@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! Please include your **radio.log**: without it most problems can't be found.
+        Thanks for reporting! Your **radio.log** is required: without it most problems can't be found.
         It's in your VISE `plugins` folder, inside the **gta6-custom-radio** folder (next to `gta6-custom-radio.asi`).
         Play until the problem happens, close the game, then take the log.
   - type: textarea
@@ -19,7 +19,7 @@ body:
     id: version
     attributes:
       label: Mod version
-      placeholder: "1.9.0"
+      placeholder: "1.9.2"
     validations:
       required: true
   - type: input
@@ -55,10 +55,14 @@ body:
     id: log
     attributes:
       label: radio.log
-      description: Open radio.log in Notepad, select all (Ctrl+A), copy and paste it here. If GitHub says it's too long, drag the file into the box below instead.
-      render: text
+      description: >-
+        Drag radio.log from the gta6-custom-radio folder into this box and wait for the upload to finish.
+        (You can also open it in Notepad, select all with Ctrl+A and paste it here, if it isn't too long.)
+      placeholder: Drag radio.log here
+    validations:
+      required: true
   - type: textarea
     id: files
     attributes:
-      label: Files and screenshots
-      description: Drag radio.log here if it was too long to paste. Screenshots or a short video help too.
+      label: Screenshots
+      description: Screenshots or a short video help too (optional).
