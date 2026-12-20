@@ -15,14 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Build with the newest VISE release (v0.8.0, ABI 1.8). The plugin still runs on older VISE:
+      # Build with the newest VISE release (v0.9.1, ABI 1.10). The plugin still runs on older VISE:
       # it checks for the ABI 1.1 table itself and uses newer host functions only when they are there.
-      - name: Get VISE SDK (v0.8.0)
+      - name: Get VISE SDK (v0.9.1)
         uses: actions/checkout@v4
         with:
           repository: letilav0/VISE
           # Pin the release commit, not the development branch.
-          ref: 0674cd579013902af0fc9668b1a75a1f4f7d2f48
+          ref: 9fea479fcf67e9f4b1d04b67640e50acb59873b8
           persist-credentials: false
           path: vise-sdk-src
 
