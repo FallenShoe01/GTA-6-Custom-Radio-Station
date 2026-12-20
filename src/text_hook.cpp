@@ -16,6 +16,8 @@
 #include <vise_game.hpp>
 #include "wheel_probe.hpp"
 
+#include <MinHook.h>
+
 #include <windows.h>
 
 #include <atomic>
@@ -238,13 +240,42 @@ bool text_hook_install(LogFn L, uint32_t template_label)
     if (!base) { L("text: game image not found"); return false; }
     uint8_t* target = base + kDictLookupRva;
     uint8_t cur[14] = {};
-    if (!rd((uintptr_t)target, cur, 14) || memcmp(cur, kPrologue, 14) != 0) {
+    if (!rd((uintptr_t)target, cur, 14)) {
+        L("text: dictionary lookup not readable, using fallback name");
+        return false;
+    }
+    // Another plugin (a translation mod, #121) may already have put a jump here. Then go through
+    // MinHook, which keeps that plugin's jump in its trampoline, so both hooks stay in the chain.
+    const bool other_hook = memcmp(cur, kPrologue, 14) != 0 &&
+        (cur[0] == 0xE9 || cur[0] == 0xE8 || (cur[0] == 0xFF && cur[1] == 0x25) || (cur[0] == 0x48 && cur[1] == 0xB8) ||
+         (cur[0] == 0x49 && cur[1] == 0xBB));
+    if (memcmp(cur, kPrologue, 14) != 0 && !other_hook) {
         L("text: dictionary lookup not where expected (different game build?), using fallback name");
         return false;
     }
     g_template_label = template_label;
     g_mem = static_cast<uint8_t*>(VirtualAlloc(nullptr, kMemSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     if (!g_mem) { L("text: alloc failed"); return false; }
+    if (other_hook) {
+        const MH_STATUS init = MH_Initialize();
+        void* orig = nullptr;
+        MH_STATUS st = (init == MH_OK || init == MH_ERROR_ALREADY_INITIALIZED)
+                           ? MH_CreateHook(target, reinterpret_cast<void*>(&detour), &orig) : init;
+        if (st == MH_OK) {
+            g_orig = reinterpret_cast<DictLookupFn>(orig);
+            st = MH_EnableHook(target);
+        }
+        if (st != MH_OK) {
+            L("text: another plugin already hooks the dictionary lookup and chaining failed (%s); using fallback name",
+              MH_StatusToString(st));
+            g_orig = nullptr;
+            return false;
+        }
+        g_installed = true;
+        L("text: another plugin already hooks the dictionary lookup at game+%X (a translation mod?); chained after it, Custom label %08X",
+          (unsigned)kDictLookupRva, kCustomLabel);
+        return true;
+    }
 
     // Trampoline: the 14 original bytes, then jmp [rip] back to target+14.
     uint8_t* tramp = g_mem + 0x1000;

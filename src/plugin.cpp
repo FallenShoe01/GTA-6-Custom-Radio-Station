@@ -336,7 +336,8 @@ const char kDefaultIni[] =
     "; [game sound] 1 = Custom's hidden track is one long show (The Vault's, 83 minutes) instead of songs that\n"
     "; change every few minutes, so your music rarely has to move to a new stream (0 = songs, as before)\n"
     "long_show=1\n"
-    "; 1 = give Custom its own name via a text hook (0 = safe mode, borrows a hidden station's name)\n"
+    "; 1 = give Custom its own name via a text hook (0 = safe mode: the game's text is never hooked, so\n"
+    "; translation mods keep working, and Custom borrows a hidden station's name)\n"
     "custom_text=1\n"
     "; wheel mode: fallback icon. 0 = legacy icon, 1-22 = use a numbered wheel station\n"
     "; (numbered in the order the game lists its stations; try a few)\n"
@@ -3898,8 +3899,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     fm::overlay_set_frame_hook(&pause_menu_frame);   // the settings page while no script ticks come (#70)
     if (api.register_tick(&on_tick, nullptr, &g_tick) == VISE_OK) {
         g_tick_registered = true;
-        // The wheel-open prompt is also an input signal when station text is borrowed.
-        if (g_cfg.wheel_mode) fm::text_hook_install(&logf,kTemplateLabel);
+        // custom_text=0 leaves the game's text lookup alone entirely, so translation mods keep it (#121).
+        if (g_cfg.wheel_mode && g_cfg.custom_text) fm::text_hook_install(&logf,kTemplateLabel);
         fm::pause_row::install(&logf,g_menu.act,host);
         logf("custom-radio: ready. %s", g_cfg.wheel_mode ? "Pick Custom on the radio wheel in a vehicle."
                                    : g_cfg.radio_off_mode ? "Set the radio wheel to OFF in a vehicle to hear Custom."
