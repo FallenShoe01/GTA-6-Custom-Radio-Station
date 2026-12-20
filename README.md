@@ -251,7 +251,7 @@ After **1**, setup asks whether to **also install Kerosene**, the mod menu. The 
 
 **Enter** chooses 2 if the installer finds any signs of VISE, even an incomplete installation. Otherwise it chooses 1. If you see **No complete VISE install detected**, choose **1** to install VISE unless your runner provides its own compatible loader.
 
-Custom Radio is built for the newest VISE (**0.8.0**) and has been tested with **VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1 and 0.8.0**. If one of these is already working, choose **2** to update just the radio. Other versions may work. If setup reports an incompatible interface, the radio won't load with that version.
+Custom Radio has been tested with **VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0, 0.9.0 and 0.9.1**. The newest, 0.9.1, is recommended. **Update Custom Radio before VISE, or both together:** Custom Radio 1.9.2 and older can't open their settings on VISE 0.9. If one of these is already working, choose **2** to update just the radio. Other versions may work. If setup reports an incompatible interface, the radio won't load with that version.
 
 <details>
 <summary>Command-line installs</summary>
@@ -335,6 +335,8 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 | No `radio.log` | Check the [radio folder](#where-your-files-live) for the runner you actually launched. On standalone setups, `gta6-custom-radio.asi` goes in `plugins`, beside the radio folder. Check `vise.log` for loading errors. |
 | `abi_mismatch` in `vise.log` | Using Custom Radio 1.7.0 with VISE 0.4.0? Update the radio to 1.7.1 or newer. Otherwise check the VISE version your runner loaded. |
 | No settings row | On VISE 0.5.0, update Custom Radio to 1.7.3 or newer and let your save finish loading. If the row is still missing, pause and look for **Custom Radio Settings** at the lower left. Click it or press **F7**: it opens with the keyboard in it (arrows to move, Left / Right to change, Enter to select, Tab between parts, F7 or Esc to go back). Try borderless mode if you can't see it. |
+| **Custom Radio Settings** opens the normal Settings, or nothing | Custom Radio 1.9.2 or older with VISE 0.9. Update Custom Radio. |
+| HUD text is small or in a plain font | Custom Radio 1.9.2 or older with VISE 0.5 or newer. Update Custom Radio. |
 | No Custom station | Get out of the car and back in. Check `wheel:` lines in `radio.log` and look for an old `gta6-fm.asi`. |
 | No sound | Check the selected source, Custom volume and the game's Media volume. For a speaker, also check its own volume. |
 | No Local Music source | Put a supported song in the active profile's `music` folder. Wait a few seconds and refresh **Sources → Local Files**. |

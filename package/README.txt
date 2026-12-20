@@ -438,9 +438,10 @@ installation. Otherwise it chooses 1. If you see No complete VISE install
 detected, choose 1 to install VISE unless your runner provides its own compatible
 loader.
 
-Custom Radio is built for the newest VISE (0.8.0) and has been tested with VISE
-0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1 and 0.8.0. If one of these is already working, choose 2 to
-update just the radio. Other versions may work. If setup
+Custom Radio has been tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0,
+0.9.0 and 0.9.1. The newest, 0.9.1, is recommended. Update Custom Radio before
+VISE, or both together: Custom Radio 1.9.2 and older can't open their settings on
+VISE 0.9. If one of these is already working, choose 2 to update just the radio. Other versions may work. If setup
 reports an incompatible interface, the radio won't load with that version.
 
 Command-line installs
@@ -557,6 +558,12 @@ No settings row
   at the lower left. Click it or press F7: it opens with the keyboard in it
   (arrows to move, Left / Right to change, Enter to select, Tab between parts,
   F7 or Esc to go back). Try borderless mode if you can't see it.
+
+Custom Radio Settings opens the normal Settings, or nothing
+  Custom Radio 1.9.2 or older with VISE 0.9. Update Custom Radio.
+
+HUD text is small or in a plain font
+  Custom Radio 1.9.2 or older with VISE 0.5 or newer. Update Custom Radio.
 
 No Custom station
   Get out of the car and back in. Check wheel: lines in radio.log and look for an
