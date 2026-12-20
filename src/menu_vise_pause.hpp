@@ -10,7 +10,6 @@
 namespace fm::pause_row::api15 {
 #if VISE_ABI_MINOR >= 5
 using Command = vise_pause_command_v1;
-using Entry = vise_pause_entry_desc_v1;
 #else
 // ABI 1.5 additions to vise.h, not present in the stable 1.1 build SDK.
 struct Command {
@@ -18,6 +17,9 @@ struct Command {
     uint64_t event_rva;
     void *router, *event;
 };
+#endif
+// The ABI 1.5 entry (48 bytes). ABI 1.9 added icon fields after it, and VISE 0.9 still takes this
+// prefix size, while older hosts want at least 48: so it's always sent in this form.
 struct Entry {
     uint32_t size, flags;
     vise_str_view_t label;
@@ -25,7 +27,6 @@ struct Entry {
     int32_t (VISE_CALL *on_command)(void*, vise_handle_t, const Command*);
     void* user;
 };
-#endif
 struct Operations {
     vise_status_t (VISE_CALL *add)(void*, const Entry*, vise_handle_t*);
     vise_status_t (VISE_CALL *remove)(void*, vise_handle_t);
@@ -37,6 +38,8 @@ static_assert(sizeof(Operations)==32 && sizeof(Command)==32 && sizeof(Entry)==48
 static_assert(offsetof(Entry,user)==40 && offsetof(Command,event)==24);
 #if VISE_ABI_MINOR >= 5
 static_assert(offsetof(vise_host_api_v1,register_pause_entry)==offset);
+static_assert(offsetof(vise_pause_entry_desc_v1,user)==offsetof(Entry,user) &&
+              offsetof(vise_pause_entry_desc_v1,on_command)==offsetof(Entry,on_command));
 static_assert(offsetof(vise_host_api_v1,return_to_pause_entry)==offset+24);
 #endif
 
