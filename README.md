@@ -239,7 +239,7 @@ Open `radio-menu-theme` in the radio folder. Replace `body.ttf` or `heading.ttf`
 Close the game. On the **first screen**, choose **[1] Install / Update**. Select the folder containing your runner executable, paste the path or press **B** to browse. You can also drag the folder or executable onto the installer. For Larp, the parent folder works too.
 
 - **Standalone installer:** Downloads the latest public radio release each time you run it.
-- **ZIP:** Installs the radio version you extracted. Keep the installer beside `plugins` and `SOURCE.txt`. Running the installer on its own can fetch a different version.
+- **ZIP:** Extract the whole ZIP, then run the installer from the folder you extracted. It installs the version in that ZIP.
 
 Neither updates the radio in the background. Updates keep your settings, bindings, music, logo and YouTube links. Coming from 1.6.x? Use the new installer rather than replacing just the ASI so you also get the fonts and icons.
 
@@ -356,7 +356,7 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 | Missing progress bar or legend | In **Appearance**, check **Show progress bar** and **Show radio controls**. Check `enable_overlay` in `vise.ini`. With `enable_overlay=true`, the mod can draw through VISE. If it uses a separate window instead, try borderless or windowed mode. Game-only recordings may miss that window. Check `radio HUD:` in the log. |
 | Wrong buttons or missing icons | Check your bindings, `controls_preset` in `radio.ini` and **Appearance → Controller icons**. Use the full installer to restore missing theme files. |
 | Can't rebind in the menu | A controls preset owns every binding. Set **Controls → Controls preset** to **Custom** and restart. |
-| New settings are missing from `radio.ini` | The mod adds them when it starts. If they're still missing, the installer ran on its own and fetched the public release instead of the build you extracted. Run it from the extracted folder, beside `plugins` and `SOURCE.txt`. |
+| New settings are missing from `radio.ini` | The mod adds them when it starts. If they're still missing, extract the whole ZIP again and run the installer from that folder. |
 | Inputs happen twice | If Larp or Vodka already handles keyboard input, close the game, rename `plugins\vise-mnk.asi` to `vise-mnk.asi.off` and restart. Rename it back to undo. |
 
 ### Reporting a problem

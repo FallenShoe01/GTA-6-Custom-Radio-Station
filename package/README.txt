@@ -14,8 +14,7 @@ For GTA VI 1.0.2.1 on Windows with a VISE-compatible runner. Using Frontier? Rea
 the Frontier setup instructions first.
 
 1. Close the game. Extract the whole ZIP outside your game and runner folders.
-   Keep plugins and SOURCE.txt next to Install-GTA6-Custom-Radio.cmd. Run that
-   file from the extracted folder.
+   Run Install-GTA6-Custom-Radio.cmd from the folder you extracted.
 2. Choose [1] Install / Update and select your runner folder. At the VISE prompt,
    choose 1 for a fresh install or 2 to keep a working VISE.
 3. Add music. Start the game and open Pause > Custom Radio Settings > Sources >
@@ -410,8 +409,8 @@ folder works too.
 
 - Standalone installer: Downloads the latest public radio release each time you
   run it.
-- ZIP: Installs the radio version you extracted. Keep the installer beside plugins
-  and SOURCE.txt. Running the installer on its own can fetch a different version.
+- ZIP: Extract the whole ZIP, then run the installer from the folder you
+  extracted. It installs the version in that ZIP.
 
 Neither updates the radio in the background. Updates keep your settings, bindings,
 music, logo and YouTube links. Coming from 1.6.x? Use the new installer rather
@@ -625,9 +624,8 @@ Can't rebind in the menu
   Custom and restart.
 
 New settings are missing from radio.ini
-  The mod adds them when it starts. If they're still missing, the installer ran
-  on its own and fetched the public release instead of the build you extracted.
-  Run it from the extracted folder, beside plugins and SOURCE.txt.
+  The mod adds them when it starts. If they're still missing, extract the whole
+  ZIP again and run the installer from that folder.
 
 Inputs happen twice
   If Larp or Vodka already handles keyboard input, close the game, rename
