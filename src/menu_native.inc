@@ -27,6 +27,7 @@ struct Placement {
 constexpr Placement settings_order[]={
     {"controls_preset",controls_tab,preset_section,"Controls preset"},
 
+    {"double_tap_custom",controls_tab,wheel_section,"Double-tap Right for Custom"},
     {"pad_wheel_next_track",controls_tab,wheel_section,"Next song"},
     {"pad_wheel_prev_track",controls_tab,wheel_section,"Previous song"},
     {"scrub_step_seconds",controls_tab,wheel_section,"Seek step (seconds)"},
