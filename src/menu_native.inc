@@ -98,7 +98,7 @@ constexpr int full_scale=100;
 bool hold_time(const Field& f){
     return f.key=="pause_hold_seconds" || f.key=="repeat_hold_seconds" || f.key=="source_hold_seconds";
 }
-int slider_scale(const Field& f){return f.key=="now_playing_seconds"?1000:hold_time(f)?10:1;}
+int slider_scale(const Field& f){return f.key=="outside_volume"?100:f.key=="now_playing_seconds"?1000:hold_time(f)?10:1;}
 const Placement* placement(const Field& f){
     for(const auto& p:settings_order)if(f.key==p.key)return &p;
     return nullptr;
@@ -174,6 +174,24 @@ void NativePane::tab(unsigned t){
     current_tab=int(t);
     refresh();
 }
+bool NativePane::open_exit_confirmation(){
+    if(!active() || current_tab<0 || page!=Page::root || !menu.act.request_exit_game)return false;
+    // The sidebar can open Settings on any tab. Keep the prompt, focus and
+    // possible error feedback on the tab the game is actually displaying.
+    auto from=std::string("game.exit");
+    if(current_tab!=advanced_tab){
+        auto tab_name=upper(std::string(stock::tabs[current_tab].title));
+        const auto first=std::find_if(rows.begin(),rows.end(),[&](const NativeRow& r){return r.tab==tab_name;});
+        if(first==rows.end())return false;
+        from=first->id;
+    }
+    menu.flush_slider();
+    cancel();
+    return_id=std::move(from);
+    navigate(Page::exit_confirm,"exit.cancel");
+    refresh();
+    return true;
+}
 // Use the same comparison for the prompt, native footer and actual write.
 static bool differs_from_default(const Field& f,const std::string& value){
     if(value==f.def)return false;
@@ -209,6 +227,8 @@ void NativePane::refresh(){
             auto p=placement(*f);
             auto section=p?std::string(p->heading):short_tab(f->group);
             if(f->key=="volume" || f->key=="game_radio_volume")section="Volume";
+            if(spotify_vehicle_option(*f) || parking_option(*f))section="Spotify in cars";
+            if(spotify_fade_level(*f) || spotify_timing(*f))section="Spotify fades";
             if(f->key=="button_names")section=short_tab(groups[appearance_tab]);
             auto label=p?std::string(p->label):f->label;
             if(f->key=="volume")label="Custom Radio";
@@ -263,8 +283,28 @@ void NativePane::refresh(){
                         "Choose Limit or Fixed to manage the app volume.");
                 else if(key=="level_target" || key=="level_mode")
                     paragraph("Turn on \"Even out song volume\" in Playback.");
+                else if(key=="game_sound")
+                    paragraph("Available in radio wheel mode.");
                 else if(key.starts_with("spotify_") && value("spotify")!="1")
                     paragraph("Turn on Spotify in Sources.");
+                else if(parking_option(*f) || spotify_fade_level(*f) || spotify_timing(*f) || spotify_vehicle_option(*f)){
+                    if(menu.audio_path()==AudioPath::starting)
+                        paragraph("Game audio is starting. Reopen Settings in a moment.");
+                    else if(parking_option(*f) && value("play_outside_car")!="1")
+                        paragraph("Turn on outside playback first.");
+                    else if(value("spotify")!="1")
+                        paragraph("Turn on Spotify in Sources.");
+                    else if(upper(value("mode"))!="WHEEL")
+                        paragraph("Available in radio wheel mode.");
+                    else if(menu.audio_path()==AudioPath::game && upper(value("spotify_player"))=="BROWSER")
+                        paragraph("Set Player to Automatic or Desktop app.");
+                    else if(key=="spotify_parked_seconds")
+                        paragraph("Turn off Follow car radio power and enable outside playback and Keep Spotify near parked car.");
+                    else if(key=="spotify_double_tap")
+                        paragraph("Turn on \"Keep Spotify near parked car\" first.");
+                    else if(key=="spotify_door_muffle")
+                        paragraph("Turn on outside playback first.");
+                }
                 else if(key.starts_with("spotify_") && upper(value("spotify_player"))=="BROWSER")
                     paragraph("Set Player to Automatic or Desktop app.");
                 else if(key.starts_with("youtube_preload") && std::atoi(value("youtube_cache_mb").c_str())<=0)
@@ -318,7 +358,10 @@ void NativePane::refresh(){
                     minimum=int(std::round(f->low*scale));
                     max=int(std::round(f->high*scale))-minimum;
                     now=std::clamp(int(std::round(x*scale))-minimum,0,max);
-                    if(!p && !unit(*f).empty())label+=" ("+unit(*f)+")";
+                    if(f->key=="spotify_parked_seconds")label+=" (seconds)";
+                    else if(f->key=="outside_range")label+=" (m)";
+                    else if(spotify_timing(*f))label+=" (ms)";
+                    else if(!p && !unit(*f).empty())label+=" ("+unit(*f)+")";
                 }
                 if(cache_size(*f)){
                     // Give ordinary caches useful pointer travel. Expand for
@@ -337,13 +380,19 @@ void NativePane::refresh(){
                     stride=50;
                     if(enabled)paragraph("Current: "+display+" of "+std::to_string(cache)+" MiB cache"
                         "\nSelect to enter an exact size.");
+                }else if(f->key=="spotify_parked_seconds"){
+                    stride=60;
+                    if(enabled)paragraph("Current setting is "+display+". Select to enter exact seconds from 0 to 3600.");
+                }else if(spotify_timing(*f)){
+                    stride=int(step(*f));
+                    if(enabled)paragraph("Select to enter an exact time in milliseconds.");
                 }else if(hold_time(*f)){
                     stride=5;   // half a second
                     if(enabled)paragraph("Current: "+display+"\nSelect to enter a time in seconds.");
                 }else if(duration){
                     stride=100;
                     if(enabled)paragraph("Current: "+display+"\nSelect to enter a time in seconds.");
-                }else if(enabled)help+="\nSelect to enter an exact value.";
+                }else if(enabled && f->key!="outside_volume")help+="\nSelect to enter an exact value.";
                 if(v!=menu.setting(*f) && menu.pending_slider!=f)
                     paragraph("The closest allowed value is shown. Your original setting has not changed.");
             }else{
@@ -358,13 +407,19 @@ void NativePane::refresh(){
                 modified=true;
                 if(enabled)rows.back().flags|=NativeRow::reset;
             }
-            if(numeric(*f))rows.back().flags|=NativeRow::exact;
+            // The parked volume slider covers each whole percent directly. The raw editor expects a fraction.
+            if(numeric(*f) && f->key!="outside_volume")rows.back().flags|=NativeRow::exact;
             rows.back().minimum=minimum;
             rows.back().step=stride;
         }
         // Restore All belongs to the category, even when a library link is focused.
         if(modified)for(auto i=begin;i<rows.size();++i)rows[i].flags|=NativeRow::reset_all;
     }
+    // Last root row keeps all existing indices stable. This action never resets settings.
+    if(menu.act.request_exit_game)
+        add(advanced_tab,"Game","game.exit","Exit Game",
+            std::string("Exit the game after confirmation.\n\n")+exit_warning,
+            NativeRow::action,0,1,true);
     roots=unsigned(rows.size());
     if(page!=Page::root && current_tab>=0)context_rows();
 }
@@ -428,6 +483,11 @@ void NativePane::load_library(){
 static constexpr int library_window=128;
 void NativePane::context_rows(){
     if(page==Page::value){draft_rows();return;}
+    if(page==Page::exit_confirm){
+        action("Exit Game?","exit.cancel","Cancel",exit_warning);
+        action("Exit Game?","exit.confirm","Exit Game",exit_warning);
+        return;
+    }
     auto& lib=youtube?links:files;
     const std::string title=youtube?"YouTube links":"Local files";
     if(page==Page::library){
@@ -665,7 +725,13 @@ bool NativePane::apply(unsigned ix,int value,uint32_t token){
     if(menu.pending_slider && menu.pending_slider!=f)menu.flush_slider();
     feedback=id; menu.message.clear();
 
-    if(page==Page::value)draft_event(id,value);
+    if(page==Page::exit_confirm){
+        if(id!="exit.cancel" && id!="exit.confirm")return false;
+        back(); // Retire the confirmation token before dispatching the request.
+        feedback=focus_id;
+        if(id=="exit.confirm")menu.message=confirmed_game_exit(menu.act);
+    }else if(id=="game.exit")return open_exit_confirmation();
+    else if(page==Page::value)draft_event(id,value);
     else if(page!=Page::root)library_event(id);
     else if(id=="files.open" || id=="links.open"){
         cancel();return_id=id;youtube=id=="links.open";

@@ -37,6 +37,7 @@ constexpr uint64_t kTooOld = kRate * 4;            // a stream further behind th
 // what you hear: a live source starts further behind so the game never reads past the newest sample.
 constexpr uint64_t kLeadLive = kRate * 80 / 100;
 std::atomic<bool> g_live{false};
+std::atomic<float> g_spotify_playback_gain{1.0f};
 constexpr float kSameLength = 0.2f;                // seconds
 constexpr uint8_t kCustomSource = 1;               // Custom's songs come from radio_back_country
 
@@ -177,6 +178,15 @@ std::atomic<unsigned long long> g_quiet_until{0};   // a skip / source change: i
 uint64_t g_hand_cursor = 0;
 unsigned long long g_hand_ms = 0;
 uint64_t g_hand_depth = 0;         // how far behind the newest sample that was
+// The decoder and parked output take turns consuming the live ring. Keep
+// the next unread frame, not an estimate of the delay based on wall time.
+struct ParkedFeed {
+    bool active = false;
+    uint64_t cursor = 0;
+    uint64_t returning_ms = 0;
+};
+ParkedFeed g_parked; // protected by g_ring_mu
+bool g_cabin_available = false; // armed only by a fresh flush, under g_ring_mu
 constexpr unsigned long long kHandKeepMs = 10000;   // a gap this long or longer: the music had moved on
 unsigned g_in_rate = 0;
 double g_in_pos = 1.0;             // resampler read position in g_work
@@ -188,6 +198,7 @@ struct Stream {
     uint32_t prev_crc = 0;
     bool custom = false;
     bool cursor_set = false;
+    float last_spotify_gain = 1.0f;
     uint64_t cursor = 0;
     // Packets, matched and replaced ones (counters), the catalog item it plays, its channels.
     uint32_t packets = 0, matched = 0, replaced = 0, item = 0, ch = 0;
@@ -293,6 +304,26 @@ void fill(Stream& s, float* out, uint32_t frames, uint32_t ch)
     {
         std::lock_guard<std::mutex> lk(g_ring_mu);
         const uint64_t w = g_written;
+        if (g_parked.active) {
+            // A muted Custom stream can still decode while the car is off.
+            // Let apply() report its presence without advancing either reader.
+            s.cursor_set = s.refill = false;
+            s.short_frames = 0;
+            seh_zero(out, tmp.size() * sizeof(float));
+            return;
+        }
+        if (g_parked.returning_ms && frames) {
+            // Only a real decoder packet consumes the handoff. A late return
+            // after the ring has moved on uses the usual live placement.
+            if (g_live.load() && g_parked.cursor >= g_flush_at && g_parked.cursor <= w &&
+                w - g_parked.cursor <= kTooOld) {
+                s.cursor = g_parked.cursor;
+                s.cursor_set = true;
+                s.refill = false;
+                s.last_spotify_gain = g_spotify_playback_gain.load();
+            }
+            g_parked = {};
+        }
         const uint64_t lead = g_live.load() ? kLeadLive : kLead;
         bool placed = false;
         if (!s.cursor_set || s.cursor + kTooOld < w || s.cursor > w) {
@@ -322,13 +353,26 @@ void fill(Stream& s, float* out, uint32_t frames, uint32_t ch)
         // After running out: stay silent until half the lead is buffered again. Reading each bit the moment
         // it arrived kept the stream at the very edge, so it ran out again and again: heard as crackling.
         if (s.refill && w - s.cursor >= lead / 2) s.refill = false;
+        // Apply current speech and parked-car gain at read time. Pre-mixing these
+        // into the live ring would make them lag by up to the whole capture lead.
+        const bool live_audio = g_live.load();
+        const float level = live_audio ? g_spotify_playback_gain.load() : 1.0f;
+        if (!live_audio || placed || s.refill) s.last_spotify_gain = level;
+        const float start_gain = s.last_spotify_gain;
+        const uint32_t ramp = (std::min)(frames, kRate / 200u); // at most 5 ms
         uint32_t i = 0;
         for (; !s.refill && i < frames && s.cursor < w; ++i, ++s.cursor) {
             const size_t k = (size_t)(s.cursor % kRing) * 2;
-            if (ch == 2) { tmp[i * 2] = g_ring[k]; tmp[i * 2 + 1] = g_ring[k + 1]; }
-            else tmp[i] = 0.5f * (g_ring[k] + g_ring[k + 1]);
+            const float a = i + 1 < ramp && level != start_gain ?
+                start_gain + (level - start_gain) * (float(i + 1) / ramp) : level;
+            if (ch == 2) { tmp[i * 2] = g_ring[k] * a; tmp[i * 2 + 1] = g_ring[k + 1] * a; }
+            else tmp[i] = 0.5f * (g_ring[k] + g_ring[k + 1]) * a;
         }
-        if (i > 0) { g_hand_cursor = s.cursor; g_hand_ms = GetTickCount64(); g_hand_depth = w - s.cursor; }
+        s.last_spotify_gain = level;
+        if (i > 0) {
+            g_cabin_available = false;
+            g_hand_cursor = s.cursor; g_hand_ms = GetTickCount64(); g_hand_depth = w - s.cursor;
+        }
         // The music ran out while Custom plays (the player fell behind): note gaps you'd hear.
         if (i < frames && g_custom_playing.load()) {
             if (!s.refill) {
@@ -907,6 +951,9 @@ void game_audio_uninstall()
     g_on = false;
     {
         std::lock_guard<std::mutex> lk(g_st_mu);
+        std::lock_guard<std::mutex> rl(g_ring_mu);
+        g_parked = {};
+        g_cabin_available = false;
         if (g_match_file) { std::fclose(g_match_file); g_match_file = nullptr; }
     }
     if (g_slot) {
@@ -1023,12 +1070,94 @@ void game_feed_push(const int16_t* in, size_t frames, unsigned rate, float gain)
 
 void game_audio_set_custom_playing(bool on) { g_custom_playing = on; }
 
+void game_feed_set_spotify_gain(float gain)
+{
+    g_spotify_playback_gain = std::isfinite(gain) ? std::clamp(gain, 0.0f, 1.0f) : 1.0f;
+}
+
 void game_feed_set_live(bool on)
 {
     if (g_live.exchange(on) == on) return;
     // Switched between a live source and the others: streams take their place again at the new lead.
     std::lock_guard<std::mutex> lk(g_st_mu);
+    std::lock_guard<std::mutex> rl(g_ring_mu);
+    g_parked = {};
+    if (!on) g_cabin_available = false;
+    g_cur_cursor_set = false;
     for (auto& kv : g_streams) kv.second.cursor_set = false;
+}
+
+bool game_feed_begin_parked(unsigned* depth_ms, unsigned* cursor_age_ms)
+{
+    if (cursor_age_ms) *cursor_age_ms = 0;
+    std::lock_guard<std::mutex> lk(g_ring_mu);
+    if (depth_ms) *depth_ms = 0;
+    if (!g_on.load() || !g_live.load() || g_parked.active) return false;
+    // A fast second exit can precede the very first decoder packet on return.
+    const auto at = g_parked.returning_ms ? g_parked.cursor : g_hand_cursor;
+    const auto last = g_parked.returning_ms ? g_parked.returning_ms : g_hand_ms;
+    const auto age = GetTickCount64() - last;
+    if (!last || age > 1500 || at < g_flush_at ||
+        (!g_parked.returning_ms && at == g_flush_at) || at >= g_written ||
+        g_written - at > kTooOld) return false;
+    if (cursor_age_ms) *cursor_age_ms = unsigned(age);
+    g_parked = {true, at, 0};
+    g_cabin_available = false;
+    if (depth_ms) *depth_ms = unsigned((g_written - at) * 1000 / kRate);
+    return true;
+}
+
+bool game_feed_start_cabin(unsigned* depth_ms)
+{
+    constexpr unsigned lead_ms = 360;
+    constexpr uint64_t lead = kRate * lead_ms / 1000;
+    std::lock_guard<std::mutex> lk(g_ring_mu);
+    if (depth_ms) *depth_ms = 0;
+    // A decoder may already have polled the empty feed. Only actual reads
+    // count. A previous song's handoff timestamp cannot veto a fresh start.
+    if (!g_on.load() || !g_live.load() || !g_cabin_available ||
+        g_parked.active || g_parked.returning_ms || g_written - g_flush_at < lead) return false;
+    g_parked = {true, g_written - lead, 0};
+    g_cabin_available = false;
+    if (depth_ms) *depth_ms = lead_ms;
+    return true;
+}
+
+size_t game_feed_read_parked(int16_t* stereo, size_t frames)
+{
+    if (!stereo || !frames) return 0;
+    std::lock_guard<std::mutex> lk(g_ring_mu);
+    if (!g_parked.active || !g_live.load() || !g_on.load()) return 0;
+    auto& at = g_parked.cursor;
+    if (at < g_flush_at || at >= g_written || g_written - at > kTooOld) return 0;
+    const auto count = (std::min)(frames, size_t(g_written - at));
+    for (size_t i = 0; i < count; ++i, ++at) {
+        const size_t k = size_t(at % kRing) * 2;
+        for (int c = 0; c < 2; ++c)
+            stereo[2*i+c] = int16_t(std::clamp(g_ring[k+c] * 32768.f, -32768.f, 32767.f));
+    }
+    return count;
+}
+
+void game_feed_end_parked(bool resume_native)
+{
+    std::lock_guard<std::mutex> sl(g_st_mu);
+    std::lock_guard<std::mutex> rl(g_ring_mu);
+    if (!g_parked.active && !g_parked.returning_ms) return;
+    if (resume_native && !g_parked.active) return;
+    // Also invalidate copied cursors used by a hidden-song transition. Other
+    // decoders may never have read a single packet during parked playback.
+    g_cur_cursor_set = false;
+    for (auto& kv : g_streams) kv.second.cursor_set = false;
+    const auto at = g_parked.cursor;
+    if (resume_native && g_live.load() && g_on.load() && at >= g_flush_at &&
+        at <= g_written && g_written - at <= kTooOld) {
+        g_flush_at = at; // no other newly placed stream can replay the parked tail
+        g_parked = {false, at, GetTickCount64()};
+    } else {
+        g_flush_at = g_written;
+        g_parked = {};
+    }
 }
 
 float game_feed_ahead()
@@ -1060,7 +1189,10 @@ void game_audio_song_sent() { g_switch_until = GetTickCount64() + 600; }
 void game_feed_flush()
 {
     std::lock_guard<std::mutex> lk(g_ring_mu);
+    g_parked = {};
+    g_cabin_available = true;
     g_flush_at = g_written;
+    g_in_rate = 0; // Discard the previous stream's interpolation history on the next push.
     g_quiet_until = GetTickCount64() + 4000;
 }
 

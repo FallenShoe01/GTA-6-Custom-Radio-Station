@@ -22,6 +22,7 @@
 #include "logo_off.hpp"
 #include "radio_engine.hpp"
 #include "vehicle_music.hpp"
+#include "spotify_dialogue.hpp"
 #include "wheel_probe.hpp"
 #include "wheel_inject.hpp"
 #include "world_mix.hpp"
@@ -49,6 +50,9 @@
 #include "wheel_hold.hpp"
 
 #include <vise_game.hpp>
+#include "spotify_game_signals.hpp"
+#include "spotify_route.hpp"
+#include "parked_volume.hpp"
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -143,6 +147,7 @@ struct Config {
     int  volume = 90;
     int  start_station = 0;
     bool pause_unfocused = false;
+    bool exit_game_menu = false;   // optional pause action, read once on startup
     bool show_song = true;               // put the song playing on Custom in its wheel label
     bool song_lines = true;              // the wheel's own song title / artist lines for Custom
     std::string wheel_text = "{station}";   // Custom's wheel label while a song plays
@@ -201,6 +206,17 @@ struct Config {
     float now_playing_seconds = 4.0f, now_playing_x = 0.0165f, now_playing_y = 0.695f;
     int  media_slider = 1;                            // which game volume slider is Media (radio)
     bool spotify_auto_car = false, spotify_keep_pause = false, spotify_exit_y = true;
+    int spotify_dialogue_volume = 25;
+    int spotify_call_volume = 15;
+    int spotify_cutscene_volume = 20;
+    int spotify_fade_ms = 120;
+    int spotify_hold_ms = 600;
+    int spotify_recovery_ms = 900;
+    bool spotify_car_memory = true;
+    bool spotify_double_tap = true;
+    bool spotify_follow_game_radio = false;
+    int spotify_parked_seconds = 0;
+    int spotify_door_muffle = 35;
     bool play_outside = true;                         // keep playing from the car after getting out
     float outside_range = 35.0f;                      // metres until it fades out
     float outside_volume = 0.7f;                      // level just outside the car
@@ -267,9 +283,9 @@ const char kDefaultIni[] =
     "mode=wheel\n"
     "; wheel mode: name shown on the radio wheel\n"
     "station_name=Custom\n"
-    "; 1 = Custom is played by the game's own sound engine (car, speakers, outside: real direction,\n"
-    ";     distance, walls). Needs custom-index.lsix next to this file; dj-index.lsix there also keeps\n"
-    ";     the DJ quiet on Custom. 0 = the plugin plays it itself (the settings marked [own player]).\n"
+    "; Playback > Use game audio. Restart to apply. Select Custom for the game's speakers.\n"
+    "; 1 = prefer the game audio path. Leave the LSIX indexes installed.\n"
+    "; 0 = Direct. Spotify desktop can also use Direct when the car radio shuts off.\n"
     "game_sound=1\n"
     "; extra loudness in dB for Custom through the game (game_sound=1): the game plays radio quieter\n"
     "; than the plugin's own player. A limiter keeps loud songs from distorting. 0 = none.\n"
@@ -458,11 +474,21 @@ const char kDefaultIni[] =
     "now_playing_x=0.0165\n"
     "now_playing_y=0.695\n"
     ";\n"
-    "; [own player] the next settings only matter with game_sound=0; otherwise the game's own sound\n"
-    "; does all of this (outside the car, speakers in the world, direction and muffling).\n"
-    "; keep Custom playing from the car after you get out while the engine and radio stay on,\n"
-    "; fading out with distance like the game's radio (range 5-100 metres; level just outside, 0-1)\n"
+    "; Spotify desktop in wheel mode supports these controls with game audio and Direct.\n"
+    "; Set the parked-car range in metres (5-100) and starting level (0-1).\n"
     "spotify_auto_car=0\nspotify_keep_pause=0\nspotify_exit_y=1\n"
+    "spotify_dialogue_volume=25\n"
+    "spotify_call_volume=15\n"
+    "spotify_cutscene_volume=20\n"
+    "spotify_fade_ms=120\n"
+    "spotify_hold_ms=600\n"
+    "spotify_recovery_ms=900\n"
+    "spotify_car_memory=1\n"
+    "spotify_double_tap=1\n"
+    "spotify_follow_game_radio=0\n"
+    "; Parked time after exit, in seconds. 0 disables the timer. 60 is one minute.\n"
+    "spotify_parked_seconds=0\n"
+    "spotify_door_muffle=35\n"
     "play_outside_car=1\n"
     "outside_range=35\n"
     "outside_volume=0.7\n"
@@ -764,6 +790,7 @@ Config parse_config(const std::string& text)
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
         else if (k == "START_STATION") c.start_station = atoi(v.c_str());
         else if (k == "PAUSE_WHEN_UNFOCUSED") c.pause_unfocused = atoi(v.c_str()) != 0;
+        else if (k == "EXIT_GAME_MENU") c.exit_game_menu = trim(v) == "1";
         else if (k == "SHOW_SONG") c.show_song = atoi(v.c_str()) != 0;
         else if (k == "SONG_LINES") c.song_lines = atoi(v.c_str()) != 0;
         else if (k == "WHEEL_TEXT")
@@ -829,11 +856,22 @@ Config parse_config(const std::string& text)
         else if (k == "NOW_PLAYING_Y") c.now_playing_y = (float)atof(v.c_str());
         else if (k == "MEDIA_SLIDER") c.media_slider = atoi(v.c_str());
         else if (k == "SPOTIFY_AUTO_CAR") c.spotify_auto_car = atoi(v.c_str()) != 0;
+        else if (k == "SPOTIFY_DIALOGUE_VOLUME") c.spotify_dialogue_volume = std::clamp(atoi(v.c_str()), 0, 100);
+        else if (k == "SPOTIFY_CALL_VOLUME") c.spotify_call_volume = std::clamp(atoi(v.c_str()), 0, 100);
+        else if (k == "SPOTIFY_CUTSCENE_VOLUME") c.spotify_cutscene_volume = std::clamp(atoi(v.c_str()), 0, 100);
+        else if (k == "SPOTIFY_FADE_MS") c.spotify_fade_ms = std::clamp(atoi(v.c_str()), 40, 500);
+        else if (k == "SPOTIFY_HOLD_MS") c.spotify_hold_ms = std::clamp(atoi(v.c_str()), 0, 2000);
+        else if (k == "SPOTIFY_RECOVERY_MS") c.spotify_recovery_ms = std::clamp(atoi(v.c_str()), 100, 3000);
+        else if (k == "SPOTIFY_CAR_MEMORY") c.spotify_car_memory = atoi(v.c_str()) != 0;
+        else if (k == "SPOTIFY_DOUBLE_TAP") c.spotify_double_tap = atoi(v.c_str()) != 0;
+        else if (k == "SPOTIFY_FOLLOW_GAME_RADIO") c.spotify_follow_game_radio = atoi(v.c_str()) != 0;
+        else if (k == "SPOTIFY_PARKED_SECONDS") c.spotify_parked_seconds = bounded_setting("spotify_parked_seconds", v, c.spotify_parked_seconds);
+        else if (k == "SPOTIFY_DOOR_MUFFLE") c.spotify_door_muffle = std::clamp(atoi(v.c_str()), 0, 80);
         else if (k == "SPOTIFY_KEEP_PAUSE") c.spotify_keep_pause = atoi(v.c_str()) != 0;
         else if (k == "SPOTIFY_EXIT_Y") c.spotify_exit_y = atoi(v.c_str()) != 0;
         else if (k == "PLAY_OUTSIDE_CAR") c.play_outside = atoi(v.c_str()) != 0;
         else if (k == "OUTSIDE_RANGE") c.outside_range = bounded_setting("outside_range", v, c.outside_range);
-        else if (k == "OUTSIDE_VOLUME") c.outside_volume = (float)atof(v.c_str());
+        else if (k == "OUTSIDE_VOLUME") c.outside_volume = bounded_setting("outside_volume", v, c.outside_volume);
         else if (k == "GAME_SOUND") c.game_sound = atoi(v.c_str()) != 0;
         else if (k == "PLAY_FROM_RADIOS") c.play_from_radios = atoi(v.c_str()) != 0;
         else if (k == "RADIO_RANGE") c.radio_range = bounded_setting("radio_range", v, c.radio_range);
@@ -2292,38 +2330,6 @@ void pause_menu_frame()
     service_pause_menu(true, game_focused());
 }
 
-// A connected phone call (VISE 0.7+ watches the game's call screen): Custom pauses for it like the game's own
-// stations go quiet, and carries on after (issue #100). Older VISE: no call is ever seen.
-bool phone_call_connected()
-{
-    struct CallInfo { uint32_t size, state, active_id, screen_registered, applied, is_on_call, can_launch, reserved; };
-    using CallState = vise_status_t (VISE_CALL*)(void* ctx, CallInfo* out);
-    using GetGameUi = int (VISE_CALL*)(void* out_api, uint32_t api_size);
-    constexpr size_t kCtx = 16, kCallState = 504;   // vise_gameui_api_v1: ctx, phone_call_state (VISE 0.7.1 / 0.8.0)
-    static void* ctx = nullptr;
-    static CallState call_state = nullptr;
-    static ULONGLONG retry = 0;
-    if (!call_state) {
-        const ULONGLONG now = GetTickCount64();
-        if (now < retry) return false;
-        retry = now + 5000;
-        HMODULE core = GetModuleHandleW(L"vise_core.dll");
-        const auto get = core ? reinterpret_cast<GetGameUi>(GetProcAddress(core, "vise_core_get_gameui_api")) : nullptr;
-        alignas(8) uint8_t table[1024] = {};
-        if (!get || !get(table, sizeof table)) return false;
-        uint32_t size = 0, version = 0;
-        memcpy(&size, table, 4);
-        memcpy(&version, table + 4, 4);
-        if (version != 1 || size < kCallState + sizeof(void*)) { retry = ~0ull; return false; }   // this VISE can't tell
-        memcpy(&ctx, table + kCtx, sizeof ctx);
-        memcpy(&call_state, table + kCallState, sizeof call_state);
-        if (!ctx || !call_state) { call_state = nullptr; retry = ~0ull; return false; }
-    }
-    CallInfo info{};
-    info.size = sizeof info;
-    return call_state(ctx, &info) == VISE_OK && info.screen_registered && info.is_on_call;
-}
-
 // remember_position: keep the song and place in state.ini (#94).
 void remember_position(bool now)
 {
@@ -2356,7 +2362,6 @@ void VISE_CALL on_tick(void*, double dt)
     flush_log_to_host();
     if (!g_engine_started) return;
     g_last_tick_ms = GetTickCount64();
-    g_engine.heartbeat();
 
     const vise::game::NativeInvoker inv(g_host);
 
@@ -2612,7 +2617,7 @@ void VISE_CALL on_tick(void*, double dt)
     static vise::NativeHandle previous_car{};
     const bool same_car = in_vehicle && same(veh,previous_car);
     static VehicleMusic music;
-    const bool car_music = g_cfg.wheel_mode && !g_cfg.game_sound && g_spotify_station >= 0;
+    const bool car_music = g_cfg.wheel_mode && g_spotify_station >= 0;
     if (!same_car) {
         music.enter(car_music && g_cfg.spotify_auto_car && in_vehicle && g_engine.select_station(g_spotify_station));
         if (music.active) {
@@ -2622,6 +2627,16 @@ void VISE_CALL on_tick(void*, double dt)
             logf("auto-radio: Spotify selected on vehicle entry");
         }
     }
+    // The live setting changes the Spotify output policy, never the
+    // game's tuning. Other sources and world speakers keep their routing.
+    const bool follow_power = car_music && g_cfg.spotify_follow_game_radio &&
+                              g_engine.station_index()==g_spotify_station;
+    static int last_power_mode=-1;
+    if (last_power_mode != int(g_cfg.spotify_follow_game_radio)) {
+        last_power_mode = int(g_cfg.spotify_follow_game_radio);
+        logf("spotify: follow car radio power %s", last_power_mode ? "ON" : "OFF (parked fade)");
+    }
+    g_engine.set_spotify_follow_power(g_cfg.wheel_mode && g_cfg.spotify_follow_game_radio);
     previous_car = veh;
     const auto prior_station = g_last_station_hash;
     const bool radio_was_off = g_radio_on_last == 0;
@@ -2676,7 +2691,8 @@ void VISE_CALL on_tick(void*, double dt)
                 }
             }
             const bool radio_off = !on;
-            selected = autoplay || (h == fm::kCustomHash && !radio_off) || g_custom_on;
+            selected = fm::SpotifyPower::selected(follow_power,g_game_sound,on,h==fm::kCustomHash,
+                           autoplay || (h==fm::kCustomHash && !radio_off) || g_custom_on);
             // The wheel's song lines: only this vehicle, and only while its radio plays Custom.
             fm::song_hook_set_player_vehicle(veh.lo, veh.hi);
             if (h == fm::kCustomHash && !radio_off) fm::song_hook_set_vehicle(veh.lo, veh.hi);
@@ -2730,6 +2746,16 @@ void VISE_CALL on_tick(void*, double dt)
         selected = g_custom_on;
     }
 
+    // In seat-only mode retain an existing Spotify selection through
+    // engine shutoff. Never start a stopped source or override a station.
+    const bool seat_only = car_music && !follow_power && !g_cfg.spotify_exit_y &&
+                           g_engine.station_index() == g_spotify_station;
+    if (seat_only && same_car && was_custom && !selected && g_radio_on_last == 0 &&
+        fm::SpotifyParkingTimer::retain(follow_power,g_cfg.spotify_exit_y,same_car,was_custom,
+            false, inv.call<bool>(N::VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING,veh))) {
+        selected = true;
+        if (!radio_was_off) logf("spotify: keeping music until vehicle exit");
+    }
     g_custom_live = selected && in_vehicle;
     const auto seen=std::max(fm::song_hook_last_call_ms(),fm::text_hook_wheel_open_ms());
     const auto radio_seen=fm::song_hook_last_radio_answer_ms();
@@ -2806,26 +2832,53 @@ void VISE_CALL on_tick(void*, double dt)
     bool outside = false;
     float gain = 1.0f;
     int src_kind = 0;           // where Custom is heard from: 1 = the car (from outside), 2 = a radio object
+    float local_distance = 0.f;
     vise::Vec3 src_pos{};
     const vise::Vec3 me = ped.valid() ? inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, ped, true) : vise::Vec3{};
     auto dist = [](const vise::Vec3& a, const vise::Vec3& b) {
         return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
     };
     static ExitGesture exitY;
-    const bool virtualCar = car_music && g_cfg.play_outside && g_engine.station_index() == g_spotify_station;
-    const bool allowExit = virtualCar && g_cfg.spotify_exit_y;
+    const bool spotify_car = car_music && g_engine.station_index() == g_spotify_station;
+    const bool virtualCar = spotify_car && g_cfg.play_outside;
+    bool parked_custom = false;
+    static fm::SpotifyParkingTimer parked_timer;
+    static vise::NativeHandle finished_car{};
+    const auto exclude_car = [&](vise::NativeHandle car) {
+        finished_car=car;
+        g_radio_scan=0.0;
+        g_custom_speaker_near=false;
+        g_radio_found=false;
+    };
+    if (finished_car.valid() && (in_vehicle || !spotify_car || follow_power))
+        exclude_car({});
+    if (seat_only && !in_vehicle && g_custom_veh.valid()) {
+        exclude_car(g_custom_veh);
+        g_custom_veh={};
+        logf("spotify: stopped at vehicle exit (seat only)");
+    }
+    const bool allowExit = !follow_power && virtualCar && g_cfg.spotify_exit_y &&
+        !ExitGesture::tuned_away(in_vehicle, g_custom_live, g_radio_on_last == 1, g_last_station_hash, fm::kCustomHash);
     if (!allowExit) exitY = {};
     const bool keepCar = allowExit && exitY.update(GetTickCount64(),
-        focused && !g_game_paused && (g_pad_now & ~g_pad_prev & XINPUT_GAMEPAD_Y),
-        in_vehicle, in_vehicle && !same_car, g_custom_live || (was_custom && (!in_vehicle || same_car)));
+        focused && !wheel_open && !g_game_paused && (g_pad_now & ~g_pad_prev & XINPUT_GAMEPAD_Y),
+        in_vehicle, in_vehicle && !same_car, g_custom_live || (was_custom && (!in_vehicle || same_car)), g_cfg.spotify_double_tap);
+    // The game cuts power before the ped is fully out. Keep the current song
+    // going through that short interval, but never start a paused player.
+    const bool fadingExit = keepCar && in_vehicle && same_car && g_active &&
+        !g_user_paused && !g_game_paused && same(g_custom_veh, veh) &&
+        (g_last_station_hash == fm::kCustomHash || g_last_station_hash == 0 || g_radio_on_last == 0);
+    if (fadingExit && !selected) selected = true;
+
     if (g_cfg.wheel_mode && in_vehicle) {
         // Remember the car while Custom plays in it. The game can switch the radio's on-flag off
         // while the player is still climbing out, so only forget it for another station / car.
         if (g_custom_live) { g_custom_veh = veh; g_outside_grace = 1.0; }
         else if (!same(g_custom_veh, veh) || (!keepCar && g_last_station_hash != 0 && g_last_station_hash != fm::kCustomHash))
             g_custom_veh = {};
-    } else if (!g_game_sound && g_cfg.wheel_mode && g_cfg.play_outside && g_custom_veh.valid() && ped.valid()) {
+    } else if ((!g_game_sound || virtualCar) && g_cfg.wheel_mode && g_cfg.play_outside && g_custom_veh.valid() && ped.valid()) {
         const bool exists = inv.call<bool>(N::ENTITY::DOES_ENTITY_EXIST, g_custom_veh);
+        if (!exists) exitY = {};
         const bool engine = exists && inv.call<bool>(N::VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING, g_custom_veh);
         const bool on = exists && inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, g_custom_veh);
         const uint32_t st = exists ? inv.call<uint32_t>(N::AUDIO::_GET_ENTITY_RADIO_STATION, g_custom_veh) : 0;
@@ -2841,12 +2894,16 @@ void VISE_CALL on_tick(void*, double dt)
         // GET_IS_VEHICLE_ENGINE_RUNNING reads 0 for a parked car with the engine left on.
         (void)engine;
         const bool radio = on && (st == fm::kCustomHash || tuned == fm::kCustomHash);
+        parked_custom = radio;
         if (radio) g_outside_grace = 1.0; else g_outside_grace -= dt;   // ride out a brief flicker
-        if (exists && (virtualCar ? keepCar : g_outside_grace > 0.0)) {
+        if (exists && (virtualCar ? fm::SpotifyPower::outside(follow_power, radio, keepCar) : g_outside_grace > 0.0)) {
             src_pos = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, g_custom_veh, true);
             src_kind = 1;
             outside = true;
-            if (virtualCar && dist(me, src_pos) >= std::max(5.0f, g_cfg.outside_range)) {
+            if (virtualCar && dist(me, src_pos) >= (follow_power ? kSpeakerHearing : std::max(5.0f, g_cfg.outside_range))) {
+                if (!follow_power) exclude_car(g_custom_veh);
+                gain = 0.0f; // Never publish full gain on the tick that stops parked playback.
+                logf("custom-radio: Spotify parked range reached (%.1f m)", follow_power ? kSpeakerHearing : g_cfg.outside_range);
                 exitY = {};
                 g_custom_veh = {};
                 outside = false;
@@ -2858,11 +2915,24 @@ void VISE_CALL on_tick(void*, double dt)
     } else if (!in_vehicle) {
         g_custom_veh = {};
     }
+    const bool timed_car = virtualCar && !follow_power && src_kind == 1 && keepCar;
+    const bool was_armed = parked_timer.armed && parked_timer.setting==g_cfg.spotify_parked_seconds;
+    const float timer_gain = parked_timer.update(std::uint32_t(g_last_game_timer),timed_car,
+        !g_game_paused && !g_user_paused && (focused || !g_cfg.pause_unfocused),g_cfg.spotify_parked_seconds);
+    if (parked_timer.armed && !was_armed)
+        logf("spotify: parked timer started (%d seconds)",g_cfg.spotify_parked_seconds);
+    if (timed_car && timer_gain<=0.f) {
+        logf("spotify: parked timer expired (%d seconds)",g_cfg.spotify_parked_seconds);
+        exclude_car(g_custom_veh);
+        exitY={}; g_custom_veh={}; parked_timer={};
+        outside=false; src_kind=0; gain=0.f;
+    }
     // Radios in the world (portable speakers, stereos) tuned to Custom: play from the nearest one,
     // unless Custom already plays in the car you're in. Checked 4 times a second.
     // With game sound the game plays them itself; the scan then only tells the song-name hook which
     // radios are on Custom.
-    if (g_cfg.wheel_mode && (g_game_sound || (g_cfg.play_from_radios && !g_custom_live)) && ped.valid()) {
+    if (g_cfg.wheel_mode && fm::RadioPriority::allow_speakers(g_game_sound, g_cfg.play_from_radios,
+                                                               in_vehicle, g_custom_live) && ped.valid()) {
         g_radio_scan -= dt;
         if (g_radio_scan <= 0.0) {
             g_radio_scan = 0.25;
@@ -2872,6 +2942,8 @@ void VISE_CALL on_tick(void*, double dt)
             static std::vector<std::pair<fm::RadioObject, long long>> s_seen;   // last state per object, for the log
             for (const fm::RadioObject& o : fm::radio_objects_list()) {
                 const vise::NativeHandle h{o.lo, o.hi};
+                // The just-stopped car may also be reported as a world radio.
+                if (finished_car.valid() && same(finished_car,h)) continue;
                 long long key = 0;
                 uint32_t st = 0;
                 vise::Vec3 p{};
@@ -2925,11 +2997,17 @@ void VISE_CALL on_tick(void*, double dt)
         const bool car = src_kind == 1;
         const float range = std::max(5.0f, car ? g_cfg.outside_range : g_cfg.radio_range);
         const float d = dist(me, src_pos);
-        // Real sound: half as loud each time the distance doubles (from 1.5 m), then a gentle
-        // fade to silence over the last 30% of the range.
-        const float law = 1.5f / std::max(1.5f, d);
-        const float edge = std::clamp((range - d) / (0.3f * range), 0.0f, 1.0f);
-        gain = std::clamp(car ? g_cfg.outside_volume : g_cfg.radio_volume, 0.0f, 1.0f) * law * edge * edge;
+        if (car && virtualCar) {
+            const bool game_distance = g_game_sound && parked_custom && !g_engine.spotify_fallback();
+            gain = follow_power ? 1.f : fm::parked_spotify_gain(d, range, g_cfg.outside_volume, game_distance);
+            gain *= timer_gain;
+            local_distance = timer_gain * fm::parked_spotify_gain(d, range, g_cfg.outside_volume, false);
+        } else {
+            // Preserve the existing falloff for world speakers and other players.
+            const float law = 1.5f / std::max(1.5f, d);
+            const float edge = std::clamp((range - d) / (0.3f * range), 0.0f, 1.0f);
+            gain = std::clamp(car ? g_cfg.outside_volume : g_cfg.radio_volume, 0.0f, 1.0f) * law * edge * edge;
+        }
         if (g_cfg.spatial_sound) {
             // Which way you face: from the camera to your character (third person); in first person
             // (camera on the character) from the camera's rotation, z = heading in radians.
@@ -2976,6 +3054,25 @@ void VISE_CALL on_tick(void*, double dt)
     }
     g_outside_last = outside;
     g_engine.set_gain(gain);
+    // Scope a custom volume adjustment to the actual car, including when
+    // Spotify is playing from it on foot. Other sources use the original path.
+    static fm::CarLevels car_levels;
+    const auto car_key = [&]() -> fm::CarLevels::Key {
+        if (!g_cfg.spotify_car_memory || !car_music || g_engine.station_index() != g_spotify_station)
+            return {};
+        const auto h = in_vehicle && selected ? veh :
+                       src_kind == 1 ? g_custom_veh : vise::NativeHandle{};
+        return {h.lo, h.hi};
+    };
+    const auto adjust_level = [&](bool custom, int delta) {
+        const auto key = car_key();
+        if (custom && key.valid() && g_engine.volume() > 0) {
+            const int changed = car_levels.adjust(key, g_engine.volume(), delta);
+            logf("auto-radio: car Spotify volume %d", changed);
+            return changed;
+        }
+        return volume_saves.adjust(custom, delta, g_vol_ms);
+    };
 
     // Wheel source feedback belongs to this menu, not the following drive.
     // Separate player notifications (e.g. added links) retain their own timer.
@@ -3017,7 +3114,7 @@ void VISE_CALL on_tick(void*, double dt)
         if (step_now) {
             const int d = dir * std::clamp(g_cfg.volume_step,1,fm::menu::max_wheel_volume_step);
             g_vol_ms = GetTickCount64();
-            g_vol_shown = volume_saves.adjust(g_custom_live || speaker_input,d,g_vol_ms);
+            g_vol_shown = adjust_level(g_custom_live || speaker_input,d);
         }
     }
     // Volume keys work with the wheel open or closed. They changed the volume without showing
@@ -3025,7 +3122,7 @@ void VISE_CALL on_tick(void*, double dt)
     // is open, or a short note otherwise.
     if (k_up != k_down) {
         g_vol_ms = GetTickCount64();
-        g_vol_shown = volume_saves.adjust(true, k_up ? 5 : -5, g_vol_ms);
+        g_vol_shown = adjust_level(true, k_up ? 5 : -5);
         if (!session.visible) note("Custom Radio volume " + std::to_string(g_vol_shown) + "%");
     }
     if (g_song_state == 0 && g_cfg.wheel_mode &&
@@ -3211,7 +3308,10 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_game_sound && g_cfg.wheel_mode) {
         static vise::NativeHandle s_left{};
         static double s_grace = 0.0;
-        if (in_vehicle) {
+        // The Spotify exit gesture above owns its range. Do not let the
+        // generic 40 m tail restart this source after the selected cutoff.
+        if (spotify_car) { s_left = {}; s_grace = 0.0; }
+        else if (in_vehicle) {
             // The radio's on-flag can go off while you are still climbing out: only another station / car forgets it.
             if (g_custom_live) { s_left = veh; s_grace = 1.0; }
             else if (!same(s_left, veh) || (g_last_station_hash != 0 && g_last_station_hash != fm::kCustomHash)) s_left = {};
@@ -3230,19 +3330,98 @@ void VISE_CALL on_tick(void*, double dt)
     const bool world_mix_on = g_cfg.world_genre != "none" && (g_cfg.world_genre != "any" ||
         g_cfg.world_share > 0 || g_cfg.car_share > 0 || g_cfg.place_share > 0);
     const bool heard = g_game_sound && !in_vehicle &&
-        (g_custom_speaker_near || ((left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
-    static bool s_call = false;
-    static double s_call_check = 0.0;
-    s_call_check -= dt;
-    if (s_call_check <= 0.0) {
-        s_call_check = 0.25;
-        const bool call = phone_call_connected();
-        if (call != s_call) logf("custom-radio: phone call %s", call ? "connected: Custom pauses" : "over: Custom carries on");
-        s_call = call;
+        (g_custom_speaker_near || (!spotify_car && (left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
+    // One VISE call-screen sample feeds the transport and the volume envelope.
+    // Choose again on a source switch, even when a call is already in progress.
+    const bool spotify_source = g_spotify_station >= 0 && g_engine.station_index() == g_spotify_station;
+    const bool enhanced = spotify_source && g_cfg.wheel_mode;
+    const auto route = fm::SpotifyRoute::choose(enhanced, g_game_sound, in_vehicle, selected,
+        g_radio_on_last == 1 && g_last_station_hash == fm::kCustomHash,
+        src_kind == 1, parked_custom, g_engine.spotify_fallback(), follow_power);
+    // Publish the route after the physical speaker levels below.
+    const bool direct_output = !follow_power && (!g_game_sound || route.local_audio());
+    static auto last_route = fm::SpotifyRoute::idle;
+    const auto audible_route = (selected && in_vehicle) || outside || heard ? route.kind : fm::SpotifyRoute::idle;
+    if (last_route != audible_route) {
+        last_route = audible_route;
+        logf("custom-radio: Spotify route %s",
+             audible_route == fm::SpotifyRoute::idle ? "idle" : route.label());
     }
-    const bool active = ((selected && in_vehicle) || outside || heard) && !g_user_paused && !g_game_paused && !s_call &&
-                        (focused || !g_cfg.pause_unfocused);
-    g_engine.set_clock_running(!g_user_paused && !g_game_paused && !s_call && (focused || !g_cfg.pause_unfocused));
+    static fm::RadioCallReader phone;
+    static fm::CallPlayback calls;
+    const bool previous_call = calls.connected;
+    calls.update(dt, enhanced, [&] { return phone.connected(now); });
+    if (previous_call != calls.connected)
+        logf("custom-radio: phone call %s", calls.connected ?
+            (enhanced ? "connected (Spotify level)" : "connected (Custom pause)") : "ended");
+    const bool running = calls.running(g_user_paused, g_game_paused, focused, g_cfg.pause_unfocused);
+    const bool active = ((selected && in_vehicle) || outside || heard) && running;
+    // The stock station can power on late. Preserve the slider for manual switches.
+    const bool block_stock = fm::RadioPriority::block_stock(
+        g_cfg.mute_game_radio && g_cfg.wheel_mode && direct_output,
+        in_vehicle, selected, spotify_source, g_last_station_hash, fm::kCustomHash);
+    const int radio_level = fm::RadioPriority::level(block_stock, g_game_vol);
+    if (radio_level >= 0 && radio_level != g_game_vol_applied) {
+        fm::radio_volume_set(radio_level / 100.0f);
+        g_game_vol_applied = radio_level;
+    }
+    static bool guarding = false;
+    if (guarding != block_stock) {
+        guarding = block_stock;
+        logf("auto-radio: stock station guard %s", guarding ? "on" : "off");
+    }
+
+    static fm::SpotifyDialogue dialogue;
+    static fm::DialogueFilter filter;
+    static fm::CabinDoors doors;
+    static const char* reason = "idle";
+    const bool follow_dialogue = active && enhanced &&
+        (g_cfg.spotify_dialogue_volume < 100 || g_cfg.spotify_call_volume < 100 ||
+         g_cfg.spotify_cutscene_volume < 100);
+    if (!follow_dialogue) filter = {};
+    const bool previously_low = dialogue.low();
+    const auto old_request = dialogue.requested;
+    const float speech_gain = dialogue.mix(follow_dialogue, dt, [&] {
+        const auto voice = filter.update(now, fm::read_story_voice(inv, ped, calls.connected));
+        const bool call = voice == fm::Voice::call;
+        const bool scene = !call && vise::game::AnimScene(inv).is_cutscene_playing();
+        reason = scene ? "cutscene" : fm::DialogueFilter::label(voice);
+        return fm::SpotifyDialogue::choose(call, scene, voice != fm::Voice::none,
+                                           g_cfg.spotify_call_volume, g_cfg.spotify_cutscene_volume,
+                                           g_cfg.spotify_dialogue_volume);
+    }, {g_cfg.spotify_fade_ms, g_cfg.spotify_hold_ms, g_cfg.spotify_recovery_ms});
+    if (dialogue.requested >= 0 && dialogue.requested < 100 &&
+        (!previously_low || (old_request >= 0 && old_request != dialogue.requested))) {
+        logf("custom-radio: Spotify dialogue lowering volume (%s, %d%%)", reason, dialogue.requested);
+    } else if (previously_low && !dialogue.low()) {
+        logf("custom-radio: Spotify dialogue normal volume");
+    }
+    const auto key = car_key();
+    g_engine.set_spotify_car_offset(car_levels.offset(key));
+    const auto parked = (active && spotify_source && !follow_power && !in_vehicle && src_kind == 1)
+                      ? fm::CarLevels::Key{g_custom_veh.lo,g_custom_veh.hi} : fm::CarLevels::Key{};
+    const float cabin_gain = doors.tick(parked, now, dt, g_cfg.spotify_door_muffle, [&] {
+        return fm::widest_cabin_door(inv, g_custom_veh);
+    });
+    g_engine.set_spotify_dialogue_gain(speech_gain * cabin_gain);
+    // Publish even during native playback, before the route can change. The
+    // first local block must never see the in-car unity gain on power loss.
+    const auto exterior = fm::SpotifySpeakerLevel::outside(src_kind==1, g_cfg.outside_volume,
+        g_cfg.spotify_door_muffle, local_distance, cabin_gain, speech_gain);
+    // Undo only positive game-only boost for the short pre-ignition speaker.
+    // This runs on the game thread. Only convert dB after a settings change.
+    static float last_boost = -1.f, cabin_trim = 1.f;
+    const float boost = std::clamp(g_cfg.music_boost, 0.f, 18.f);
+    if (boost != last_boost) {
+        cabin_trim = std::pow(10.f, -boost / 20.f);
+        last_boost = boost;
+    }
+    const float speaker = seat_only && in_vehicle ? cabin_trim * speech_gain :
+                          (!in_vehicle && finished_car.valid() && !outside ? 0.f : exterior);
+    g_engine.set_spotify_speaker(speaker, enhanced && selected && in_vehicle && !fadingExit,
+                                 cabin_trim * speech_gain);
+    g_engine.set_spotify_direct(route.force_direct());
+    g_engine.set_clock_running(running);
     // Custom tuned near you (your car, or a speaker), whether playing or paused.
     // (A speaker or car radio on Custom within 40 m counts too, before its song is recognized.)
     g_custom_here = (selected && in_vehicle) || outside || left_car || heard || (g_game_sound && g_custom_speaker_near);
@@ -3260,7 +3439,7 @@ void VISE_CALL on_tick(void*, double dt)
     // Latch it so a tick where the request cannot be made yet does not lose the edge.
     static bool s_tuned_request = false;
     if (!g_custom_live) s_tuned_request = false;
-    if (tuned || (music.active && !same_car)) s_tuned_request = true;
+    if (tuned || (music.active && !same_car && (!follow_power || selected))) s_tuned_request = true;
     if (s_tuned_request && !g_user_paused && request_selected_player(true)) s_tuned_request = false;
     // Custom tuned here and not paused means the player is wanted, however it got
     // tuned. State, not an edge: a dropped key press or a late station change cannot lose it.
@@ -3268,26 +3447,30 @@ void VISE_CALL on_tick(void*, double dt)
                         !g_engine.media_requested(g_engine.station_index());
     request_selected_player(wanted || (input && ((k_toggle && g_custom_on) ||
         (k_pause && custom_selected_prev && !g_user_paused))));
+    // Keep a native session quiet over a menu pause. The media helper can
+    // return it to the desktop on a real departure or an explicit user pause.
+    g_engine.set_spotify_native_selected(audible_route == fm::SpotifyRoute::native &&
+        !g_user_paused && (focused || !g_cfg.pause_unfocused));
     if (active != g_active) {
         g_active = active;
         logf("custom-radio: music %s (car %d, left car %d, speaker %d, paused %d)", active ? "runs" : "stops",
              selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, g_game_paused ? 1 : 0);
+        if (!active && selected && in_vehicle)
+            logf("custom-radio: playback held by %s", g_user_paused ? "manual pause" :
+                 g_game_paused ? "game menu" : !focused && g_cfg.pause_unfocused ? "window focus" : "call");
         g_engine.set_playing(active);
     }
+    // Publish the tick only once the new play/pause state is visible.
+    g_engine.heartbeat();
 
     // Keep the car's own radio silent while Custom plays (hotkey mode).
     const auto muteCar = in_vehicle ? veh : g_custom_veh;
-    const bool want_mute = !g_game_sound && !g_cfg.radio_off_mode && g_cfg.mute_game_radio &&
+    const bool want_mute = direct_output && !g_cfg.radio_off_mode && g_cfg.mute_game_radio &&
         ((selected && in_vehicle) || (virtualCar && src_kind == 1));
     if (g_muted_veh.valid() && (!want_mute || !same(g_muted_veh, muteCar))) {
         if (inv.call<bool>(N::ENTITY::DOES_ENTITY_EXIST, g_muted_veh))
             set_vehicle_radio_volume(inv, g_muted_veh, 1.0f);
         g_muted_veh = {};
-    }
-    // Game stations: their own volume on top of the Media slider (see radio_volume_hook.cpp).
-    if (g_game_vol >= 0 && g_game_vol != g_game_vol_applied) {
-        fm::radio_volume_set(g_game_vol / 100.0f);
-        g_game_vol_applied = g_game_vol;
     }
     {
         int sl[6];
@@ -3299,7 +3482,8 @@ void VISE_CALL on_tick(void*, double dt)
     }
     if (want_mute) {
         g_mute_timer -= dt;
-        if (!same(g_muted_veh, muteCar) || g_mute_timer <= 0.0) {
+        if (!same(g_muted_veh, muteCar) || g_mute_timer <= 0.0 ||
+            fm::RadioPriority::refresh_mute(in_vehicle, prior_station, g_last_station_hash, radio_was_off, g_radio_on_last == 1)) {
             set_vehicle_radio_volume(inv, muteCar, 0.0f);
             g_muted_veh = muteCar;
             g_mute_timer = 1.0;   // re-apply every second in case the game resets it
@@ -3465,12 +3649,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         data_root == mdir && !_wcsicmp(executable.c_str(),(bin+L"\\vodka.exe").c_str()) &&
         !_wcsicmp(mdir.c_str(),(bin+L"\\plugins").c_str()))
         start_soloist_worker(dir,mdir);
+    logf("custom-radio: Spotify levels (call %d, dialogue %d, cutscene %d)",
+         g_cfg.spotify_call_volume, g_cfg.spotify_dialogue_volume, g_cfg.spotify_cutscene_volume);
+    logf("custom-radio: parked Spotify early fade, range %.1f m, outside %.0f%%", g_cfg.outside_range, 100.f * g_cfg.outside_volume);
     volume_saves={};
     setup_radio_menu();
     fm::wheel_set_icon_slot(g_cfg.station_icon);
     // Game sound: the copied station keeps its songs, so the game streams them on Custom; their
     // decoded sound is then replaced with yours (game_audio.cpp). Without it, the copy stays silent.
     g_game_sound = g_cfg.wheel_mode && g_cfg.game_sound && fm::game_audio_install(&logf, dir + L"\\custom-index.lsix");
+    logf("custom-radio: game audio requested %d, attached %d, auto car %d, tap count %d",
+        g_cfg.game_sound, g_game_sound, g_cfg.spotify_auto_car, g_cfg.spotify_double_tap ? 2 : 1);
     g_game_sound_tries = (g_cfg.wheel_mode && g_cfg.game_sound && !g_game_sound) ? 30 : 0;   // retried once a second
     fm::wheel_set_silence(g_cfg.silence_clone && !g_game_sound);
     fm::wheel_set_carrier(g_game_sound && g_cfg.long_show ? kLongShowStation : 0);
@@ -3728,6 +3917,8 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     { std::lock_guard<std::recursive_mutex> wait(g_pause_menu_mu); }   // a frame that was serving the page is done
     fm::overlay_unbind_vise_hud();
     if (g_tick_registered) g_host.unregister_tick(g_tick);
+    fm::radio_volume_set(1.0f);
+    g_game_vol_applied = -1;
     g_tick_registered = false;
     native_panel.close();
     volume_saves.flush(GetTickCount64(),true);

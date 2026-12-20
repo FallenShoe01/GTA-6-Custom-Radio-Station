@@ -26,6 +26,7 @@ struct SharedPause {
         if(req.action==reset || req.action==all)
             return model.command(req.action==reset?8:9,req.index,req.token);
         if(!r.enabled)return false;
+        if(r.kind==Row::action && req.action!=select)return false;
         if(req.action==select && (r.flags&Row::exact))
             return model.command(6,req.index,req.token);
         int value=1;

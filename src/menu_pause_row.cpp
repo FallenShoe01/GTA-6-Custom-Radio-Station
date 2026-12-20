@@ -28,6 +28,9 @@ extern "C" {
     bool cr_publish(const Wire*,size_t);
     bool cr_install(uintptr_t,bool,bool);
     void cr_request_settings();
+    bool cr_exit_sidebar_supported();
+    void cr_set_exit_sidebar(bool registered);
+    bool cr_sidebar_can_select(bool exit_row);
     void cr_cancel_sidebar_return();
     bool cr_settings_input(void*);
     bool cr_uses_dictionary();
@@ -72,7 +75,18 @@ bool enable_direct(DirectHook& h){
 }
 bool ready=false, shared=false, via_vise=false;
 SharedPause companion;
-api15::PausePage official;
+api15::PausePage official, exit_page;
+std::atomic<bool> exit_selected{false}, exit_prompt{false};
+// VISE can remember a plugin row after focus moves to a stock destination.
+// Ignore that callback so the same press continues to Map or Settings.
+void request_sidebar_page(bool exit_row){
+    exit_prompt=false;
+    if(!cr_sidebar_can_select(exit_row))return;
+    exit_selected=exit_row;
+    cr_request_settings();
+}
+void request_radio_page(){ request_sidebar_page(false); }
+void request_exit_page(){ request_sidebar_page(true); }
 }
 // Native UI commands can arrive after the key was released. Default to
 // keyboard ownership in a draft instead of guessing from the held keys.
@@ -95,12 +109,17 @@ extern "C" void cr_log(const char* text){
     if(auto fn=report.load())fn("native radio: %s",text);
 }
 extern "C" bool cr_vise_activate() {
-    if(official.activate())return true;
+    const bool exit=exit_selected.load();
+    if((exit ? exit_page : official).activate()){
+        exit_prompt=exit;
+        return true;
+    }
     cr_log("VISE pause page busy; keeping normal Settings");
     return false;
 }
 extern "C" bool cr_vise_return() {
-    if(official.finish())return true;
+    exit_prompt=false;
+    if((exit_selected.load() ? exit_page : official).finish())return true;
     cr_log("VISE could not restore radio row focus");
     return false;
 }
@@ -159,6 +178,10 @@ void shutdown(){
     ready=false;
     shared=false;
     via_vise=false;
+    exit_prompt=false;
+    exit_selected=false;
+    cr_set_exit_sidebar(false);
+    exit_page.stop();
     official.stop();
     companion.stop();
     radio_menu_dictionary(false);
@@ -216,11 +239,16 @@ void install(LogFn log,const menu::Actions& actions,const vise_host_api_v1* host
         log("native radio: preserving runner text lookup; using shared radio dictionary");
     }
     if(use_api){
-        if(!official.defer(cr_request_settings,cr_settings_input)){
+        if(!official.defer(request_radio_page,cr_settings_input)){
             shutdown();
             shared=true;
             log("native radio: VISE pause setup failed; using the pause-only compatibility panel.");
             return;
+        }
+        if(actions.request_exit_game){
+            if(cr_exit_sidebar_supported() && exit_page.supported(host))
+                exit_page.defer(request_exit_page,cr_settings_input);
+            else cr_log("Exit Game available in Advanced only (sidebar navigation unavailable)");
         }
         log("native radio: deferring VISE pause entry until first script tick");
     }
@@ -244,8 +272,13 @@ bool service(menu::NativePane& model,const menu::Actions& actions,bool paused,bo
         shared=true;
         return false;
     }
-    if(result==api15::PausePage::Result::added)
+    if(result==api15::PausePage::Result::added){
         cr_log("Custom Radio Settings registered via VISE pause_menu API on first script tick");
+        const auto extra=exit_page.register_on_tick(true);
+        cr_set_exit_sidebar(extra==api15::PausePage::Result::added);
+        if(extra==api15::PausePage::Result::added) cr_log("Exit Game registered with confirmation and focus check");
+        if(extra==api15::PausePage::Result::failed) cr_log("Exit Game available in Advanced only");
+    }
     // The pause sidebar couldn't take the Custom Radio Settings row (a runner's own pause menu, issue #93): the
     // native page can't be reached, so the settings panel at the lower left (click or F7) stands in while it lasts.
     if(cr_sidebar_failed() && !cr_active()){
@@ -270,7 +303,11 @@ bool service(menu::NativePane& model,const menu::Actions& actions,bool paused,bo
         case 3: case 4:
             if(!model.apply(e.row,e.value,e.token))cr_log("ignored stale or unavailable radio edit");
             break;
-        case 5: model.tab(e.row);break;
+        case 5:
+            model.tab(e.row);
+            if(exit_prompt.exchange(false) && !model.open_exit_confirmation())
+                cr_log("Exit confirmation unavailable; use Advanced");
+            break;
         case 6: case 7: case 8: case 9:
             model.command(e.kind,e.row,e.token);break;
         }

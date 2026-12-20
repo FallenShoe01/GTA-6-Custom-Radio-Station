@@ -51,7 +51,7 @@ void spotify_set_apple_preferences(const std::string& player, bool launch);
 // Which app is Custom's source: 0 = none (the last one is paused, volume restored), 1 = Spotify,
 // 2 = Apple Music (app or music.apple.com), 3 = TIDAL (app or listen.tidal.com).
 void spotify_set_active(int target);
-void spotify_set_playing(bool playing);   // pause / resume with the game, radio, car
+void spotify_set_playback(bool playing, float volume); // paired transport and per-app mixer level (0..1)
 void spotify_next();
 void spotify_prev();
 void spotify_seek_by(int ms);
@@ -60,7 +60,6 @@ void spotify_set_shuffle(bool on);
 // song). The controller takes the player back to the song's start just before it ends (Spotify
 // ignores Windows' repeat-one request). spotify_state().repeat says while it lasts.
 void spotify_repeat(bool on, int times = 0);
-void spotify_set_volume(float v);         // 0..1, the player's volume in the Windows mixer
 SpotifyState spotify_state();
 
 } // namespace fm
