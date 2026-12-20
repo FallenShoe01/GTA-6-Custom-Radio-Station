@@ -2849,6 +2849,17 @@ void announce()
 int g_game_w = 0, g_game_h = 0;   // the game's output size (0 = unknown)
 
 #include "menu_spotify_live.inc"
+// The volume a station of yours, or a station in a group, plays at: its own, else its group's, else Custom's.
+static int station_volume(int x)
+{
+    return g_xeng[x] ? g_xeng[x]->volume() : g_extras[x].volume < 0 ? g_cfg.volume : g_extras[x].volume;
+}
+static int member_volume(int x, int m)
+{
+    const ExtraStation& g = g_extras[x];
+    const int v = g.members[m].volume < 0 ? g.volume : g.members[m].volume;
+    return v < 0 ? g_cfg.volume : v;
+}
 // The menu's Stations tab: the stations of your own (as found when the game started). Custom is not one of them.
 static std::vector<fm::menu::StationRow> menu_stations()
 {
@@ -2867,11 +2878,12 @@ static std::vector<fm::menu::StationRow> menu_stations()
                     "folder (stations\\" + narrow(folder_name(s.dir)) + "), then restart the game.";
             what += "\n\nPlace on the radio wheel: " + std::to_string(i + 1) + (i ? "" : " (right after Custom)");
             what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in the group's folder)" : "\nLogo: the group's own";
-            out.push_back({what, s.name + " (group, " + count + ")", 1});
+            out.push_back({what, s.name, 1});
             for (const auto& m : s.members)   // same order as station_refs
                 out.push_back({"In the group " + s.name + ". Press the source button while the group plays to switch to it.\n\nIts place on the "
                                "wheel and in the world are the group's.\n\nFolder: stations\\" + narrow(folder_name(s.dir)) + "\\" + narrow(folder_name(m.dir)) +
-                               "\n\nTo take it out of the group, move its folder to the stations folder and restart the game.", m.name, 4});
+                               "\n\nTo take it out of the group, move its folder to the stations folder and restart the game.", m.name, 4,
+                               m.source < 0 ? -1 : member_volume(int(i), int(&m - s.members.data()))});
             continue;
         }
         if (s.src.media == 1) { what = "Plays Spotify."; tag = "Spotify"; }
@@ -2892,7 +2904,7 @@ static std::vector<fm::menu::StationRow> menu_stations()
                 "\nNumber: " + std::to_string(s.id) + "\nPlace on the radio wheel: " + std::to_string(i + 1) + (i ? "" : " (right after Custom)");
         what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in its folder)" : "\nLogo: its own";
         if (s.is_auto) what += "\nMade for you from a source you turned on.";
-        out.push_back({what, s.name + (tag.empty() || same_name(tag, s.name) ? std::string() : " (" + tag + ")"), 1});
+        out.push_back({what, s.name + (tag.empty() || same_name(tag, s.name) ? std::string() : " (" + tag + ")"), 1, g_xeng[i] ? station_volume(int(i)) : -1});
     }
     for (const auto& [name, dir] : g_hidden) {
         const size_t cut = dir.find_last_of(L"\\/");
@@ -2998,7 +3010,7 @@ static std::map<std::string, std::string> menu_station_get(int ix)
     if (r.kind == 4) {   // in a group: its own name and sound; its place on the wheel and in the world are the group's
         const ExtraStation& g = g_extras[r.x];
         const ExtraStation::Member& s = g.members[r.member];
-        const int shuffle = s.shuffle < 0 ? g.shuffle : s.shuffle, volume = s.volume < 0 ? g.volume : s.volume;
+        const int shuffle = s.shuffle < 0 ? g.shuffle : s.shuffle;
         m["kind"] = "4";
         m["name"] = s.name;
         m["group"] = g.name;
@@ -3006,7 +3018,7 @@ static std::map<std::string, std::string> menu_station_get(int ix)
         m["has_engine"] = s.source >= 0 ? "1" : "0";
         m["local"] = s.source >= 0 && !s.streaming ? "1" : "0";
         m["shuffle"] = (shuffle < 0 ? g_cfg.shuffle : shuffle != 0) ? "1" : "0";
-        m["volume"] = std::to_string(volume < 0 ? g_cfg.volume : volume);
+        m["volume"] = std::to_string(member_volume(r.x, r.member));
         return m;
     }
     station_wheel_settings(r, m);
@@ -3019,7 +3031,7 @@ static std::map<std::string, std::string> menu_station_get(int ix)
     m["local"] = g_xeng[i] && !s.streaming ? "1" : "0";
     m["has_engine"] = g_xeng[i] ? "1" : "0";
     m["shuffle"] = (s.shuffle < 0 ? g_cfg.shuffle : s.shuffle != 0) ? "1" : "0";
-    m["volume"] = std::to_string(g_xeng[i] ? g_xeng[i]->volume() : s.volume < 0 ? g_cfg.volume : s.volume);
+    m["volume"] = std::to_string(station_volume(i));
     return m;
 }
 // A station in a group: its name, shuffle and volume, kept in its own station.ini.

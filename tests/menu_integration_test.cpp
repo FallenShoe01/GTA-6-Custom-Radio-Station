@@ -601,6 +601,14 @@ int wmain(int argc, wchar_t **argv) {
         REQUIRE(menu_stations().size()==3 && menu_stations()[1].kind==4 && station_refs().size()==3);
         REQUIRE(menu_station_get(0).at("is_group")=="1" && menu_station_get(1).at("group")=="Group");
         REQUIRE(menu_station_get(1).at("volume")=="40");   // the group's, until it has its own
+        REQUIRE(menu_stations()[0].name=="Group" && menu_stations()[0].volume==-1);
+        // The list shows a station's volume only when it has something to play.
+        REQUIRE(menu_stations()[1].volume==-1);
+        g_extras[0].members[0].source=0;
+        REQUIRE(menu_stations()[1].volume==40);
+        g_extras[0].members[0].volume=55;
+        REQUIRE(menu_stations()[1].volume==55);
+        g_extras[0].members[0].volume=-1;g_extras[0].members[0].source=-1;
         REQUIRE(menu_station_set(1,"volume","55").empty() && menu_station_get(1).at("volume")=="55" && menu_station_get(2).at("volume")=="40");
         menu_station_set(1,"shuffle","0");
         REQUIRE(menu_station_set(1,"name","Two").find("already called")!=std::string::npos);

@@ -13,6 +13,7 @@ struct SettingEdit {
 struct StationRow {
     std::string details, name;
     int kind = 0;
+    int volume = -1;   // 0-100; -1 = none of its own to show
 };
 struct Actions {
     std::function<std::string(const std::vector<SettingEdit>&)> save_batch;
