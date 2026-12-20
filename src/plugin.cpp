@@ -4884,7 +4884,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 }
                 logf("stations: your station %zu: \"%s\" (id %d, %08X): a group of %s (%zu local song(s)), %s", i + 1, s.name.c_str(), s.id,
                      s.hash, list.empty() ? "nothing to play yet (plays Custom's music)" : list.c_str(), total,
-                     s.logo.empty() ? "Custom's logo" : "its own logo");
+                     s.logo.empty() ? "Custom's logo" : s.logo.rfind(s.dir + L"\\logo.", 0) == 0 ? "its own logo"
+                                                      : "its first station's logo");
                 continue;
             }
             const size_t songs = s.files.size();
