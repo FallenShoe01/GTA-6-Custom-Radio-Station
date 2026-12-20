@@ -2,7 +2,7 @@
 
 Add your own station to GTA VI's radio wheel. Play local music, YouTube playlists, Plex, Subsonic servers (Navidrome, Gonic) or Spotify. With game audio on, you can hear the music coming from your car, muffled through closed doors and fading as you walk away.
 
-Rename the station, change controls and manage music from the pause menu. Add your own [station logo](#station-logo) with a single image file. Tune in from a car or a speaker, or let other drivers and shops pick Custom too. Custom doesn't add in-game DJ breaks or commercials.
+Rename the station, change controls and manage music from the pause menu. Add your own [station logo](#station-logo) with a single image file. Tune in from a car or a speaker, or let other drivers and shops pick Custom too. Turn on **Ad breaks** and Custom plays the game's own adverts and news between your songs.
 
 **[Download installer](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/Install-GTA6-Custom-Radio.cmd)** · [Download ZIP](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/GTA6-Custom-Radio.zip) · [What's new](.github/release_notes.md) · [All settings](SETTINGS.md)
 
@@ -10,7 +10,9 @@ Rename the station, change controls and manage music from the pause menu. Add yo
 
 For **GTA VI 1.0.2.1 on Windows** with a VISE-compatible runner. Using Frontier? Read the [Frontier setup instructions](#frontier) first.
 
-1. **Close the game.** Run `Install-GTA6-Custom-Radio.cmd`. If you downloaded the ZIP, extract **the whole ZIP outside your game folder** and run the installer inside it.
+1. **Close the game.** Then pick one:
+   - **Just the installer (easiest):** [download `Install-GTA6-Custom-Radio.cmd`](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/Install-GTA6-Custom-Radio.cmd) and double-click it. It can be anywhere, your Downloads folder is fine. It downloads the newest Custom Radio by itself. If Windows asks whether to run it, choose **Run** (or **More info → Run anyway**).
+   - **The ZIP:** [download the ZIP](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/GTA6-Custom-Radio.zip), extract **the whole ZIP outside your game folder**, and run `Install-GTA6-Custom-Radio.cmd` from the folder you extracted. It installs the version in that ZIP.
 2. **Choose [1] Install / Update** and select your runner folder. At the [VISE prompt](#which-vise-option-should-i-pick), choose **1** for a fresh install or **2** to keep a working VISE.
 3. **Add music.** Start the game and open **Pause → Custom Radio Settings → Sources → Local Files → Open Music Folder**. Drop in your songs or [choose another source](#music-sources).
 4. **Tune in.** Get in a car and select **Custom** on the radio wheel. With the wheel open, switch sources with **Page Down** on keyboard, **X** on Xbox or **Square** on PlayStation. For one ready-made layout per device, set a [controls preset](#controls-presets).
@@ -238,8 +240,8 @@ Open `radio-menu-theme` in the radio folder. Replace `body.ttf` or `heading.ttf`
 
 Close the game. On the **first screen**, choose **[1] Install / Update**. Select the folder containing your runner executable, paste the path or press **B** to browse. You can also drag the folder or executable onto the installer. For Larp, the parent folder works too.
 
-- **Standalone installer:** Downloads the latest public radio release each time you run it.
-- **ZIP:** Extract the whole ZIP, then run the installer from the folder you extracted. It installs the version in that ZIP.
+- **Just the installer:** download only `Install-GTA6-Custom-Radio.cmd` and run it from anywhere. It downloads the newest Custom Radio each time you run it, so it's also the easiest way to update.
+- **ZIP:** extract the whole ZIP, then run the installer from the folder you extracted. It installs the version in that ZIP.
 
 Neither updates the radio in the background. Updates keep your settings, bindings, music, logo and YouTube links. Coming from 1.6.x? Use the new installer rather than replacing just the ASI so you also get the fonts and icons.
 

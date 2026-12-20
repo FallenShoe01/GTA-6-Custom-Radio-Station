@@ -5,7 +5,7 @@ Play your own station in GTA VI. Use local music, YouTube playlists, Plex,
 Subsonic servers (Navidrome, Gonic) or Spotify in a car or at a speaker.
 
 Rename your station and change controls in the pause menu. Use your own logo.
-Custom doesn't add in-game DJ breaks or commercials.
+Turn on Ad breaks and Custom plays the game's own adverts and news between songs.
 
 QUICK START
 -----------
@@ -15,6 +15,8 @@ the Frontier setup instructions first.
 
 1. Close the game. Extract the whole ZIP outside your game and runner folders.
    Run Install-GTA6-Custom-Radio.cmd from the folder you extracted.
+   (No ZIP needed next time: Install-GTA6-Custom-Radio.cmd on its own, run from
+   anywhere, downloads the newest Custom Radio by itself.)
 2. Choose [1] Install / Update and select your runner folder. At the VISE prompt,
    choose 1 for a fresh install or 2 to keep a working VISE.
 3. Add music. Start the game and open Pause > Custom Radio Settings > Sources >
@@ -407,9 +409,10 @@ folder containing your runner executable, paste the path or press B to browse. Y
 can also drag the folder or executable onto the installer. For Larp, the parent
 folder works too.
 
-- Standalone installer: Downloads the latest public radio release each time you
-  run it.
-- ZIP: Extract the whole ZIP, then run the installer from the folder you
+- Just the installer: download only Install-GTA6-Custom-Radio.cmd and run it from
+  anywhere. It downloads the newest Custom Radio each time you run it, so it's
+  also the easiest way to update.
+- ZIP: extract the whole ZIP, then run the installer from the folder you
   extracted. It installs the version in that ZIP.
 
 Neither updates the radio in the background. Updates keep your settings, bindings,
