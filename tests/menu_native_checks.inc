@@ -114,7 +114,25 @@ static int check_native_radio(){
         REQUIRE(help.find("Saves automatically.")==std::string::npos);
     }
     REQUIRE(!field("pad_scrub_hold") && ix("pad_scrub_hold")==n.items().size());
-    REQUIRE(expected==82 && hidden==34);
+    REQUIRE(expected==96 && hidden==31);
+    REQUIRE(row("game_sound").tab=="PLAYBACK" && row("game_sound").kind==NativeRow::toggle);
+    REQUIRE(row("game_sound").enabled && row("game_sound").current==1);
+    REQUIRE(row("game_sound").help.find("Restart the game")!=std::string::npos);
+    REQUIRE(row("outside_range").tab=="PLAYBACK" && row("outside_volume").tab=="PLAYBACK");
+    REQUIRE(row("outside_range").minimum==5 && row("outside_range").maximum==95 && row("outside_range").current==30);
+    REQUIRE(row("outside_volume").current==70 && row("outside_volume").maximum==100);
+    REQUIRE(row("outside_range").enabled && row("outside_volume").enabled);
+    REQUIRE(row("spotify_dialogue_volume").tab=="PLAYBACK");
+    REQUIRE(row("spotify_dialogue_volume").kind==NativeRow::slider);
+    REQUIRE(row("spotify_dialogue_volume").current==25);
+    for(auto id:{"spotify_call_volume","spotify_cutscene_volume","spotify_fade_ms","spotify_hold_ms","spotify_recovery_ms",
+                 "spotify_car_memory","spotify_follow_game_radio","spotify_double_tap","spotify_door_muffle"}){
+        const auto r=row(id);
+        REQUIRE(r.tab=="PLAYBACK" && r.enabled && r.section.starts_with("SPOTIFY"));
+        REQUIRE(r.current+r.minimum==std::stoi(field(id)->def));
+    }
+    REQUIRE(row("spotify_fade_ms").step==10 && row("spotify_recovery_ms").step==50);
+    REQUIRE(row("spotify_door_muffle").maximum==80 && row("spotify_double_tap").kind==NativeRow::toggle);
     REQUIRE(row("volume").label=="Custom Radio (%)" && row("game_radio_volume").label=="Built-in stations (%)");
     REQUIRE(row("volume").help.find("100%")!=std::string::npos);
     REQUIRE(row("key_pause").label=="Play / pause: Pause");
@@ -123,7 +141,7 @@ static int check_native_radio(){
     REQUIRE(row("now_playing").help.find("\nEvery song:")!=std::string::npos);
     REQUIRE(row("spotify_player").help.find("\nWeb player:")!=std::string::npos);
     REQUIRE(row("world_genre").help.find("\nOff:")!=std::string::npos);
-    std::cout<<"PASS menu copy: 81 settings; separate defaults, controls, options and tips.\n";
+    std::cout<<"PASS menu copy: "<<expected<<" settings; separate defaults, controls, options and tips.\n";
     REQUIRE(row("volume").current==78 && row("volume").help.find("90%")!=std::string::npos);
     REQUIRE(change("volume",62) && change("volume",63) && !saves);
     REQUIRE(n.update(UINT64_MAX) && saves==1 && data["volume"]=="63");
@@ -246,12 +264,20 @@ static int check_native_radio(){
         if(spec->kind=="pad" && !item.id.starts_with("pad_wheel_"))
             REQUIRE(item.tab=="ADVANCED" && item.section=="CONTROLLER - ANYTIME");
         if(spec->kind=="int" || spec->kind=="float")
-            REQUIRE(item.kind==NativeRow::slider && (item.flags & NativeRow::exact));
+        {
+            REQUIRE(item.kind==NativeRow::slider);
+            if (item.id=="outside_volume") {
+                // Every value in the displayed percent range is reachable by slider.
+                // The unscaled fractional text editor is not offered for this row.
+                REQUIRE(!(item.flags & NativeRow::exact));
+                REQUIRE(item.minimum==0 && item.maximum==100 && item.step==1);
+            } else REQUIRE(item.flags & NativeRow::exact);
+        }
     }
     REQUIRE(controls==std::vector<std::string>({"PRESET","CONTROLLER - RADIO WHEEL","KEYBOARD SHORTCUTS"}));
     REQUIRE(advanced==std::vector<std::string>({"AUDIO","PLAYBACK","YOUTUBE","SPOTIFY","SPOTIFAST / SOLOIST","APPLE MUSIC","TIDAL","CONTROLLER - ANYTIME"}));
-    if(n.items().size()!=84)std::fprintf(stderr,"native rows: %zu\n",n.items().size());
-    REQUIRE(n.items().size()==84);
+    if(n.items().size()!=size_t(expected+2))std::fprintf(stderr,"native rows: %zu\n",n.items().size());
+    REQUIRE(n.items().size()==size_t(expected+2));
     REQUIRE(change("key_vol_down") && change("record") && n.input("[",false,true) && change("save"));
     REQUIRE(change("key_vol_up") && change("record") && n.input("]",false,true) && change("save"));
     REQUIRE(command(8,"key_vol_up") && data["key_vol_up"]=="=" && data["key_vol_down"]=="[");
@@ -432,8 +458,10 @@ static int check_native_radio(){
         REQUIRE(command(8,id) && data[id]==spec->def);
     }
     REQUIRE(change("spotify_player",2) && !row("spotify_boost").enabled && !row("spotify_launch").enabled);
+    REQUIRE(!row("spotify_dialogue_volume").enabled && !row("outside_range").enabled);
     REQUIRE(row("spotify_boost").help.find("Automatic or Desktop app")!=std::string::npos);
     REQUIRE(change("spotify_player",0) && row("spotify_boost").enabled);
+    REQUIRE(row("spotify_dialogue_volume").enabled && row("outside_range").enabled);
     REQUIRE(row("apple_music_player").enabled && row("apple_music_boost").enabled);
     REQUIRE(change("apple_music_player",2) && !row("apple_music_boost").enabled && !row("apple_music_launch").enabled);
     REQUIRE(row("apple_music_boost").help.find("Automatic, Desktop app or App window")!=std::string::npos);
@@ -450,6 +478,7 @@ static int check_native_radio(){
     a.audio=[](){return AudioPath::fallback;};
     n.open(a);
     REQUIRE(!row("music_boost").enabled && !row("world_genre").enabled);
+    REQUIRE(row("outside_range").enabled && row("outside_volume").enabled);
     REQUIRE(row("music_boost").help.find("through the game")!=std::string::npos);
     REQUIRE(row("music_boost").help.find("Select to")==std::string::npos);
     for(unsigned i=0;i<6;++i){n.tab(i);REQUIRE(fm::pause_row::publish(n));}
