@@ -1185,6 +1185,7 @@ float game_feed_ahead()
 }
 
 void game_audio_song_sent() { g_switch_until = GetTickCount64() + 600; }
+void game_audio_let_through() { g_switch_until = 0; }
 
 void game_feed_flush()
 {

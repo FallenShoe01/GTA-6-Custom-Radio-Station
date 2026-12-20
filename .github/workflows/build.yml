@@ -70,6 +70,7 @@ jobs:
           cmake -S . -B build/mod -A x64
           -DCMAKE_PREFIX_PATH="${{ github.workspace }}/sdk-install"
           -DVISE_ROOT="${{ github.workspace }}/vise-sdk-src"
+          -DGTA6CR_DEV_BUILD=${{ github.ref == 'refs/heads/main' && 'OFF' || 'ON' }}
 
       - name: Build
         run: cmake --build build/mod --config Release --parallel 4
