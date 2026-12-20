@@ -1,6 +1,6 @@
 #include "../src/radio_hud.hpp"
 #include "../src/menu_shared_pause.hpp"
-// The Stations page: the list in wheel order, the restart line, a station's page, a group's station and the world page.
+// The Stations page: the list, groups under their own headings, the restart line, a station's page and the world page.
 static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::string>& data){
     using namespace fm::menu;
     const auto kept=data;
@@ -55,18 +55,21 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
     p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
     REQUIRE(row("entry.0").section=="ON THE RADIO WHEEL: 3 OF 41 PLACES USED" && row("entry.4").section==row("entry.0").section);
-    REQUIRE(!has("entry.2") && !has("entry.3") && row("entry.1").label=="Retro (group, 2 stations)");
+    // A group: a heading of its own after the single stations, with its stations and then its settings.
+    REQUIRE(row("entry.2").section=="RETRO (GROUP, 2 STATIONS)" && row("entry.2").label=="1991" && row("entry.3").section==row("entry.2").section);
+    REQUIRE(row("entry.1").label=="Group settings" && row("entry.1").section==row("entry.2").section);
+    REQUIRE(ix("entry.0")<ix("entry.4") && ix("entry.4")<ix("entry.2") && ix("entry.2")<ix("entry.3") && ix("entry.3")<ix("entry.1") && ix("entry.1")<ix("entry.5"));
     REQUIRE(row("entry.5").section=="NOT ON THE RADIO WHEEL" && row("entry.6").section==row("entry.5").section);
-    // A group: its stations, then its own settings. A station in it: how it sounds, not its place.
-    REQUIRE(change("entry.1") && row("entry.2").label=="1991" && row("entry.3").section=="STATIONS IN THIS GROUP" && !has("entry.4"));
-    REQUIRE(row("st.name").section=="GROUP SETTINGS" && has("st.on_wheel") && has("st.world") && !has("st.volume") && !has("st.shuffle"));
-    REQUIRE(change("entry.3") && row("list").label=="Return to Retro" && has("st.volume") && has("st.shuffle") && !has("st.on_wheel") && !has("st.world"));
+    // The group's settings: its place, not how it sounds. A station in it, straight from the list: the other way round.
+    REQUIRE(change("entry.1") && !has("entry.2") && row("list").section==row("st.name").section);
+    REQUIRE(row("st.name").section.find("GROUP SETTINGS")!=std::string::npos && has("st.on_wheel") && has("st.world") && !has("st.volume") && !has("st.shuffle"));
+    REQUIRE(change("st.world") && row("list").label=="Return to group settings" && back() && (row("st.world").flags & NativeRow::focus));
+    REQUIRE(change("list") && (row("entry.1").flags & NativeRow::focus));
+    REQUIRE(change("entry.3") && row("list").label=="Return to list" && has("st.volume") && has("st.shuffle") && !has("st.on_wheel") && !has("st.world"));
     REQUIRE(change("st.volume",30) && set=="3 volume=30" && change("st.shuffle",1) && set=="3 shuffle=1");
     REQUIRE(change("st.open") && opened=="1993");
     REQUIRE(change("st.name") && p.input("Nineties") && change("save") && set=="3 name=Nineties");
-    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label=="Nineties" && has("st.on_wheel"));
-    REQUIRE(change("st.world") && row("list").label=="Return to group" && back() && has("entry.3"));
-    REQUIRE(change("list") && (row("entry.1").flags & NativeRow::focus) && !has("entry.3"));
+    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label=="Nineties" && has("entry.0"));
     // A station after the group: settings reach its own line.
     REQUIRE(change("entry.4") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
     REQUIRE(row("st.on_wheel").section=="RADIO WHEEL - AFTER A RESTART" && row("st.position").section==row("st.on_wheel").section);
@@ -97,6 +100,17 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     for(int i=0;i<200;++i)list.push_back({"Hidden","H"+std::to_string(i),2});
     REQUIRE(change("entry.0") && change("list") && has("next") && change("next"));
     REQUIRE(has("entry.128") && has("prev") && !has("entry.0") && change("prev") && has("entry.0"));
+    // A group across two parts keeps its heading on both, and its settings are on the second.
+    {
+        const auto all=list;
+        list.assign(1,{"Group","Big (group, 140 stations)",1});
+        for(int i=0;i<140;++i)list.push_back({"In it","M"+std::to_string(i),4});
+        p.close();p.open(a);p.tab(2);
+        REQUIRE(fm::pause_row::publish(p) && has("entry.1") && has("entry.128") && !has("entry.129") && !has("entry.0"));
+        REQUIRE(change("next") && has("entry.129") && row("entry.0").label=="Group settings" && row("entry.129").section=="BIG (GROUP, 140 STATIONS)");
+        REQUIRE(change("entry.0") && change("list") && (row("entry.0").flags & NativeRow::focus) && change("prev") && has("entry.1"));
+        list=all;
+    }
     p.close();
     // Off: only the switch and the folder.
     started=false;

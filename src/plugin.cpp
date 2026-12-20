@@ -2865,7 +2865,8 @@ static std::vector<fm::menu::StationRow> menu_stations()
             }
             what += "\n\nThe source button switches between them. To change the group, move station folders in or out of its "
                     "folder (stations\\" + narrow(folder_name(s.dir)) + "), then restart the game.";
-            what += s.logo.empty() ? "\n\nLogo: Custom's (put a logo.png in the group's folder)" : "\n\nLogo: the group's own";
+            what += "\n\nPlace on the radio wheel: " + std::to_string(i + 1) + (i ? "" : " (right after Custom)");
+            what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in the group's folder)" : "\nLogo: the group's own";
             out.push_back({what, s.name + " (group, " + count + ")", 1});
             for (const auto& m : s.members)   // same order as station_refs
                 out.push_back({"In the group " + s.name + ". Press the source button while the group plays to switch to it.\n\nIts place on the "
@@ -2888,7 +2889,7 @@ static std::vector<fm::menu::StationRow> menu_stations()
         const size_t cut = s.dir.find_last_of(L"\\/");
         const std::wstring folder = cut == std::wstring::npos ? s.dir : s.dir.substr(cut + 1);
         what += "\n\nFolder: stations\\" + narrow(folder) + (s.rename_to.empty() ? std::string() : " (becomes " + s.rename_to + " at the next start)") +
-                "\nNumber: " + std::to_string(s.id);
+                "\nNumber: " + std::to_string(s.id) + "\nPlace on the radio wheel: " + std::to_string(i + 1) + (i ? "" : " (right after Custom)");
         what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in its folder)" : "\nLogo: its own";
         if (s.is_auto) what += "\nMade for you from a source you turned on.";
         out.push_back({what, s.name + (tag.empty() || same_name(tag, s.name) ? std::string() : " (" + tag + ")"), 1});

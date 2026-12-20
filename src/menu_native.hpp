@@ -54,7 +54,9 @@ private:
     std::vector<int> station_kinds;                    // each line's StationRow::kind
     std::map<std::string,std::string> station_info;    // Actions::stations_info, read with the list
     void station_rows();
-    int group_of(int line) const;   // the group a line's station is in, else the line itself
+    std::vector<int> station_order;                    // the lines as listed: stations, then each group, then the rest
+    bool group_line(int line) const;   // a group: its stations' lines follow it
+    int station_place(int line) const; // where a line is in station_order
     bool tab_top() const {return station_list && page==Page::library;}   // the Stations tab itself
     Library& lib_now(){return station_list?stations:youtube?links:files;}
     std::string return_id,focus_id;
