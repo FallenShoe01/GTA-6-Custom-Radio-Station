@@ -4646,7 +4646,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!files.empty() || separate_soon) stations.push_back({L"Local Music", ""});
     g_has_local = !stations.empty();
     if (files.empty() && separate_soon)
-        logf("custom-radio: no songs in %s\music yet: Custom plays them as you add them (Multiple stations)", narrow(dir).c_str());
+        logf("custom-radio: no songs in %s\\music yet: Custom plays them as you add them (Multiple stations)", narrow(dir).c_str());
     // hide_uninstalled: a streaming source only appears when its app is installed (Spotify and
     // TIDAL register a URL protocol on install; the known install folders are the fallback).
     const bool spotify_on = g_cfg.spotify && (!g_cfg.hide_uninstalled || fm::streaming_app_installed(1));
