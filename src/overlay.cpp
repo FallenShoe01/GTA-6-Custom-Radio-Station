@@ -6,6 +6,8 @@
 
 #include "overlay.hpp"
 #include "radio_hud.hpp"
+#include "hud_font.hpp"
+#include "logo_off.hpp"
 #include "menu_stock_assets.hpp"
 
 #include <windows.h>
@@ -42,6 +44,8 @@ uint64_t g_update_ms=0; // protected by g_mu
 std::thread g_thread;
 std::atomic<bool> g_quit{false};
 LogFn g_log = nullptr;
+// The HUD's fonts in VISE's scripts folder: written once, before the HUD can draw.
+hud_font::Ready g_vise_fonts;
 
 // ---- VISE overlay draw bridge (vise_luau.h, vise_luau_ui_bridge_v1) -----------------------
 // With enable_overlay=true, VISE draws an ImGui overlay INTO the game's frame and hands its
@@ -808,6 +812,13 @@ void overlay_start(LogFn log)
     if (g_thread.joinable()) return;
     g_log = log;
     g_quit = false;
+    try {
+        g_vise_fonts = hud_font::prepare(menu::stock_local_theme(true), vise_scripts_folder());
+    } catch (...) {
+        g_vise_fonts = {};
+    }
+    if (log) log("radio HUD: for VISE's overlay: body font %s, heading font %s, %d button pictures",
+                 g_vise_fonts.body > 0 ? "ready" : "missing", g_vise_fonts.heading > 0 ? "ready" : "missing", g_vise_fonts.pictures);
     g_thread = std::thread(run);
 }
 
@@ -941,19 +952,19 @@ void install_size_watch()
     DestroyWindow(w);
 }
 
-// A clean condensed font from Windows (falls back to the overlay's default font).
-uint32_t load_ui_font(const fm::UiBridge* b, int px,const char* theme=nullptr)
+// The radio's body or heading font (px is the letter size, as in the HUD's own windows). 0 = the overlay's default font.
+uint32_t load_ui_font(const fm::UiBridge* b, int px, bool heading=false)
 {
     if (b->size < offsetof(fm::UiBridge, draw_text_ex) + sizeof(void*) || !b->load_font || !b->draw_text_ex) return 0;
-    if(theme)if(const auto id=b->load_font(b->ctx,theme,float(px)))return id;
-    const auto fallback=theme && std::string_view(theme).ends_with("heading.ttf")
-        ? "fonts/BarlowCondensed-Bold.ttf" : "fonts/Barlow-SemiBold.ttf";
-    if(const auto id=b->load_font(b->ctx,fallback,float(px)))return id;
-    for (const char* f : {"C:\\Windows\\Fonts\\bahnschrift.ttf", "C:\\Windows\\Fonts\\segoeuib.ttf"}) {
-        if (GetFileAttributesA(f) == INVALID_FILE_ATTRIBUTES) continue;
-        if (const uint32_t id = b->load_font(b->ctx, f, (float)px)) return id;
-    }
-    return 0;
+    const float ratio = heading ? fm::g_vise_fonts.heading : fm::g_vise_fonts.body;
+    if (ratio <= 0.f) return 0;
+    const std::string file = std::string(fm::hud_font::kDir) + (heading ? "heading.ttf" : "body.ttf");
+    const uint32_t id = b->load_font(b->ctx, file.c_str(), (float)px * ratio);
+    static std::atomic<bool> said[2];
+    if (fm::g_log && !said[heading].exchange(true))
+        fm::g_log("radio HUD: VISE %s the %s font (%d px letters, %.1f px line)", id ? "loaded" : "could not load",
+                  heading ? "heading" : "body", px, px * ratio);
+    return id;
 }
 
 bool bridge_draw(const fm::UiBridge* b)
@@ -971,7 +982,9 @@ bool bridge_draw(const fm::UiBridge* b)
        (b->size<offsetof(fm::UiBridge,draw_text_ex)+sizeof(void*) || !b->draw_text_ex)))return false;
     // VISE reads fonts from its scripts folder only, and only with vise-luau installed. Without them the text comes in a
     // tiny bitmap font. Under Wine the HUD's own windows work well, so they take over.
-    static const bool readable = !wine_made(L"ntdll.dll") || load_ui_font(b, 16);
+    static const bool readable = !wine_made(L"ntdll.dll") ||
+        (b->size >= offsetof(fm::UiBridge, draw_text_ex) + sizeof(void*) && b->load_font && b->draw_text_ex &&
+         b->load_font(b->ctx, "fonts/Barlow-SemiBold.ttf", 16.f));
     if (!readable) {
         static std::atomic<bool> said{false};
         if (fm::g_log && !said.exchange(true)) fm::g_log("radio HUD: VISE can't read the HUD's fonts here; the HUD uses its own windows");
@@ -1048,12 +1061,12 @@ bool bridge_draw(const fm::UiBridge* b)
     if (times_px != g_font_times_px) { g_font_times_px = times_px; g_font_times = load_ui_font(b, times_px); }
     if (ctl_px != g_font_ctl_px) {
         g_font_ctl_px = ctl_px;
-        g_font_ctl = load_ui_font(b,ctl_px,"radio-menu-theme/body.ttf");
-        g_font_labels = load_ui_font(b,int(std::lround(ctl_px*1.15f)),"radio-menu-theme/heading.ttf");
-        g_font_head = load_ui_font(b,int(std::lround(ctl_px*1.28f)),"radio-menu-theme/heading.ttf");
+        g_font_ctl = load_ui_font(b,ctl_px);
+        g_font_labels = load_ui_font(b,int(std::lround(ctl_px*1.15f)),true);
+        g_font_head = load_ui_font(b,int(std::lround(ctl_px*1.28f)),true);
     }
     const int np_px = std::max(14, (int)std::lround(ctl_px * 1.38f));
-    if (np_px != g_font_np_px) { g_font_np_px = np_px; g_font_np = load_ui_font(b,np_px,"radio-menu-theme/heading.ttf"); }
+    if (np_px != g_font_np_px) { g_font_np_px = np_px; g_font_np = load_ui_font(b,np_px,true); }
     uint32_t font = g_font_times;
     auto text_size = [&](const std::string& t, float& w, float& h) {
         w = 8.f * (float)t.size();
@@ -1071,7 +1084,7 @@ bool bridge_draw(const fm::UiBridge* b)
 
     auto glyph=[&](const fm::hud::Glyph& g,float left,float top,float fade){
         if(g.image && b->size>=offsetof(fm::UiBridge,draw_image)+sizeof(void*) && b->draw_image){
-            const auto path=std::string("radio-menu-theme/prompts/")+g.image+".png";
+            const auto path=std::string(fm::hud_font::kDir)+"prompts/"+g.image+".png";
             if(b->draw_image(b->ctx,path.c_str(),left+g.x+(g.w-g.h)*.5f,top+g.y,g.h,g.h,1,1,1,fade))return;
         }
         fm::hud::keycap(g,[&](float x,float y,float w,float h,float shade,float radius){

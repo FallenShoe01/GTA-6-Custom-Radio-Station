@@ -71,6 +71,12 @@ endif()
 add_executable(gta6cr_vise_abi EXCLUDE_FROM_ALL tests/vise_abi_test.cpp)
 target_link_libraries(gta6cr_vise_abi PRIVATE vise::sdk_cpp)
 
+# VISE 0.9: the pause row and the HUD's fonts, without VISE or the game.
+add_executable(gta6cr_vise_compat EXCLUDE_FROM_ALL tests/vise_compat_test.cpp)
+target_link_libraries(gta6cr_vise_compat PRIVATE vise::sdk_cpp bcrypt)
+target_compile_features(gta6cr_vise_compat PRIVATE cxx_std_20)
+target_compile_definitions(gta6cr_vise_compat PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+
 # Optional offline integration harness. Does not load the game or run YouTube tools.
 get_target_property(menu_test_sources gta6-custom-radio SOURCES)
 list(REMOVE_ITEM menu_test_sources src/plugin.cpp)

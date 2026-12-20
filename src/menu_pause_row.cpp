@@ -188,7 +188,9 @@ void install(LogFn log,const menu::Actions& actions,const vise_host_api_v1* host
     auto init=MH_Initialize();
     if(init!=MH_OK && init!=MH_ERROR_ALREADY_INITIALIZED){cr_log("UI initialization failed");return;}
     const bool can_share=radio_menu_dictionary(false);
-    const bool use_api=official.supported(host);
+    const bool has_api=official.supported(host);
+    const bool use_api=has_api && api15::PausePage::passes_press(host);
+    if(has_api && !use_api)log("native radio: VISE 0.9 or newer; using the radio's own pause row");
     const bool installed=cr_install(reinterpret_cast<uintptr_t>(game),can_share,use_api);
     const bool dictionary=cr_uses_dictionary();
     // Three Settings widgets, plus text if needed and routing only on old hosts.
