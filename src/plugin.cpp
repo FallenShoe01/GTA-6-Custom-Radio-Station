@@ -1737,6 +1737,7 @@ std::vector<ExtraStation> g_extras;
 std::vector<uint32_t> g_absent_hashes;
 std::vector<std::pair<std::string, std::wstring>> g_left_out;   // stations that don't fit on the wheel: name, folder
 std::vector<std::pair<std::string, std::wstring>> g_hidden;     // stations hidden by station.ini on_wheel = 0: name, folder
+std::map<std::wstring, std::pair<bool, int>> g_start_wheel;      // each station folder's on_wheel and position when the game started
 std::vector<std::string> g_rename_notes;   // folder renames that failed at startup: shown once you're in a car
 
 // A station name that also works as a folder name, or why not ("" = fine). Checked when you save it in the menu and
@@ -2053,6 +2054,8 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
         found.push_back(std::move(g));
     }
     std::sort(found.begin(), found.end(), [](const ExtraStation& a, const ExtraStation& b) { return a.id < b.id; });
+    g_start_wheel.clear();
+    for (const ExtraStation& s : found) g_start_wheel[s.dir] = {s.on_wheel, s.position};
     // Hidden by its station.ini (on_wheel = 0): kept, and listed on the Stations page.
     g_hidden.clear();
     found.erase(std::remove_if(found.begin(), found.end(), [](const ExtraStation& s) {
@@ -2834,21 +2837,22 @@ int g_game_w = 0, g_game_h = 0;   // the game's output size (0 = unknown)
 
 #include "menu_spotify_live.inc"
 // The menu's Stations page: Custom, then the stations of your own (as found when the game started).
-static std::vector<std::pair<std::string, std::string>> menu_stations()
+static std::vector<fm::menu::StationRow> menu_stations()
 {
-    std::vector<std::pair<std::string, std::string>> out;
+    std::vector<fm::menu::StationRow> out;
     const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
     std::string custom = separate ? "Plays your music folder." : "Plays all your sources; the source button switches between them.";
     if (!g_cfg.game_sound) custom += "\n\nStations of your own need music through the game's speakers (game_sound=1).";
     else if (!g_started_separate) custom += "\n\nSeparate stations is off" + std::string(separate ? " until you restart the game." : ".");
     else if (!separate) custom += "\n\nSeparate stations turns off when you restart the game.";
     custom += "\n\nCustom's name, shuffle and volume are in Appearance and Playback.";
-    out.emplace_back(custom, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name);
+    out.push_back({custom, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name, 0});
     for (size_t i = 0; i < g_extras.size(); ++i) {
         const ExtraStation& s = g_extras[i];
-        std::string what;
+        std::string what, tag;   // tag: what plays, when the name doesn't say it
         if (!s.members.empty()) {
-            what = "A group of " + std::to_string(s.members.size()) + " station(s):";
+            const std::string count = std::to_string(s.members.size()) + (s.members.size() == 1 ? " station" : " stations");
+            what = "A group of " + count + ":";
             for (const auto& m : s.members) {
                 const size_t c = m.dir.find_last_of(L"\\/");
                 what += "\n- " + m.name + " (stations\\" + narrow(c == std::wstring::npos ? m.dir : m.dir.substr(c + 1)) + ")";
@@ -2856,62 +2860,106 @@ static std::vector<std::pair<std::string, std::string>> menu_stations()
             what += "\n\nThe source button switches between them. To change the group, move station folders in or out of its "
                     "folder (stations\\" + narrow(folder_name(s.dir)) + "), then restart the game.";
             what += s.logo.empty() ? "\n\nLogo: Custom's (put a logo.png in the group's folder)" : "\n\nLogo: the group's own";
-            out.emplace_back(what, s.name + " (group)");
+            out.push_back({what, s.name + " (group, " + count + ")", 1});
+            for (const auto& m : s.members)   // same order as station_refs
+                out.push_back({"In the group " + s.name + ": the source button switches to it. The group's name, volume and place are "
+                               "the ones used.\n\nFolder: stations\\" + narrow(folder_name(s.dir)) + "\\" + narrow(folder_name(m.dir)) +
+                               "\n\nTo take it out of the group, move its folder to the stations folder and restart the game.", m.name, 4});
             continue;
         }
-        if (s.src.media == 1) what = "Plays Spotify.";
-        else if (s.src.media == 2) what = "Plays Apple Music.";
-        else if (s.src.media == 3) what = "Plays TIDAL.";
-        else if (s.src.url.rfind("plex:", 0) == 0) what = "Plays from Plex: " + s.src.url.substr(5);
-        else if (s.src.url.rfind("subsonic:", 0) == 0)
+        if (s.src.media == 1) { what = "Plays Spotify."; tag = "Spotify"; }
+        else if (s.src.media == 2) { what = "Plays Apple Music."; tag = "Apple Music"; }
+        else if (s.src.media == 3) { what = "Plays TIDAL."; tag = "TIDAL"; }
+        else if (s.src.url.rfind("plex:", 0) == 0) { what = "Plays from Plex: " + s.src.url.substr(5); tag = "Plex"; }
+        else if (s.src.url.rfind("subsonic:", 0) == 0) {
             what = "Plays from Subsonic: " + (s.src.url.rfind("subsonic:name:", 0) == 0 ? s.src.url.substr(14) : s.name);
-        else if (s.src.youtube) what = "Plays a YouTube link:\n" + s.src.url;
-        else if (!s.src.url.empty()) what = "Plays a stream:\n" + s.src.url;
+            tag = "Subsonic";
+        }
+        else if (s.src.youtube) { what = "Plays a YouTube link:\n" + s.src.url; tag = "YouTube"; }
+        else if (!s.src.url.empty()) { what = "Plays a stream:\n" + s.src.url; tag = "stream"; }
         else if (g_xeng[i]) what = "Plays the songs in its folder.";
-        else what = "No songs in its folder yet: plays Custom's music. Add songs and restart the game.";
+        else { what = "No songs in its folder yet: plays Custom's music. Add songs and restart the game."; tag = "no songs yet"; }
         const size_t cut = s.dir.find_last_of(L"\\/");
         const std::wstring folder = cut == std::wstring::npos ? s.dir : s.dir.substr(cut + 1);
         what += "\n\nFolder: stations\\" + narrow(folder) + (s.rename_to.empty() ? std::string() : " (becomes " + s.rename_to + " at the next start)") +
                 "\nNumber: " + std::to_string(s.id);
         what += s.logo.empty() ? "\nLogo: Custom's (put a logo.png in its folder)" : "\nLogo: its own";
         if (s.is_auto) what += "\nMade for you from a source you turned on.";
-        out.emplace_back(what, s.name);
+        out.push_back({what, s.name + (tag.empty() || same_name(tag, s.name) ? std::string() : " (" + tag + ")"), 1});
     }
     for (const auto& [name, dir] : g_hidden) {
         const size_t cut = dir.find_last_of(L"\\/");
-        out.emplace_back("Hidden: not on the radio wheel. Its folder, music and settings are kept.\n\nTo bring it back, select it and "
-                         "turn on On the radio wheel, then restart the game.\n\nFolder: stations\\" +
+        out.push_back({"Hidden: not on the radio wheel. Its folder, music and settings are kept.\n\nTo bring it back, select it and "
+                         "turn on Show on the radio wheel, then restart the game.\n\nFolder: stations\\" +
                          narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
-                         name + " (hidden)");
+                         name + " (hidden)", 2});
     }
     for (const auto& [name, dir] : g_left_out) {
         const size_t cut = dir.find_last_of(L"\\/");
-        out.emplace_back("Not on the wheel: the game's radio wheel has room for " + std::to_string(fm::wheel_station_room()) +
-                         " stations of your own, and this one comes after those (by position, then number).\n\nHide another station "
-                         "(on_wheel = 0 in its station.ini), give this one a lower position, or move out another station's "
+        out.push_back({"Not on the wheel: the game's radio wheel has room for " + std::to_string(fm::wheel_station_room()) +
+                         " stations of your own, and this one comes after those (by position, then number).\n\nHide another station, "
+                         "give this one a lower position, or move out another station's "
                          "folder, then restart the game.\n\nFolder: stations\\" +
                          narrow(cut == std::wstring::npos ? dir : dir.substr(cut + 1)),
-                         name + " (not on the wheel)");
+                         name + " (no room)", 3});
     }
     if (g_started_separate && g_extras.empty())
-        out.emplace_back("Turn on Spotify, Apple Music or TIDAL, add a YouTube link, or make a folder in the stations folder, "
-                         "then restart the game.", "No stations of your own yet");
+        out.push_back({"Turn on Spotify, Apple Music or TIDAL, add a YouTube link, or make a folder in the stations folder, "
+                         "then restart the game.", "No stations of your own yet", 0});
     return out;
 }
-// The Stations page's places: 0 = Custom, then the stations on the wheel (g_extras), the hidden ones (g_hidden), the ones
-// with no room (g_left_out). kind: 1 = on the wheel (x = its g_extras index), 2 = hidden, 3 = no room; 0 = none.
+// What each line of the Stations page is, in menu_stations' order. kind: 0 = Custom (or a line that is no station), 1 = on
+// the wheel (x = its g_extras index), 2 = hidden, 3 = no room, 4 = a station in group x.
 struct StationRef { int kind = 0; int x = -1; std::string name; std::wstring dir; };
+static StationRef station_on_wheel(int x) { return {1, x, g_extras[x].name, g_extras[x].dir}; }
+static std::vector<StationRef> station_refs()
+{
+    std::vector<StationRef> out(1);
+    for (int i = 0; i < (int)g_extras.size(); ++i) {
+        out.push_back(station_on_wheel(i));
+        for (const auto& m : g_extras[i].members) out.push_back({4, i, m.name, m.dir});
+    }
+    for (const auto& [name, dir] : g_hidden) out.push_back({2, -1, name, dir});
+    for (const auto& [name, dir] : g_left_out) out.push_back({3, -1, name, dir});
+    return out;
+}
 static StationRef station_ref(int ix)
 {
-    StationRef r;
-    int i = ix - 1;
-    if (i < 0) return r;
-    if (i < (int)g_extras.size()) { r.kind = 1; r.x = i; r.name = g_extras[i].name; r.dir = g_extras[i].dir; return r; }
-    i -= (int)g_extras.size();
-    if (i < (int)g_hidden.size()) { r.kind = 2; r.name = g_hidden[i].first; r.dir = g_hidden[i].second; return r; }
-    i -= (int)g_hidden.size();
-    if (i < (int)g_left_out.size()) { r.kind = 3; r.name = g_left_out[i].first; r.dir = g_left_out[i].second; return r; }
-    return {};
+    const auto all = station_refs();
+    return ix >= 0 && ix < (int)all.size() ? all[ix] : StationRef{};
+}
+// The Stations page as a whole: the places used, and the saved changes that wait for a restart.
+static std::map<std::string, std::string> menu_stations_info()
+{
+    std::map<std::string, std::string> m;
+    const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
+    int pending = 0;
+    std::string changes;
+    auto add = [&](const std::string& text) { ++pending; changes += "\n- " + text; };
+    if (separate != g_started_separate) add(separate ? "Separate stations turns on" : "Separate stations turns off");
+    if (separate && g_started_separate)
+        for (const StationRef& r : station_refs()) {
+            const auto was = g_start_wheel.find(r.dir);
+            if (r.kind == 0 || r.kind == 4 || was == g_start_wheel.end()) continue;
+            const std::wstring ini = ini_of(r.dir);
+            const bool on = GetPrivateProfileIntW(L"station", L"on_wheel", 1, ini.c_str()) != 0;
+            const int pos = std::clamp((int)GetPrivateProfileIntW(L"station", L"position", 0, ini.c_str()), 0, 999);
+            if (on != was->second.first) add(r.name + (on ? " comes back on the wheel" : " leaves the wheel"));
+            else if (on && pos != was->second.second) add(r.name + (pos ? " moves to position " + std::to_string(pos) : std::string(" gets an automatic position")));
+        }
+    m["started"] = g_started_separate ? "1" : "0";
+    m["used"] = std::to_string(g_extras.size());
+    m["room"] = std::to_string(std::clamp(g_cfg.station_limit, 0, fm::wheel_station_room()));
+    m["pending"] = std::to_string(pending);
+    m["changes"] = changes;
+    return m;
+}
+static std::string menu_station_open(int ix)
+{
+    const StationRef r = station_ref(ix);
+    if (r.kind == 0) return "This station is gone. Reopen the list.";
+    const auto result = ShellExecuteW(nullptr, L"open", r.dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return (INT_PTR)result > 32 ? "Opened the station's folder." : "Could not open the station's folder.";
 }
 // The wheel settings every station of yours has (also hidden ones and those with no room), read from its station.ini.
 static void station_wheel_settings(const StationRef& r, std::map<std::string, std::string>& m)
@@ -2933,12 +2981,13 @@ static void station_wheel_settings(const StationRef& r, std::map<std::string, st
         m["general_genre"] = g_cfg.world_genre;
     }
 }
-// D2: a station of your own's settings for the Stations page (ix = its place there; 0 is Custom).
+// D2: a station of your own's settings for the Stations page (ix = its line there; 0 is Custom).
 static std::map<std::string, std::string> menu_station_get(int ix)
 {
     std::map<std::string, std::string> m;
     const StationRef r = station_ref(ix);
     if (r.kind == 0) return m;
+    if (r.kind == 4) { m["kind"] = "4"; m["name"] = r.name; return m; }   // in a group: the group's settings count
     station_wheel_settings(r, m);
     if (r.kind != 1) { m["name"] = r.name; return m; }
     const int i = r.x;
@@ -2952,10 +3001,10 @@ static std::map<std::string, std::string> menu_station_get(int ix)
     m["volume"] = std::to_string(g_xeng[i] ? g_xeng[i]->volume() : s.volume < 0 ? g_cfg.volume : s.volume);
     return m;
 }
-static std::string menu_station_set(int ix, const std::string& key, const std::string& value)
+static std::string station_set(const StationRef& r, const std::string& key, const std::string& value)
 {
-    const StationRef r = station_ref(ix);
     if (r.kind == 0) return "This station is gone. Reopen the list.";
+    if (r.kind == 4) return "This station is in a group: change the group instead.";
     if (key == "world_genre" || key == "world_share") {   // its place in the world: saved, and used at once
         const std::wstring ini = ini_of(r.dir);
         if (key == "world_genre") {
@@ -3054,6 +3103,7 @@ static std::string menu_station_set(int ix, const std::string& key, const std::s
     }
     return "Unknown setting.";
 }
+static std::string menu_station_set(int ix, const std::string& key, const std::string& value) { return station_set(station_ref(ix), key, value); }
 #include "soloist_native.inc"
 #include "menu_integration.inc"
 

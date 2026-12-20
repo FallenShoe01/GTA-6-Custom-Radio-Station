@@ -1,5 +1,90 @@
 #include "../src/radio_hud.hpp"
 #include "../src/menu_shared_pause.hpp"
+// The Stations page: the list in wheel order, the restart line, a station's page, a group's station and the world page.
+static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::string>& data){
+    using namespace fm::menu;
+    const auto kept=data;
+    data["mode"]="wheel";data["game_sound"]="1";data["separate_stations"]="1";
+    std::vector<StationRow> list{{"Plays your music folder.","Custom",0},{"Folder","Rock",1},{"Group","Retro (group, 2 stations)",1},
+        {"In it","1991",4},{"In it","1993",4},{"Link","Mr Robot (YouTube)",1},{"Hidden","Jazz (hidden)",2},{"Full","Late (no room)",3}};
+    a.save=[&](const Field& f,const std::string&,const std::string& v)->std::string{data[f.key]=v;return {};};   // not counted as the caller's
+    std::string set,opened;
+    int waiting=0;
+    a.stations=[&]{return list;};
+    a.stations_info=[&]{return std::map<std::string,std::string>{{"started","1"},{"used","3"},{"room","41"},
+        {"pending",std::to_string(waiting+(data["separate_stations"]!="1"))},{"changes","\n- something"}};};
+    a.station_get=[&](int i){
+        std::map<std::string,std::string> m;
+        if(i<1 || i>=int(list.size()))return m;
+        m["name"]=list[i].name;m["kind"]=std::to_string(list[i].kind);
+        if(list[i].kind==4)return m;
+        m["on_wheel"]=list[i].kind==2?"0":"1";m["position"]="0";m["positions"]="5";m["place"]="1";
+        m["world_genre"]="";m["world_share"]="-1";m["general_genre"]="ANY";
+        m["folder"]=list[i].name;m["local"]=m["has_engine"]="1";m["shuffle"]="0";m["volume"]="70";
+        return m;
+    };
+    a.station_set=[&](int i,const std::string& k,const std::string& v)->std::string{
+        set=std::to_string(i)+" "+k+"="+v;
+        if(k=="on_wheel")++waiting;
+        if(k=="name")list[i].name=v;
+        return "Saved.";
+    };
+    a.station_open=[&](int i)->std::string{opened=list[i].name;return "Opened";};
+    NativePane p;
+    p.open(a);p.tab(1);
+    auto ix=[&](const std::string& id){
+        const auto& r=p.items();
+        return unsigned(std::find_if(r.begin(),r.end(),[&](auto& x){return x.id==id;})-r.begin());
+    };
+    auto has=[&](const std::string& id){return ix(id)<p.items().size();};
+    auto row=[&](const std::string& id){return p.items().at(ix(id));};
+    auto change=[&](const std::string& id,int v=1){
+        const auto i=ix(id);
+        return i<p.items().size() && p.apply(i,v,p.items()[i].token) && fm::pause_row::publish(p);
+    };
+    REQUIRE(fm::pause_row::publish(p));
+    REQUIRE(!has("separate_stations") && change("stations.open"));
+    REQUIRE((row("entry.0").flags & NativeRow::focus) && row("st.separate").current==1 && !has("st.pending"));
+    REQUIRE(row("entry.1").section=="ON THE RADIO WHEEL: 3 OF 41 PLACES USED" && row("entry.5").section==row("entry.1").section);
+    REQUIRE(row("entry.3").label=="    - 1991" && row("entry.2").label=="Retro (group, 2 stations)");
+    REQUIRE(row("entry.6").section=="NOT ON THE RADIO WHEEL" && row("entry.7").section==row("entry.6").section);
+    // A station in a group: only its folder.
+    REQUIRE(change("entry.3") && has("st.open") && !has("st.volume") && !has("st.on_wheel") && change("st.open") && opened=="1991");
+    REQUIRE(change("list") && (row("entry.3").flags & NativeRow::focus));
+    // A station after the group: settings reach its own line.
+    REQUIRE(change("entry.5") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
+    REQUIRE(row("st.on_wheel").section=="RADIO WHEEL - AFTER A RESTART" && row("st.position").section==row("st.on_wheel").section);
+    REQUIRE(change("st.volume",43) && set=="5 volume=45");
+    REQUIRE(!has("st.world_genre") && change("st.world") && has("st.world_genre") && !has("st.volume"));
+    REQUIRE(change("st.world_share",26) && set=="5 world_share=25" && change("st.world_genre",0) && set=="5 world_genre=");
+    REQUIRE(change("list") && (row("st.world").flags & NativeRow::focus));
+    // A change that waits for a restart is announced on the list, not by moving this page's rows.
+    const auto count=p.items().size();
+    REQUIRE(change("st.on_wheel",0) && set=="5 on_wheel=0" && p.items().size()==count);
+    REQUIRE(change("list") && row("st.pending").label=="Restart the game to apply 1 change");
+    REQUIRE((row("entry.5").flags & NativeRow::focus) && change("st.pending"));
+    // Renaming shows in the list.
+    REQUIRE(change("entry.1") && change("st.name") && p.input("Metal") && change("save") && set=="1 name=Metal");
+    REQUIRE(change("list") && row("entry.1").label=="Metal");
+    // Hidden: the wheel and world settings only. Custom: its music folder.
+    REQUIRE(change("entry.6") && !has("st.name") && has("st.on_wheel") && has("st.world") && change("list"));
+    REQUIRE(change("entry.0") && has("st.open") && !has("st.on_wheel") && change("list"));
+    // The switch.
+    REQUIRE(change("st.separate",0) && data["separate_stations"]=="0" && row("st.pending").label=="Restart the game to apply 2 changes");
+    REQUIRE(row("st.separate").current==0 && (row("st.separate").flags & NativeRow::focus));
+    // Far more than fit at once: in parts.
+    for(int i=0;i<200;++i)list.push_back({"Hidden","H"+std::to_string(i),2});
+    REQUIRE(change("entry.0") && change("list") && has("next") && change("next"));
+    REQUIRE(has("entry.128") && has("prev") && !has("entry.0") && change("prev") && has("entry.0"));
+    p.close();
+    data["game_sound"]="0";
+    p.open(a);p.tab(1);
+    REQUIRE(change("stations.open") && !row("st.separate").enabled && row("st.separate").help.find("game_sound=1")!=std::string::npos);
+    p.close();
+    data=kept;
+    std::cout<<"PASS stations page: wheel order, groups, restart line, station and world pages.\n";
+    return 0;
+}
 // No game, graphics, real profile or filesystem activity. Use the same native
 // data model and Rust publication boundary that on_tick uses.
 static int check_native_radio(){
@@ -64,6 +149,7 @@ static int check_native_radio(){
         view.close();
         std::cout<<"PASS shared pause: library, stale command, back; integrated radio off guard.\n";
     }
+    REQUIRE(check_stations_page(a,data)==0);
     NativePane n;
     n.seed();
     const auto layout=n.items();
@@ -102,6 +188,7 @@ static int check_native_radio(){
     int expected=0,hidden=0;
     for(const auto& f:fields()){
         auto i=ix(f.key);
+        if(f.key=="separate_stations"){REQUIRE(i==n.items().size());continue;}   // on the Stations page
         if(f.tier==Tier::ini){++hidden;REQUIRE(i==n.items().size());continue;}
         ++expected;
         REQUIRE(i<n.items().size());
@@ -114,7 +201,7 @@ static int check_native_radio(){
         REQUIRE(help.find("Saves automatically.")==std::string::npos);
     }
     REQUIRE(!field("pad_scrub_hold") && ix("pad_scrub_hold")==n.items().size());
-    REQUIRE(expected==83 && hidden==32);
+    REQUIRE(expected==82 && hidden==32);
     REQUIRE(row("volume").label=="Custom Radio (%)" && row("game_radio_volume").label=="Built-in stations (%)");
     REQUIRE(row("volume").help.find("100%")!=std::string::npos);
     REQUIRE(row("key_pause").label=="Play / pause: Pause");
@@ -250,8 +337,8 @@ static int check_native_radio(){
     }
     REQUIRE(controls==std::vector<std::string>({"PRESET","CONTROLLER - RADIO WHEEL","KEYBOARD SHORTCUTS"}));
     REQUIRE(advanced==std::vector<std::string>({"AUDIO","PLAYBACK","YOUTUBE","SPOTIFY","SPOTIFAST / SOLOIST","APPLE MUSIC","TIDAL","CONTROLLER - ANYTIME"}));
-    if(n.items().size()!=86)std::fprintf(stderr,"native rows: %zu\n",n.items().size());
-    REQUIRE(n.items().size()==86);
+    if(n.items().size()!=85)std::fprintf(stderr,"native rows: %zu\n",n.items().size());
+    REQUIRE(n.items().size()==85);
     REQUIRE(change("key_vol_down") && change("record") && n.input("[",false,true) && change("save"));
     REQUIRE(change("key_vol_up") && change("record") && n.input("]",false,true) && change("save"));
     REQUIRE(command(8,"key_vol_up") && data["key_vol_up"]=="=" && data["key_vol_down"]=="[");

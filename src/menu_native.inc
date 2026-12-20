@@ -124,17 +124,13 @@ std::string control_name(const Field& f){
 // Renaming a station of your own: edited like Station name, saved to the station's station.ini.
 Field station_rename_field{"@station_name","Station name","Music sources","","text","",0,0,false,Tier::regular,
                            "Change the name shown on the radio wheel."};
-static const Field* world_genre_field(){
-    for(const auto& f:fields())if(f.key=="world_genre")return &f;
-    return nullptr;
-}
 void NativePane::layout(){
     if(!pages[0].empty())return;
     for(const auto& p:settings_order){
         if(auto f=field(p.key); f && f->tier!=Tier::ini)pages[p.tab].push_back(f);
     }
     for(const auto& f:fields()){
-        if(f.tier==Tier::ini || placement(f))continue;
+        if(f.tier==Tier::ini || placement(f) || f.key=="separate_stations")continue;   // that one is on the Stations page
         int t=advanced_tab;
         if(f.tier!=Tier::advanced){
             t=0;
@@ -171,7 +167,7 @@ void NativePane::cancel(){
 void NativePane::close(){
     menu.close();
     cancel();
-    files.load({});links.load({});stations.load({});
+    files.load({});links.load({});stations.load({});station_kinds.clear();station_info.clear();
     rows.clear();
     current_tab=-1;
 }
@@ -211,7 +207,7 @@ void NativePane::refresh(){
         bool modified=false;
         if(t==sources_tab){
             add(t,"Library","files.open","Local Files","Browse your songs, open the music folder or remove a song from your library.",NativeRow::action,0,1,true);
-            add(t,"Library","stations.open","Stations","See the stations on your radio wheel: Custom and the stations of your own.\n\nTurn on Separate stations below to give every source its own station.",NativeRow::action,0,1,true);
+            add(t,"Library","stations.open","Stations","Give your music sources and folders stations of their own, and choose their name, volume and place on the radio wheel.",NativeRow::action,0,1,true);
             add(t,"Library","links.open","YouTube Links","Add or remove YouTube and YouTube Music links, or retry a failed link.\n\n"+youtube_access,NativeRow::action,0,1,true);
         }
         for(const auto f:pages[t]){
@@ -286,10 +282,6 @@ void NativePane::refresh(){
                     paragraph("Turn on Apple Music in Sources.");
                 else if(key.starts_with("apple_music_") && upper(value("apple_music_player"))=="BROWSER")
                     paragraph("Set Player to Automatic, Desktop app or App window.");
-                else if(key=="separate_stations")
-                    paragraph(value("game_sound")!="1"
-                        ?"Needs music through the game's speakers: set game_sound=1 in radio.ini and restart the game."
-                        :"Needs the radio wheel mode: set mode=wheel in radio.ini.");
                 else if(key=="key_toggle" || key=="pad_toggle")
                     paragraph("Custom Radio already plays when the car radio is off.");
                 else if(menu.audio_path()!=AudioPath::game)
@@ -394,9 +386,11 @@ void NativePane::back(){
         navigate(Page::item,"st.name");
         return;
     }
+    if(page==Page::world){navigate(Page::item,"st.world");return;}
     if(page==Page::remove){files.cancel();links.cancel();navigate(Page::item,"item.remove");}
     else if(page==Page::item){
         auto& lib=lib_now();
+        if(station_list)load_library();   // a new name, or a change that waits for a restart
         navigate(Page::library,"entry."+std::to_string(lib.index));
     }else{
         auto id=return_id;
@@ -439,74 +433,118 @@ void NativePane::restore(const Field* f,std::string from){
 void NativePane::load_library(){
     auto& lib=lib_now();
     lib.cancel();
-    if(station_list){if(menu.act.stations)lib.load(menu.act.stations());status.clear();status_due=0;return;}
+    if(station_list){
+        Entries entries;
+        station_kinds.clear();
+        if(menu.act.stations)for(auto& s:menu.act.stations()){
+            entries.emplace_back(std::move(s.details),std::move(s.name));
+            station_kinds.push_back(s.kind);
+        }
+        // The list keeps its order until a restart, so the place in it is kept (not found by its text, which changes).
+        const int at=lib.index;
+        lib.items.clear();
+        lib.load(std::move(entries));
+        lib.index=std::clamp(at,0,std::max(0,int(lib.items.size())-1));
+        station_info=menu.act.stations_info?menu.act.stations_info():std::map<std::string,std::string>{};
+        status.clear();status_due=0;
+        return;
+    }
     if(youtube && menu.act.links)lib.load(menu.act.links());
     if(!youtube && menu.act.local_files)lib.load(menu.act.local_files());
     status.clear();status_due=0;
 }
 // Bound the number of live native widgets. Overflow is navigable in both directions.
 static constexpr int library_window=128;
-void NativePane::context_rows(){
-    if(page==Page::value){draft_rows();return;}
-    if(station_list){   // Stations: a list to look at (D1); settings per station come later
-        const std::string title="Stations";
-        if(page==Page::library){
-            action(title,"stations.folder","Open stations folder","Each folder in it is a station of its own: put songs and a logo.png in it.\n\nNew folders appear after a restart.");
-            action(title,"refresh","Refresh list","Show the stations again.");
-            const int total=int(stations.items.size());
-            for(int i=0;i<total && i<library_window;++i){
-                const auto& [key,name]=stations.items[i];
-                action(title,"entry."+std::to_string(i),name,key);
-            }
-            return;
+// The Stations page: the radio wheel from top to bottom (a group's stations under it), then what is not on it. A
+// station's own page has the everyday settings first; what needs a restart is under a heading that says so.
+void NativePane::station_rows(){
+    const int total=int(stations.items.size());
+    auto info=[&](const char* k){const auto it=station_info.find(k);return it==station_info.end()?std::string():it->second;};
+    if(page==Page::library){
+        const std::string top="Stations";
+        if(const Field* f=field("separate_stations")){
+            const bool can=menu.loaded && menu.show_field(*f,f->tier);
+            std::string help=std::string(f->description)+"\n\n"+f->note;
+            if(!can)help+=menu.setting(*field("game_sound"))!="1"
+                ?"\n\nNeeds music through the game's speakers: set game_sound=1 in radio.ini and restart the game."
+                :"\n\nNeeds the radio wheel mode: set mode=wheel in radio.ini.";
+            help+="\n\nRestart the game for this change to take effect. Turning it off keeps your folders and their settings.";
+            add(current_tab,top,"st.separate",f->label,help,NativeRow::toggle,menu.setting(*f)=="1",1,can);
         }
-        if(stations.items.empty())return;
-        const auto& [key,name]=stations.items[stations.index];
-        const auto st=menu.act.station_get?menu.act.station_get(stations.index):std::map<std::string,std::string>{};
-        auto get=[&](const char* k){const auto it=st.find(k);return it==st.end()?std::string():it->second;};
-        if(st.empty()){action(title,"list","Return to list",name+"\n\n"+key);return;}
-        const std::string info=get("name")+"\n\n"+key;
-        action(title,"list","Return to list",info);
-        const bool on_wheel_now=get("kind")=="1";
-        add(current_tab,title,"st.on_wheel","On the radio wheel","Show this station on the radio wheel.\n\nOff keeps its folder, music and settings. Takes effect the next time the game starts.",
-            NativeRow::toggle,get("on_wheel")=="1",1,true);
-        {
-            const int positions=std::max(1,std::atoi(get("positions").c_str()));
-            const int pos=std::clamp(std::atoi(get("position").c_str()),0,positions);
-            const std::string place=get("place");
-            add(current_tab,title,"st.position",pos?"Position: "+std::to_string(pos):"Position: automatic"+(place!="0"?" (now "+place+")":std::string()),
-                "Choose this station's place among your stations on the radio wheel. 1 = right after Custom.\n\nAutomatic: the places left, by station number. Takes effect the next time the game starts.",
-                NativeRow::slider,pos,positions,true);
-            rows.back().step=1;
+        if(const int waiting=std::atoi(info("pending").c_str()); waiting>0)
+            action(top,"st.pending","Restart the game to apply "+std::to_string(waiting)+(waiting==1?" change":" changes"),
+                "Saved, and used the next time the game starts:\n"+info("changes"));
+        const int start=stations.index/library_window*library_window;
+        const std::string on="On the radio wheel"+(info("started")=="1"?": "+info("used")+" of "+info("room")+" places used":std::string());
+        if(start)action(on,"prev","Previous stations","Go back to the previous part of the list.");
+        std::string section=on;
+        for(int i=start;i<std::min(total,start+library_window);++i){
+            const auto& [details,name]=stations.items[i];
+            const int kind=station_kinds[i];
+            if(kind==2 || kind==3)section="Not on the radio wheel";
+            action(section,"entry."+std::to_string(i),(kind==4?"    - ":"")+name,details);
         }
-        if(const Field* wg=world_genre_field()){   // its place in the world: genre and chance (used at once)
-            const auto choices=split(wg->choices);
-            const std::string own=get("world_genre");
-            int cur=0;
-            for(int i=0;i<int(choices.size());++i)if(upper(choices[i])==upper(own))cur=i+1;
-            const std::string general=get("general_genre");
-            add(current_tab,title,"st.world_genre","World genre: "+(cur?menu.display(*wg,choices[cur-1]):"Same as Custom ("+menu.display(*wg,general)+")"),
-                "Choose which cars and places can play this station.\n\nSame as Custom: Custom's genre filter.\nAny taste: set the chance below.\nOff: only you can tune in.\nA genre: cars and places that like it may tune in.",
-                NativeRow::choice,cur,int(choices.size()),true);
-            const bool any_taste=cur?upper(choices[cur-1])=="ANY":upper(general)=="ANY";
-            const int share=std::clamp(std::atoi(get("world_share").c_str()),-1,100);
-            add(current_tab,title,"st.world_share",share<0?std::string("World chance: shared"):"World chance: "+std::to_string(share)+"%",
-                any_taste?"How often cars and places choose this station.\n\nShared (far left): Custom Radio chance is shared by Custom and the stations without a chance of their own."
-                         :"Only with the Any taste genre.",
-                NativeRow::slider,share+1,101,any_taste);
-            rows.back().step=1;
-        }
-        if(!on_wheel_now)return;   // hidden, or no room: only the wheel settings
-        action(title,"st.name","Name: "+get("name"),"Change the name shown on the radio wheel.\n\nKept in the station's station.ini. Reopen the radio wheel to see it.");
+        if(start+library_window<total)action(section,"next","More stations","Show the next part of the list.");
+        action("Folders","stations.folder","Open stations folder","Each folder in it is a station of its own: put songs and a logo.png in it.\n\nNew folders appear after a restart.");
+        return;
+    }
+    if(stations.items.empty())return;
+    const auto& [details,listed]=stations.items[stations.index];
+    const auto st=menu.act.station_get?menu.act.station_get(stations.index):std::map<std::string,std::string>{};
+    auto get=[&](const char* k){const auto it=st.find(k);return it==st.end()?std::string():it->second;};
+    const std::string title=st.empty()?listed:get("name");
+    const int kind=std::atoi(get("kind").c_str());
+    const std::string about=title+"\n\n"+details;
+    action(title,"list",page==Page::world?"Return to station":"Return to list",about);
+    if(page==Page::world){   // its place in the world: genre and chance (used at once)
+        const Field* wg=field("world_genre");
+        if(st.empty() || !wg)return;
+        const auto choices=split(wg->choices);
+        int cur=0;
+        for(int i=0;i<int(choices.size());++i)if(upper(choices[i])==upper(get("world_genre")))cur=i+1;
+        const std::string general=get("general_genre");
+        add(current_tab,title,"st.world_genre","World genre: "+(cur?menu.display(*wg,choices[cur-1]):"Same as Custom ("+menu.display(*wg,general)+")"),
+            "Choose which cars and places can play this station.\n\nSame as Custom: Custom's genre filter.\nAny taste: set the chance below.\nOff: only you can tune in.\nA genre: cars and places that like it may tune in.",
+            NativeRow::choice,cur,int(choices.size()),true);
+        const bool any_taste=upper(cur?choices[cur-1]:general)=="ANY";
+        const int share=std::clamp(std::atoi(get("world_share").c_str()),-1,100);
+        add(current_tab,title,"st.world_share",share<0?std::string("World chance: shared"):"World chance: "+std::to_string(share)+"%",
+            any_taste?"How often cars and places choose this station.\n\nShared (far left): Custom Radio chance is shared by Custom and the stations without a chance of their own."
+                     :"Only with the Any taste genre.",
+            NativeRow::slider,share+1,101,any_taste);
+        return;
+    }
+    if(st.empty() || kind==4){   // Custom, or a station in a group: nothing to set here
+        if(kind==4 || stations.index==0)action(title,"st.open",kind==4?"Open folder":"Open music folder",about);
+        return;
+    }
+    if(kind==1){
+        action(title,"st.name","Name: "+get("name"),"Change the name shown on the radio wheel.\n\nReopen the radio wheel to see it.");
         const bool local=get("local")=="1",engine=get("has_engine")=="1";
-        add(current_tab,title,"st.shuffle","Shuffle",local?"Play this station's songs in random order.\n\nStarts with the next song."
-            :"Only for stations that play the songs in their folder.",NativeRow::toggle,get("shuffle")=="1",1,local);
         const int vol=std::clamp(std::atoi(get("volume").c_str()),0,100);
         add(current_tab,title,"st.volume","Volume: "+std::to_string(vol)+"%",engine?"Set this station's volume.\n\nThe volume keys change it too while the station plays in your car."
             :"This station plays Custom's music, at Custom's volume.",NativeRow::slider,vol,100,engine);
         rows.back().step=5;
-        return;
+        add(current_tab,title,"st.shuffle","Shuffle",local?"Play this station's songs in random order.\n\nStarts with the next song."
+            :"Only for stations that play the songs in their folder.",NativeRow::toggle,get("shuffle")=="1",1,local);
     }
+    const std::string wheel="Radio wheel - after a restart";
+    add(current_tab,wheel,"st.on_wheel","Show on the radio wheel","Off takes it off the wheel but keeps its folder, music and settings.\n\nTakes effect the next time the game starts.",
+        NativeRow::toggle,get("on_wheel")=="1",1,true);
+    {
+        const int positions=std::max(1,std::atoi(get("positions").c_str()));
+        const int pos=std::clamp(std::atoi(get("position").c_str()),0,positions);
+        const std::string place=get("place");
+        add(current_tab,wheel,"st.position",pos?"Position: "+std::to_string(pos):"Position: automatic"+(place!="0"?" (now "+place+")":std::string()),
+            "Choose this station's place among your stations on the radio wheel. 1 = right after Custom.\n\nAutomatic: the places left, by station number. Takes effect the next time the game starts.",
+            NativeRow::slider,pos,positions,true);
+    }
+    action("More","st.world","World radios...","Choose which cars and places can play this station, and how often.");
+    action("More","st.open","Open folder",about);
+}
+void NativePane::context_rows(){
+    if(page==Page::value){draft_rows();return;}
+    if(station_list){station_rows();return;}
     auto& lib=youtube?links:files;
     const std::string title=youtube?"YouTube links":"Local files";
     if(page==Page::library){
@@ -549,12 +587,25 @@ void NativePane::library_event(const std::string& id,int value){
     if(id=="list" || id=="no"){back();return;}
     if(station_list){
         if(id=="stations.folder" && a.stations_folder)menu.message=a.stations_folder();
-        if(id=="refresh"){menu.message="List refreshed.";load_library();navigate(Page::library,id);}
+        if(id=="st.pending")menu.message="These are saved already.";
+        if(id=="prev" || id=="next"){
+            lib.index=(lib.index/library_window+(id=="next"?1:-1))*library_window;
+            navigate(Page::library,"entry."+std::to_string(lib.index));
+        }
+        if(id=="st.separate"){
+            if(const Field* f=field("separate_stations"))menu.write_inline(*f,value?"1":"0");
+            load_library();navigate(Page::library,id);   // the restart line comes or goes: a new page
+        }
+        if(id=="st.open"){
+            if(lib.index==0 && a.folder)menu.message=a.folder();
+            else if(a.station_open)menu.message=a.station_open(lib.index);
+        }
+        if(id=="st.world")navigate(Page::world,"list");
         if(id.starts_with("entry.")){
             lib.index=std::stoi(id.substr(6));
             navigate(Page::item,"list");
         }
-        if(page==Page::item && a.station_get && a.station_set){
+        if((page==Page::item || page==Page::world) && a.station_get && a.station_set){
             if(id=="st.name"){
                 auto st=a.station_get(lib.index);
                 if(st.empty())return;
@@ -567,7 +618,7 @@ void NativePane::library_event(const std::string& id,int value){
             if(id=="st.shuffle")menu.message=a.station_set(lib.index,"shuffle",value?"1":"0");
             if(id=="st.on_wheel")menu.message=a.station_set(lib.index,"on_wheel",value?"1":"0");
             if(id=="st.world_genre"){
-                if(const Field* wg=world_genre_field()){
+                if(const Field* wg=field("world_genre")){
                     const auto choices=split(wg->choices);
                     const std::string msg=a.station_set(lib.index,"world_genre",value>0 && value<=int(choices.size())?choices[value-1]:std::string());
                     if(!msg.empty())menu.message=msg;
@@ -789,7 +840,7 @@ bool NativePane::apply(unsigned ix,int value,uint32_t token){
     else if(page!=Page::root)library_event(id,value);
     else if(id=="stations.open"){
         cancel();return_id=id;youtube=false;station_list=true;
-        load_library();navigate(Page::library,"stations.folder");
+        stations.index=0;load_library();navigate(Page::library,station_info["started"]=="1"?"entry.0":"st.separate");
     }else if(id=="files.open" || id=="links.open"){
         cancel();return_id=id;youtube=id=="links.open";
         load_library();navigate(Page::library,youtube?"links.add":"files.folder");

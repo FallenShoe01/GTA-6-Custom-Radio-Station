@@ -9,6 +9,11 @@ struct SettingEdit {
     const Field* field;
     std::string before, after;
 };
+// One line of the Stations page. kind: 0 = Custom or a note, 1 = on the wheel, 2 = hidden, 3 = no room, 4 = in the group above it.
+struct StationRow {
+    std::string details, name;
+    int kind = 0;
+};
 struct Actions {
     std::function<std::string(const std::vector<SettingEdit>&)> save_batch;
     std::function<bool(std::map<std::string, std::string> &)> load;
@@ -17,7 +22,11 @@ struct Actions {
     std::function<std::vector<std::pair<std::string,std::string>>()> local_files; // relative path, file name
     std::function<LocalMove(const std::string&)> prepare_local_move;
     std::function<std::vector<std::pair<std::string, std::string>>()> links; // URL, label
-    std::function<std::vector<std::pair<std::string, std::string>>()> stations; // details, station name (Stations page)
+    std::function<std::vector<StationRow>()> stations;                         // the Stations page, in wheel order
+    // For the whole page: used, room (places on the wheel), started (1 = Separate stations was on at the start),
+    // pending (how many changes wait for a restart) and changes (one per line).
+    std::function<std::map<std::string, std::string>()> stations_info;
+    std::function<std::string(int)> station_open;                              // opens a station's folder
     std::function<std::string()> stations_folder;                              // opens the stations folder
     // A station's settings by its place on the Stations page (0 = Custom): name, folder, shuffle, volume, local,
     // has_engine; empty = none to change. Setting one returns the message to show.

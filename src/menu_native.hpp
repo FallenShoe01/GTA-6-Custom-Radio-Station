@@ -46,10 +46,13 @@ private:
     } files,links,stations;
     std::vector<NativeRow> rows;
     std::array<std::vector<const Field*>,6> pages;
-    enum class Page { root, library, item, remove, value };
+    enum class Page { root, library, item, remove, value, world };
     Page page=Page::root;
     bool youtube=false;
-    bool station_list=false;   // the Stations page (read-only list of your stations)
+    bool station_list=false;   // the Stations page
+    std::vector<int> station_kinds;                    // each line's StationRow::kind
+    std::map<std::string,std::string> station_info;    // Actions::stations_info, read with the list
+    void station_rows();
     Library& lib_now(){return station_list?stations:youtube?links:files;}
     std::string return_id,focus_id;
     unsigned roots=0;

@@ -287,7 +287,7 @@ void VolumeSaves::flush(uint64_t now,bool force){
     persist(custom,"volume",g_cfg.volume,g_engine.volume());
     if(station_due && (force || now>=station_due)){
         if(station_ix>=0 && station_ix<(int)g_extras.size() && g_xeng[station_ix])
-            menu_station_set(station_ix+1,"volume",std::to_string(g_xeng[station_ix]->volume()));
+            station_set(station_on_wheel(station_ix),"volume",std::to_string(g_xeng[station_ix]->volume()));
         station_due=0;station_ix=-1;
     }
     persist(builtin,"game_radio_volume",g_cfg.game_radio_volume,g_game_vol);
@@ -323,6 +323,8 @@ void setup_radio_menu() {
     a.paste = clipboard_text;
     a.local_files=[] {return menu_local_files(g_dir);};
     a.stations=[] {return menu_stations();};
+    a.stations_info=[] {return menu_stations_info();};
+    a.station_open=[](int ix) {return menu_station_open(ix);};
     a.station_get=[](int ix) {return menu_station_get(ix);};
     a.station_set=[](int ix,const std::string &k,const std::string &v) {return menu_station_set(ix,k,v);};
     a.stations_folder=[]() -> std::string {

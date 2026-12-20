@@ -129,26 +129,26 @@ Formats the mod can't play, such as Opus, are converted to MP3 by the server, wh
 
 ## Stations of your own
 
-With game audio on, set `separate_stations=1` in `radio.ini` (or turn on **Separate stations**) and restart the game. Custom then plays your `music` folder, and every other source gets a station of its own on the radio wheel:
+With game audio on, open **Stations** in the Custom Radio settings, turn on **Separate stations** (or set `separate_stations=1` in `radio.ini`) and restart the game. Custom then plays your `music` folder, and every other source gets a station of its own on the radio wheel:
 
 - **A folder in `stations`** is a station. Put songs and a square `logo.png` in it.
 - **Spotify, Apple Music, TIDAL, each YouTube link and each Plex or Subsonic playlist** you turned on become stations too. The mod makes a small folder for each one in `stations`, to keep its number, logo and settings.
 
 Turn `separate_stations` off again and everything goes back into Custom. The folders and their settings are kept.
 
-The wheel has room for 41 stations of your own. Stations past that are listed on the **Stations** page with "not on the wheel".
+The wheel has room for 41 stations of your own. Stations past that are listed on the **Stations** page as "no room".
 
 ### Station settings
 
-Open **Stations** in the Custom Radio settings and select a station:
+The **Stations** page lists your stations in wheel order, with a group's stations under it. It also says which saved changes wait for a restart. Select a station to change it:
 
 | Setting | What it does |
 |---|---|
 | Name | The name shown on the wheel. |
 | Shuffle, Volume | The station's own; the volume keys change it while it plays. |
-| On the radio wheel | Off keeps the station, its music and settings, but leaves it off the wheel. |
+| Show on the radio wheel | Off keeps the station, its music and settings, but leaves it off the wheel. |
 | Position | Its place among your stations. 1 = right after Custom. |
-| World genre, World chance | Which cars and places can play it, and how often. **Custom Radio chance** is shared by Custom and the stations without a chance of their own. |
+| World radios | Which cars and places can play it, and how often. **Custom Radio chance** is shared by Custom and the stations without a chance of their own. |
 
 Changes are saved in the station's `station.ini`. On the wheel, hiding and position apply the next time the game starts. Everything else applies at once.
 
