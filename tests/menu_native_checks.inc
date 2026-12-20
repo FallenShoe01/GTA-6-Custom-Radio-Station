@@ -1,6 +1,6 @@
 #include "../src/radio_hud.hpp"
 #include "../src/menu_shared_pause.hpp"
-// The Stations page: the list, groups under their own headings, the restart line, a station's page and the world page.
+// The Stations page: the parts that open and close, groups, the restart line, a station's page and the world page.
 static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::string>& data){
     using namespace fm::menu;
     const auto kept=data;
@@ -54,12 +54,17 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     REQUIRE(change("entry.0") && !(row("list").flags & NativeRow::top) && back() && has("entry.0"));
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
     p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
-    REQUIRE(row("entry.0").section=="ON THE RADIO WHEEL: 3 OF 41 PLACES USED" && row("entry.4").section==row("entry.0").section);
-    // A group: a heading of its own after the single stations, with its settings and then its stations.
-    REQUIRE(row("entry.2").section=="GROUP: RETRO" && row("entry.3").label=="1993 - 40%" && row("entry.2").label=="1991" && row("entry.3").section==row("entry.2").section);
-    REQUIRE(row("entry.1").label=="Retro settings" && row("entry.1").section==row("entry.2").section);
-    REQUIRE(ix("entry.0")<ix("entry.4") && ix("entry.4")<ix("entry.1") && ix("entry.1")<ix("entry.2") && ix("entry.2")<ix("entry.3") && ix("entry.3")<ix("entry.5"));
-    REQUIRE(row("entry.5").section=="NOT ON THE RADIO WHEEL" && row("entry.6").section==row("entry.5").section);
+    // Few stations of their own: that part starts open, the others closed, each with its count.
+    REQUIRE(row("cat.1").label=="[-] Stations (2)" && row("cat.2").label=="[+] Groups (1)" && row("cat.3").label=="[+] Not on the wheel (2)");
+    REQUIRE(row("entry.0").section=="YOUR STATIONS" && row("entry.0").label.ends_with("Rock") && ix("cat.1")<ix("entry.0") && ix("entry.4")<ix("cat.2"));
+    REQUIRE(!has("grp.1") && !has("entry.1") && !has("entry.5") && row("cat.1").help.find("3 of 41")!=std::string::npos);
+    // One part open at a time; a group opens to its settings and its stations, with their volumes.
+    REQUIRE(change("cat.2") && (row("cat.2").flags & NativeRow::focus) && !has("entry.0") && row("cat.1").label=="[+] Stations (2)");
+    REQUIRE(row("grp.1").label.ends_with("[+] Retro (2 stations)") && !has("entry.1"));
+    REQUIRE(change("grp.1") && row("grp.1").label.ends_with("[-] Retro (2 stations)") && row("entry.1").label.ends_with("Retro settings"));
+    REQUIRE(row("entry.3").label.ends_with("1993 - 40%") && row("entry.2").label.ends_with("1991"));
+    REQUIRE(ix("grp.1")<ix("entry.1") && ix("entry.1")<ix("entry.2") && ix("entry.2")<ix("entry.3") && ix("entry.3")<ix("cat.3"));
+    REQUIRE(change("cat.3") && row("entry.5").label.ends_with("Jazz (hidden)") && has("entry.6") && !has("grp.1") && change("cat.2") && change("grp.1"));
     // The group's settings: its place, not how it sounds. A station in it, straight from the list: the other way round.
     REQUIRE(change("entry.1") && !has("entry.2") && row("list").section==row("st.name").section);
     REQUIRE(row("st.name").section=="GROUP: RETRO" && has("st.on_wheel") && has("st.world") && !has("st.volume") && !has("st.shuffle"));
@@ -69,7 +74,9 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     REQUIRE(change("st.volume",30) && set=="3 volume=30" && change("st.shuffle",1) && set=="3 shuffle=1");
     REQUIRE(change("st.open") && opened=="1993");
     REQUIRE(change("st.name") && p.input("Nineties") && change("save") && set=="3 name=Nineties");
-    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label=="Nineties - 40%" && has("entry.0"));
+    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label.ends_with("Nineties - 40%") && has("grp.1"));
+    REQUIRE(change("grp.1") && !has("entry.3") && change("grp.1") && has("entry.3"));
+    REQUIRE(change("cat.1") && !has("grp.1") && has("entry.0"));
     // A station after the group: settings reach its own line.
     REQUIRE(change("entry.4") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
     REQUIRE(row("st.on_wheel").section=="RADIO WHEEL - AFTER A RESTART" && row("st.position").section==row("st.on_wheel").section);
@@ -87,9 +94,9 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
             row("st.separate").help.find("Opened stations")==std::string::npos);
     // Renaming shows in the list.
     REQUIRE(change("entry.0") && change("st.name") && p.input("Metal") && change("save") && set=="0 name=Metal");
-    REQUIRE(change("list") && row("entry.0").label=="Metal");
+    REQUIRE(change("list") && row("entry.0").label.ends_with("Metal"));
     // Hidden: the wheel and world settings only.
-    REQUIRE(change("entry.5") && !has("st.name") && has("st.on_wheel") && has("st.world") && change("list"));
+    REQUIRE(change("cat.3") && !has("entry.0") && change("entry.5") && !has("st.name") && has("st.on_wheel") && has("st.world") && change("list"));
     // The switch. A failed save says why.
     locked=true;
     REQUIRE(change("st.separate",0) && row("st.separate").current==1 && row("st.separate").help.find("File locked")!=std::string::npos);
@@ -98,26 +105,29 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     REQUIRE(row("st.separate").current==0 && (row("st.separate").flags & NativeRow::focus));
     // Far more than fit at once: in parts.
     for(int i=0;i<200;++i)list.push_back({"Hidden","H"+std::to_string(i),2});
-    REQUIRE(change("entry.0") && change("list") && has("next") && change("next"));
-    REQUIRE(has("entry.128") && has("prev") && !has("entry.0") && change("prev") && has("entry.0"));
-    // A group across two parts keeps its heading on both, and its settings are on the first.
-    {
+    REQUIRE(change("entry.5") && change("list") && row("cat.3").label=="[-] Not on the wheel (202)" && has("next") && change("next") && (row("prev").flags & NativeRow::focus));
+    REQUIRE(has("entry.206") && !has("cat.1") && change("prev") && has("cat.1") && !has("entry.206"));
+    {   // A big group in parts: its settings on the first. Many stations of their own: all closed at the start.
         const auto all=list;
         list.assign(1,{"Group","Big",1});
         for(int i=0;i<140;++i)list.push_back({"In it","M"+std::to_string(i),4});
         p.close();p.open(a);p.tab(2);
-        REQUIRE(fm::pause_row::publish(p) && has("entry.0") && has("entry.127") && !has("entry.128"));
-        REQUIRE(row("entry.0").label=="Big settings" && change("next") && has("entry.140") && !has("entry.0") && row("entry.128").section=="GROUP: BIG");
-        REQUIRE(change("entry.140") && change("list") && (row("entry.140").flags & NativeRow::focus));
-        p.tab(1);p.tab(2);   // opened again: from the top
-        REQUIRE(fm::pause_row::publish(p) && has("entry.0") && !has("entry.140"));
+        REQUIRE(fm::pause_row::publish(p) && !has("cat.1") && row("cat.2").label=="[+] Groups (1)" && !has("grp.0"));
+        REQUIRE(change("cat.2") && change("grp.0") && row("entry.0").label.ends_with("Big settings") && !has("entry.140"));
+        REQUIRE(change("next") && has("entry.140") && !has("entry.0") && change("entry.140") && change("list") && (row("entry.140").flags & NativeRow::focus));
+        p.tab(1);p.tab(2);   // opened again: from the top, closed
+        REQUIRE(fm::pause_row::publish(p) && has("cat.2") && !has("grp.0") && !has("entry.140"));
+        list.clear();
+        for(int i=0;i<11;++i)list.push_back({"Folder","S"+std::to_string(i),1});
+        p.tab(1);p.tab(2);
+        REQUIRE(fm::pause_row::publish(p) && row("cat.1").label=="[+] Stations (11)" && !has("entry.0"));
         list=all;
     }
     p.close();
     // Off: only the switch and the folder.
     started=false;
     p.open(a);p.tab(2);
-    REQUIRE(fm::pause_row::publish(p) && has("st.separate") && has("stations.folder") && !has("entry.0") && !has("next"));
+    REQUIRE(fm::pause_row::publish(p) && has("st.separate") && has("stations.folder") && !has("entry.0") && !has("cat.1") && !has("next"));
     REQUIRE(change("st.separate",1) && data["separate_stations"]=="1" && !has("entry.0"));
     p.close();
     data["game_sound"]="0";
