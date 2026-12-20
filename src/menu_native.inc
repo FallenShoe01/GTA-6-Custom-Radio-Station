@@ -432,7 +432,17 @@ void NativePane::back(){
             return;
         }
         auto& lib=lib_now();
-        if(station_list)load_library();   // a new name, or a change that waits for a restart
+        if(station_list){
+            load_library();   // a new name, or a change that waits for a restart
+            const int at=lib.index;
+            if(at>0 && at<int(station_kinds.size()) && station_kinds[at]==4){   // a station in a group: its group's page
+                int g=at;
+                while(g>0 && station_kinds[g]==4)--g;
+                lib.index=g;
+                navigate(Page::item,"entry."+std::to_string(at));
+                return;
+            }
+        }
         navigate(Page::library,"entry."+std::to_string(lib.index));
     }else{
         auto id=return_id;
@@ -504,10 +514,10 @@ void NativePane::load_library(){
 }
 // Bound the number of live native widgets. Overflow is navigable in both directions.
 static constexpr int library_window=128;
-// The Stations page: the stations on the wheel (in wheel order), then each group's stations under the group's heading,
-// then what is not on the wheel (only when there is some). Nothing opens or closes, and every station's page is one
-// step away. A group's own settings are in the Advanced tab. A station's page has the everyday settings first; what
-// needs a restart is under a heading that says so.
+// The Stations page: the stations on the wheel in wheel order, a group as one row in its place (it opens a page with
+// its stations, each with a page of its own), then what is not on the wheel (only when there is some). A group's own
+// settings are in the Advanced tab. A station's page has the everyday settings first; what needs a restart is under a
+// heading that says so.
 bool NativePane::group_line(int at) const {
     return at>=0 && at+1<int(station_kinds.size()) && station_kinds[at]==1 && station_kinds[at+1]==4;
 }
@@ -532,13 +542,6 @@ void NativePane::station_rows(){
         std::vector<Line> shown;
         if(started){
             const int lines=int(station_kinds.size());
-            std::vector<int> notes,singles,groups,off;
-            for(int i=0;i<lines;++i){
-                const int kind=station_kinds[i];
-                if(kind==0)notes.push_back(i);
-                else if(kind==1)(group_line(i)?groups:singles).push_back(i);
-                else if(kind==2 || kind==3)off.push_back(i);
-            }
             auto with_volume=[&](int i){
                 const auto& name=stations.items[i].second;
                 return station_volumes[i]<0?name:name+" - "+std::to_string(station_volumes[i])+"%";
@@ -547,14 +550,20 @@ void NativePane::station_rows(){
             const int left=std::atoi(info("room").c_str())-std::atoi(info("used").c_str());
             const std::string on=left<=0?"On the radio wheel: full"
                 :left<=5?"On the radio wheel: "+std::to_string(left)+(left==1?" place left":" places left"):"On the radio wheel";
-            for(int i:notes)shown.push_back({on,"entry."+std::to_string(i),stations.items[i].second,stations.items[i].first});
-            for(int i:singles)shown.push_back({on,"entry."+std::to_string(i),with_volume(i),stations.items[i].first});
-            for(int g:groups){
-                const std::string heading="Group: "+stations.items[g].second;
-                for(int m=g+1;m<lines && station_kinds[m]==4;++m)
-                    shown.push_back({heading,"entry."+std::to_string(m),with_volume(m),stations.items[m].first});
+            for(int i=0;i<lines;++i){
+                const int kind=station_kinds[i];
+                const std::string id="entry."+std::to_string(i);
+                if(kind==0)shown.push_back({on,id,stations.items[i].second,stations.items[i].first});
+                else if(kind==1 && group_line(i)){
+                    int members=0;
+                    while(i+1+members<lines && station_kinds[i+1+members]==4)++members;
+                    shown.push_back({on,id,stations.items[i].second+" (group of "+std::to_string(members)+")",stations.items[i].first+
+                        "\n\nSelect to see its stations and change them. The group's own settings are in the Advanced tab, under Groups."});
+                }
+                else if(kind==1)shown.push_back({on,id,with_volume(i),stations.items[i].first});
             }
-            for(int i:off)shown.push_back({"Not on the radio wheel","entry."+std::to_string(i),stations.items[i].second,stations.items[i].first});
+            for(int i=0;i<lines;++i)if(station_kinds[i]==2 || station_kinds[i]==3)
+                shown.push_back({"Not on the radio wheel","entry."+std::to_string(i),stations.items[i].second,stations.items[i].first});
         }
         const int count=int(shown.size());
         const int start=count>library_window?std::clamp(station_start,0,(count-1)/library_window*library_window):0;
@@ -572,7 +581,7 @@ void NativePane::station_rows(){
     const std::string title=st.empty()?listed:get("name");
     const int kind=std::atoi(get("kind").c_str());
     const std::string about=title+"\n\n"+details;
-    action(page==Page::item && get("is_group")=="1"?"Group: "+title:title,"list",page==Page::world?(get("is_group")=="1"?"Return to "+title+" settings":"Return to station"):from_advanced?"Return to Advanced":"Return to list",about);
+    action(page==Page::item && get("is_group")=="1"?"Group: "+title:title,"list",page==Page::world?(get("is_group")=="1"?"Return to "+title+" settings":"Return to station"):from_advanced?"Return to Advanced":kind==4?"Return to "+get("group"):"Return to list",about);
     if(page==Page::world){   // its place in the world: genre and chance (used at once)
         const Field* wg=field("world_genre");
         if(st.empty() || !wg)return;
@@ -593,6 +602,23 @@ void NativePane::station_rows(){
     }
     if(st.empty())return;   // a note
     const bool group=get("is_group")=="1";
+    if(group && !from_advanced){   // in the Stations tab: its stations, each with a page of its own
+        const int lines=int(station_kinds.size());
+        std::vector<int> members;
+        for(int m=stations.index+1;m<lines && station_kinds[m]==4;++m)members.push_back(m);
+        const int count=int(members.size());
+        const int start=count>library_window?std::clamp(member_start,0,(count-1)/library_window*library_window):0;
+        const int end=std::min(count,start+library_window);
+        const std::string in="Stations in "+title;
+        if(start)action(in,"prev","Previous stations","Go back to the previous part of the list.");
+        for(int n=start;n<end;++n){
+            const int m=members[n];
+            const auto& name=stations.items[m].second;
+            action(in,"entry."+std::to_string(m),station_volumes[m]<0?name:name+" - "+std::to_string(station_volumes[m])+"%",stations.items[m].first);
+        }
+        if(end<count)action(in,"next","More stations","Show the next part of the list.");
+        return;
+    }
     if(group){   // its stations are in the list, each with a page of its own
         const std::string own="Group: "+title;
         action(own,"st.name","Name: "+get("name"),"Change the group's name on the radio wheel.\n\nReopen the radio wheel to see it.");
@@ -672,8 +698,9 @@ void NativePane::library_event(const std::string& id,int value){
     if(station_list){
         if(id=="stations.folder" && a.stations_folder)menu.message=a.stations_folder();
         if(id=="prev" || id=="next"){
-            station_start=std::max(0,station_start+(id=="next"?library_window:-library_window));
-            navigate(Page::library,id=="next"?"prev":"next");
+            int& from=page==Page::item?member_start:station_start;
+            from=std::max(0,from+(id=="next"?library_window:-library_window));
+            navigate(page,id=="next"?"prev":"next");
         }
         if(id=="st.separate"){
             if(const Field* f=field("separate_stations")){
@@ -687,8 +714,10 @@ void NativePane::library_event(const std::string& id,int value){
         }
         if(id=="st.world")navigate(Page::world,"list");
         if(id.starts_with("entry.")){
+            if(page==Page::library)member_start=0;   // a group's page opens at its top
             lib.index=std::stoi(id.substr(6));
             navigate(Page::item,"list");
+            return;
         }
         if((page==Page::item || page==Page::world) && a.station_get && a.station_set){
             if(id=="st.name"){

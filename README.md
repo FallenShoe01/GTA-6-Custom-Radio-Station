@@ -140,7 +140,7 @@ The wheel has room for 41 stations of your own. Stations past that are listed on
 
 ### Station settings
 
-With it on, the **Stations** tab lists your extra stations in wheel order, with each station's volume beside its name. The stations of a [group](#groups) are under the group's heading, and stations that are hidden or have no room are listed last. A group's own settings are in the **Advanced** tab, under **Groups**. Custom is always first on the wheel, and its settings stay in the other tabs. The tab also says which saved changes wait for a restart. Select a station to change it:
+With it on, the **Stations** tab lists your extra stations in wheel order, with each station's volume beside its name. A [group](#groups) is one row in its place: select it to see its stations and change them. Stations that are hidden or have no room are listed last. A group's own settings are in the **Advanced** tab, under **Groups**. Custom is always first on the wheel, and its settings stay in the other tabs. The tab also says which saved changes wait for a restart. Select a station to change it:
 
 | Setting | What it does |
 |---|---|

@@ -22,7 +22,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
         m["name"]=list[i].name;m["kind"]=std::to_string(list[i].kind);
         m["folder"]=list[i].name;m["local"]=m["has_engine"]="1";m["shuffle"]="0";m["volume"]="70";
         if(list[i].kind==4){m["group"]="Retro";return m;}
-        m["is_group"]=i==1?"1":"0";
+        m["is_group"]=i+1<int(list.size()) && list[i+1].kind==4?"1":"0";
         m["on_wheel"]=list[i].kind==2?"0":"1";m["position"]="0";m["positions"]="5";m["place"]="1";
         m["world_genre"]="";m["world_share"]="-1";m["general_genre"]="ANY";
         return m;
@@ -55,17 +55,21 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     REQUIRE(change("entry.0") && !(row("list").flags & NativeRow::top) && back() && has("entry.0"));
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
     p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
-    // The wheel's stations, then each group's under its heading, then what is not on the wheel.
+    // The wheel in order, a group as one row in its place, then what is not on the wheel.
     REQUIRE(row("entry.0").section=="ON THE RADIO WHEEL" && row("entry.4").section==row("entry.0").section && row("entry.0").label=="Rock");
-    REQUIRE(row("entry.2").section=="GROUP: RETRO" && row("entry.2").label=="1991" && row("entry.3").label=="1993 - 40%" && !has("entry.1"));
+    REQUIRE(row("entry.1").label=="Retro (group of 2)" && row("entry.1").section==row("entry.0").section && !has("entry.2") && !has("entry.3"));
     REQUIRE(row("entry.5").section=="NOT ON THE RADIO WHEEL" && row("entry.6").section==row("entry.5").section);
-    REQUIRE(ix("entry.4")<ix("entry.2") && ix("entry.2")<ix("entry.3") && ix("entry.3")<ix("entry.5"));
-    // A station in a group: how it sounds, straight from the list; its place is the group's.
-    REQUIRE(change("entry.3") && row("list").label=="Return to list" && has("st.volume") && has("st.shuffle") && !has("st.on_wheel") && !has("st.world"));
+    REQUIRE(ix("entry.0")<ix("entry.1") && ix("entry.1")<ix("entry.4") && ix("entry.4")<ix("entry.5"));
+    // A group's page here: its stations, nothing else (its own settings are in Advanced).
+    REQUIRE(change("entry.1") && row("list").label=="Return to list" && row("list").section=="GROUP: RETRO");
+    REQUIRE(row("entry.2").label=="1991" && row("entry.3").label=="1993 - 40%" && row("entry.2").section=="STATIONS IN RETRO" && !has("st.name") && !has("st.on_wheel"));
+    // A station in it: how it sounds; its place is the group's. Back: the group's page, then the list.
+    REQUIRE(change("entry.3") && row("list").label=="Return to Retro" && has("st.volume") && has("st.shuffle") && !has("st.on_wheel") && !has("st.world"));
     REQUIRE(change("st.volume",30) && set=="3 volume=30" && change("st.shuffle",1) && set=="3 shuffle=1");
     REQUIRE(change("st.open") && opened=="1993");
     REQUIRE(change("st.name") && p.input("Nineties") && change("save") && set=="3 name=Nineties");
-    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label=="Nineties - 40%");
+    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label=="Nineties - 40%" && row("list").section=="GROUP: RETRO");
+    REQUIRE(back() && (row("entry.1").flags & NativeRow::focus) && has("entry.4") && !has("entry.3"));
     // A station after the group: settings reach its own line.
     REQUIRE(change("entry.4") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
     REQUIRE(row("st.on_wheel").section=="RADIO WHEEL - AFTER A RESTART" && row("st.position").section==row("st.on_wheel").section);
@@ -109,15 +113,16 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     REQUIRE(change("st.world") && row("list").label=="Return to Retro settings" && back() && (row("st.world").flags & NativeRow::focus));
     REQUIRE(back() && has("grp.1") && (row("grp.1").flags & NativeRow::focus) && !has("st.name"));
     REQUIRE(change("groups.how") && row("groups.how").help.starts_with("Opened stations"));
-    {   // A big group in parts: its heading on both.
+    {   // A big group: its page in parts. (One group, as in the Advanced tab's rows published first.)
         const auto all=list;
         list.assign(1,{"Group","Big",1});
         for(int i=0;i<140;++i)list.push_back({"In it","M"+std::to_string(i),4});
         p.close();p.open(a);p.tab(2);
-        REQUIRE(fm::pause_row::publish(p) && has("entry.1") && !has("entry.0") && has("next") && row("entry.1").section=="GROUP: BIG");
-        REQUIRE(change("next") && has("entry.140") && row("entry.140").section=="GROUP: BIG" && change("entry.140") && change("list") && (row("entry.140").flags & NativeRow::focus));
-        p.tab(1);p.tab(2);   // opened again: from the top
-        REQUIRE(fm::pause_row::publish(p) && has("entry.1") && !has("entry.140"));
+        REQUIRE(fm::pause_row::publish(p) && row("entry.0").label=="Big (group of 140)" && !has("entry.1"));
+        REQUIRE(change("entry.0") && has("entry.1") && !has("entry.140") && has("next") && change("next") && (row("prev").flags & NativeRow::focus));
+        REQUIRE(has("entry.140") && !has("entry.1") && change("entry.140") && back() && (row("entry.140").flags & NativeRow::focus));
+        REQUIRE(change("prev") && has("entry.1") && back() && (row("entry.0").flags & NativeRow::focus));
+        REQUIRE(change("entry.0") && has("entry.1"));   // opened again: from its top
         list=all;
     }
     p.close();

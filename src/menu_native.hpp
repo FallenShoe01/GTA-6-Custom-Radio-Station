@@ -56,6 +56,7 @@ private:
     void station_rows();
     std::vector<int> station_volumes;                  // each line's StationRow::volume
     int station_start=0;    // the first row shown, when the list is too long for one go
+    int member_start=0;     // the same on a group's page
     bool from_advanced=false;   // a group's page, opened from the Advanced tab: Back goes there
     void load_stations();       // the Stations list and what the Advanced tab's Groups show
     bool group_line(int line) const;   // a group: its stations' lines follow it
