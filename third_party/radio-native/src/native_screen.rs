@@ -75,10 +75,6 @@ static IMAGE_BASE: AtomicUsize = AtomicUsize::new(0);
 static UI_GEN: AtomicU32 = AtomicU32::new(1);
 static SUPPRESS_TOGGLE_CALLBACK: AtomicBool = AtomicBool::new(false);
 static DIRTY: AtomicBool = AtomicBool::new(false);
-// After a rebuild the game can move the selection back to the top a frame later (a shorter list): the row asked
-// for is kept for a few frames. Bits 0..31 = the row's position, 32..47 = frames left.
-static HOLD_FOCUS: AtomicU64 = AtomicU64::new(0);
-const HOLD_FRAMES: u64 = 3;
 
 /// The screen the next `tab filling` builds (set by `pause_menu` at the launch) and when.
 static PENDING_SCREEN: AtomicU32 = AtomicU32::new(SCREEN_NONE);
@@ -1759,7 +1755,6 @@ unsafe fn bind_page_state(this: *mut c_void, cat: u32, refocus: bool) {
                 set(focused, other, path, FOCUSED_INDEX);
             }
             set(focused, position as i32, path, FOCUSED_INDEX);
-            HOLD_FOCUS.store(HOLD_FRAMES << 32 | position as u64, Ordering::Release);
         }
     }
 }
@@ -1808,18 +1803,6 @@ pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
                 bind_page_state(this, cat, false);
             }
         }
-        // The rebuild's row, held for a few frames: put it back if the game moved the selection meanwhile.
-        let hold = HOLD_FOCUS.load(Ordering::Acquire);
-        if hold >> 32 != 0 {
-            let want = hold as u32 as i32;
-            let now = unsafe { *((this as usize + 0x1b70) as *const i32) };
-            if now != want && CATEGORY.load(Ordering::Acquire) == cat {
-                crate::log(&format!("settings page: selection put back on row {want} (the game moved it to {now})"));
-                unsafe { bind_page_state(this, cat, true) };
-            }
-            // Counts down either way, so a game that keeps moving it is not fought for ever.
-            HOLD_FOCUS.store(((hold >> 32) - 1) << 32 | want as u32 as u64, Ordering::Release);
-        }
         let line = unsafe { *((this as usize + 0x1b70) as *const u32) };
         LINEAR.store(line, Ordering::Release);
         CATEGORY.store(cat, Ordering::Release);
@@ -1859,7 +1842,6 @@ pub(crate) unsafe extern "system" fn hook_settings_app_exit(
     ACTIVE_MENU.store(0, Ordering::Release);
     *screen_lock() = None;
     DIRTY.store(false, Ordering::Release);
-    HOLD_FOCUS.store(0, Ordering::Release);
     type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_SETTINGS_APP_EXIT.load(Ordering::Acquire)) };
     let result = unsafe { orig(app, a1, a2, a3) };
