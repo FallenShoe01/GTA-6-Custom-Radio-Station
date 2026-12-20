@@ -12,7 +12,7 @@ void NativePane::Library::load(Entries entries){
 // These two tabs are organized by where a control works, not by the INI
 // field order. The layout must stay stable even if a dependency is off.
 namespace {
-constexpr int appearance_tab=3,controls_tab=4;
+constexpr int appearance_tab=4,controls_tab=5;
 constexpr char wheel_section[]="Controller - Radio wheel";
 constexpr char keyboard_section[]="Keyboard shortcuts";
 constexpr char pad_section[]="Controller - Anytime";
@@ -130,7 +130,7 @@ void NativePane::layout(){
         if(auto f=field(p.key); f && f->tier!=Tier::ini)pages[p.tab].push_back(f);
     }
     for(const auto& f:fields()){
-        if(f.tier==Tier::ini || placement(f) || f.key=="separate_stations")continue;   // that one is on the Stations page
+        if(f.tier==Tier::ini || placement(f))continue;
         int t=advanced_tab;
         if(f.tier!=Tier::advanced){
             t=0;
@@ -176,6 +176,10 @@ void NativePane::tab(unsigned t){
     menu.flush_slider();
     cancel();
     current_tab=int(t);
+    if(current_tab==stations_tab){   // a list, shown in place of the tab's own row (the switch, also the list's first)
+        station_list=true;stations.index=0;
+        load_library();navigate(Page::library);
+    }
     refresh();
 }
 // Use the same comparison for the prompt, native footer and actual write.
@@ -207,7 +211,6 @@ void NativePane::refresh(){
         bool modified=false;
         if(t==sources_tab){
             add(t,"Library","files.open","Local Files","Browse your songs, open the music folder or remove a song from your library.",NativeRow::action,0,1,true);
-            add(t,"Library","stations.open","Stations","Give your music sources and folders stations of their own, and choose their name, volume and place on the radio wheel.",NativeRow::action,0,1,true);
             add(t,"Library","links.open","YouTube Links","Add or remove YouTube and YouTube Music links, or retry a failed link.\n\n"+youtube_access,NativeRow::action,0,1,true);
         }
         for(const auto f:pages[t]){
@@ -461,31 +464,34 @@ void NativePane::station_rows(){
     const int total=int(stations.items.size());
     auto info=[&](const char* k){const auto it=station_info.find(k);return it==station_info.end()?std::string():it->second;};
     if(page==Page::library){
-        const std::string top="Stations";
+        const std::string top="Multiple stations";
+        const bool started=info("started")=="1";   // off: everything is on Custom, so there is nothing to list
         if(const Field* f=field("separate_stations")){
             const bool can=menu.loaded && menu.show_field(*f,f->tier);
             std::string help=std::string(f->description)+"\n\n"+f->note;
             if(!can)help+=menu.setting(*field("game_sound"))!="1"
                 ?"\n\nNeeds music through the game's speakers: set game_sound=1 in radio.ini and restart the game."
                 :"\n\nNeeds the radio wheel mode: set mode=wheel in radio.ini.";
-            help+="\n\nRestart the game for this change to take effect. Turning it off keeps your folders and their settings.";
+            help+="\n\nRestart the game for this change to take effect. Turning it off keeps your folders and their settings, but songs that are only in the stations folder don't play.";
             add(current_tab,top,"st.separate",f->label,help,NativeRow::toggle,menu.setting(*f)=="1",1,can);
         }
         if(const int waiting=std::atoi(info("pending").c_str()); waiting>0)
             action(top,"st.pending","Restart the game to apply "+std::to_string(waiting)+(waiting==1?" change":" changes"),
                 "Saved, and used the next time the game starts:\n"+info("changes"));
-        const int start=stations.index/library_window*library_window;
-        const std::string on="On the radio wheel"+(info("started")=="1"?": "+info("used")+" of "+info("room")+" places used":std::string());
+        const int count=started?total:0;
+        const int start=count?stations.index/library_window*library_window:0;
+        const std::string on="On the radio wheel: "+info("used")+" of "+info("room")+" places used";
         if(start)action(on,"prev","Previous stations","Go back to the previous part of the list.");
         std::string section=on;
-        for(int i=start;i<std::min(total,start+library_window);++i){
+        for(int i=start;i<std::min(count,start+library_window);++i){
             const auto& [details,name]=stations.items[i];
             const int kind=station_kinds[i];
             if(kind==2 || kind==3)section="Not on the radio wheel";
             action(section,"entry."+std::to_string(i),(kind==4?"    - ":"")+name,details);
         }
-        if(start+library_window<total)action(section,"next","More stations","Show the next part of the list.");
-        action("Folders","stations.folder","Open stations folder","Each folder in it is a station of its own: put songs and a logo.png in it.\n\nNew folders appear after a restart.");
+        if(start+library_window<count)action(section,"next","More stations","Show the next part of the list.");
+        action("Folders","stations.folder","Open stations folder","Each folder in it is a station of its own: put songs and a logo.png in it.\n\nNew folders appear after a restart"+std::string(started?".":", with Multiple stations on."));
+        for(size_t i=roots;i<rows.size();++i)rows[i].flags|=NativeRow::top;
         return;
     }
     if(stations.items.empty())return;
@@ -806,7 +812,7 @@ void NativePane::draft_event(const std::string& id,int value){
 bool NativePane::command(unsigned event,unsigned ix,uint32_t token){
     if(!active() || current_tab<0 || token!=edit_token)return false;
     if(event==7){
-        if(page==Page::root)return false;
+        if(page==Page::root || tab_top())return false;
         menu.message.clear();
         if(page==Page::value && menu.capturing()){
             menu.capture=false;review=false;menu.draft=menu.original;navigate(Page::value,"record");
@@ -838,10 +844,7 @@ bool NativePane::apply(unsigned ix,int value,uint32_t token){
 
     if(page==Page::value)draft_event(id,value);
     else if(page!=Page::root)library_event(id,value);
-    else if(id=="stations.open"){
-        cancel();return_id=id;youtube=false;station_list=true;
-        stations.index=0;load_library();navigate(Page::library,station_info["started"]=="1"?"entry.0":"st.separate");
-    }else if(id=="files.open" || id=="links.open"){
+    else if(id=="files.open" || id=="links.open"){
         cancel();return_id=id;youtube=id=="links.open";
         load_library();navigate(Page::library,youtube?"links.add":"files.folder");
     }else if(f && menu.loaded && menu.show_field(*f,f->tier)){

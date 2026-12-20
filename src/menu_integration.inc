@@ -252,6 +252,8 @@ std::string add_youtube_link_from_menu(const std::string &copied) {
     next += url + eol;
     if (!fm::menu::replace_file(path, before, next, err)) return err;
     menu_youtube_changed();
+    if (g_started_separate && g_cfg.separate_stations)
+        return "Link added. Checking it now.\n\nIt gets its own station after a restart.";
     return "Link added. Checking it now.";
 }
 

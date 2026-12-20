@@ -10,7 +10,7 @@
 namespace fm::menu {
 static const std::string youtube_access =
     "Videos and playlists must be public or unlisted. Private links won't play.";
-static const char *groups[] = {"Playback & volume", "Music sources", "World radios", "Wheel & appearance", "Controls"};
+static const char *groups[] = {"Playback & volume", "Music sources", "Stations", "World radios", "Wheel & appearance", "Controls"};
 struct Binding {
     const char *label, *key, *pad;
     Tier tier;
@@ -34,7 +34,8 @@ static constexpr Binding bindings[] = {
     {"Next song (wheel)", "", "pad_wheel_next_track", Tier::advanced},
     {"Previous song (wheel)", "", "pad_wheel_prev_track", Tier::advanced},
 };
-static constexpr int playback_tab=0, sources_tab=1, advanced_tab=5;
+static constexpr int playback_tab=0, sources_tab=1, stations_tab=2, advanced_tab=6;
+static_assert(std::size(stock::tabs)==advanced_tab+1 && std::size(groups)==advanced_tab);
 static constexpr char advanced_title[]="Advanced settings";
 static constexpr std::string_view alphabet =
     " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.+!#{}[]:/,~|\"()";

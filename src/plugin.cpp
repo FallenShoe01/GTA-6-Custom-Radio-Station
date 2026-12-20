@@ -2843,8 +2843,8 @@ static std::vector<fm::menu::StationRow> menu_stations()
     const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
     std::string custom = separate ? "Plays your music folder." : "Plays all your sources; the source button switches between them.";
     if (!g_cfg.game_sound) custom += "\n\nStations of your own need music through the game's speakers (game_sound=1).";
-    else if (!g_started_separate) custom += "\n\nSeparate stations is off" + std::string(separate ? " until you restart the game." : ".");
-    else if (!separate) custom += "\n\nSeparate stations turns off when you restart the game.";
+    else if (!g_started_separate) custom += "\n\nMultiple stations is off" + std::string(separate ? " until you restart the game." : ".");
+    else if (!separate) custom += "\n\nMultiple stations turns off when you restart the game.";
     custom += "\n\nCustom's name, shuffle and volume are in Appearance and Playback.";
     out.push_back({custom, g_cfg.station_name.empty() ? "Custom" : g_cfg.station_name, 0});
     for (size_t i = 0; i < g_extras.size(); ++i) {
@@ -2904,7 +2904,7 @@ static std::vector<fm::menu::StationRow> menu_stations()
                          name + " (no room)", 3});
     }
     if (g_started_separate && g_extras.empty())
-        out.push_back({"Turn on Spotify, Apple Music or TIDAL, add a YouTube link, or make a folder in the stations folder, "
+        out.push_back({"In Sources, turn on Spotify, Apple Music or TIDAL or add a YouTube link, or make a folder in the stations folder, "
                          "then restart the game.", "No stations of your own yet", 0});
     return out;
 }
@@ -2936,7 +2936,7 @@ static std::map<std::string, std::string> menu_stations_info()
     int pending = 0;
     std::string changes;
     auto add = [&](const std::string& text) { ++pending; changes += "\n- " + text; };
-    if (separate != g_started_separate) add(separate ? "Separate stations turns on" : "Separate stations turns off");
+    if (separate != g_started_separate) add(separate ? "Multiple stations turns on" : "Multiple stations turns off");
     if (separate && g_started_separate)
         for (const StationRef& r : station_refs()) {
             const auto was = g_start_wheel.find(r.dir);

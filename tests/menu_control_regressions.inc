@@ -66,7 +66,7 @@ static int check_key_prompt_labels() {
         ++saves;
         return before=="0x24" && after=="END" ? std::string{} : "Stale edit";
     };
-    m.open(); REQUIRE(m.switch_tab(4));
+    m.open(); REQUIRE(m.switch_tab(5));
     auto v=m.view(); REQUIRE(v.title=="Controls" && v.values.size()>=5);
     REQUIRE(v.values[0]=="HOME" && v.values[1]=="PAUSE" && v.values[2]=="END");
     REQUIRE(v.values[3]=="0xE8" && v.values[4]=="PGUP");

@@ -403,6 +403,8 @@ const RECORDING: u32 = 16;
 const TYPING: u32 = 32;
 const RESET_ALL: u32 = 64;
 const PAD_CAPTURE: u32 = 256;
+// A child page that is the tab itself (a list): Back leaves Settings.
+const TOP: u32 = 512;
 fn can_reset(ix: usize) -> u8 {
     u8::from(
         screen_lock()
@@ -1604,7 +1606,7 @@ fn dispatch(s: &Screen, cat: u32, line: u32, msg: u32, editor_navigation: bool) 
         return Handled;
     }
     if msg == BACK {
-        return if flags & CHILD != 0 {
+        return if flags & CHILD != 0 && flags & TOP == 0 {
             Post(7, first, first_row.token)
         } else {
             Pass
@@ -2212,6 +2214,13 @@ mod tests {
                 Dispatch::Post(7, 3, 17)
             );
         }
+        page[3].flags = CHILD | TOP;
+        assert!(unsafe { cr_publish(page.as_ptr(), 4) });
+        refresh_model();
+        assert_eq!(
+            dispatch(screen_lock().as_ref().unwrap(), cats[0], 0, BACK, false),
+            Dispatch::Pass
+        );
         // Verify what the game sees, and the zero-based events returned
         // when the user adjusts a normalized audio or non-unit slider.
         for (min, span, step, at, expected) in [

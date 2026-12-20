@@ -11,7 +11,8 @@ struct NativeRow {
     int current, maximum;
     bool enabled;
     uint32_t token;
-    enum Flag : unsigned { reset=1, exact=2, child=4, focus=8, recording=16, typing=32, reset_all=64, pad_capture=256 };
+    enum Flag : unsigned { reset=1, exact=2, child=4, focus=8, recording=16, typing=32, reset_all=64, pad_capture=256,
+                          top=512 };   // the first page of a tab that is a list: Back leaves Settings
     unsigned flags=0;
     // The event index stays nonnegative. Native meters display minimum+index.
     int minimum=0, step=1;
@@ -45,7 +46,7 @@ private:
         void load(Entries entries);
     } files,links,stations;
     std::vector<NativeRow> rows;
-    std::array<std::vector<const Field*>,6> pages;
+    std::array<std::vector<const Field*>,std::size(stock::tabs)> pages;   // one for each tab
     enum class Page { root, library, item, remove, value, world };
     Page page=Page::root;
     bool youtube=false;
@@ -53,6 +54,7 @@ private:
     std::vector<int> station_kinds;                    // each line's StationRow::kind
     std::map<std::string,std::string> station_info;    // Actions::stations_info, read with the list
     void station_rows();
+    bool tab_top() const {return station_list && page==Page::library;}   // the Stations tab itself
     Library& lib_now(){return station_list?stations:youtube?links:files;}
     std::string return_id,focus_id;
     unsigned roots=0;

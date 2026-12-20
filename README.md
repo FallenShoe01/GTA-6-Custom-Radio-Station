@@ -129,18 +129,18 @@ Formats the mod can't play, such as Opus, are converted to MP3 by the server, wh
 
 ## Stations of your own
 
-With game audio on, open **Stations** in the Custom Radio settings, turn on **Separate stations** (or set `separate_stations=1` in `radio.ini`) and restart the game. Custom then plays your `music` folder, and every other source gets a station of its own on the radio wheel:
+With game audio on, open the **Stations** tab in the Custom Radio settings, turn on **Multiple stations** (or set `separate_stations=1` in `radio.ini`) and restart the game. Custom then plays your `music` folder, and every other source gets a station of its own on the radio wheel:
 
 - **A folder in `stations`** is a station. Put songs and a square `logo.png` in it.
 - **Spotify, Apple Music, TIDAL, each YouTube link and each Plex or Subsonic playlist** you turned on become stations too. The mod makes a small folder for each one in `stations`, to keep its number, logo and settings.
 
-Turn `separate_stations` off again and everything goes back into Custom. The folders and their settings are kept.
+Turn it off again and everything goes back into Custom. The folders and their settings are kept, but songs that are only in `stations` don't play.
 
-The wheel has room for 41 stations of your own. Stations past that are listed on the **Stations** page as "no room".
+The wheel has room for 41 stations of your own. Stations past that are listed on the **Stations** tab as "no room".
 
 ### Station settings
 
-The **Stations** page lists your stations in wheel order, with a group's stations under it. It also says which saved changes wait for a restart. Select a station to change it:
+With it on, the **Stations** tab lists your stations in wheel order, with a group's stations under it. It also says which saved changes wait for a restart. Select a station to change it:
 
 | Setting | What it does |
 |---|---|
@@ -169,7 +169,7 @@ stations\
   Lo-fi\            a station of its own, as before
 ```
 
-Restart the game: the wheel shows **Rock** with the group's logo. Its name, number and settings are kept in `group.ini`; rename it on the **Stations** page. Each station inside keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
+Restart the game: the wheel shows **Rock** with the group's logo. Its name, number and settings are kept in `group.ini`; rename it on the **Stations** tab. Each station inside keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
 
 To take a station out of a group, move its folder back to `stations` and restart.
 
