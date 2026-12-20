@@ -19,10 +19,11 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
         std::map<std::string,std::string> m;
         if(i<0 || i>=int(list.size()))return m;
         m["name"]=list[i].name;m["kind"]=std::to_string(list[i].kind);
-        if(list[i].kind==4)return m;
+        m["folder"]=list[i].name;m["local"]=m["has_engine"]="1";m["shuffle"]="0";m["volume"]="70";
+        if(list[i].kind==4){m["group"]="Retro";return m;}
+        m["is_group"]=i==1?"1":"0";
         m["on_wheel"]=list[i].kind==2?"0":"1";m["position"]="0";m["positions"]="5";m["place"]="1";
         m["world_genre"]="";m["world_share"]="-1";m["general_genre"]="ANY";
-        m["folder"]=list[i].name;m["local"]=m["has_engine"]="1";m["shuffle"]="0";m["volume"]="70";
         return m;
     };
     a.station_set=[&](int i,const std::string& k,const std::string& v)->std::string{
@@ -54,11 +55,18 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
     p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
     REQUIRE(row("entry.0").section=="ON THE RADIO WHEEL: 3 OF 41 PLACES USED" && row("entry.4").section==row("entry.0").section);
-    REQUIRE(row("entry.2").label=="    - 1991" && row("entry.1").label=="Retro (group, 2 stations)");
+    REQUIRE(!has("entry.2") && !has("entry.3") && row("entry.1").label=="Retro (group, 2 stations)");
     REQUIRE(row("entry.5").section=="NOT ON THE RADIO WHEEL" && row("entry.6").section==row("entry.5").section);
-    // A station in a group: only its folder.
-    REQUIRE(change("entry.2") && has("st.open") && !has("st.volume") && !has("st.on_wheel") && change("st.open") && opened=="1991");
-    REQUIRE(change("list") && (row("entry.2").flags & NativeRow::focus));
+    // A group: its stations, then its own settings. A station in it: how it sounds, not its place.
+    REQUIRE(change("entry.1") && row("entry.2").label=="1991" && row("entry.3").section=="STATIONS IN THIS GROUP" && !has("entry.4"));
+    REQUIRE(row("st.name").section=="GROUP SETTINGS" && has("st.on_wheel") && has("st.world") && !has("st.volume") && !has("st.shuffle"));
+    REQUIRE(change("entry.3") && row("list").label=="Return to Retro" && has("st.volume") && has("st.shuffle") && !has("st.on_wheel") && !has("st.world"));
+    REQUIRE(change("st.volume",30) && set=="3 volume=30" && change("st.shuffle",1) && set=="3 shuffle=1");
+    REQUIRE(change("st.open") && opened=="1993");
+    REQUIRE(change("st.name") && p.input("Nineties") && change("save") && set=="3 name=Nineties");
+    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label=="Nineties" && has("st.on_wheel"));
+    REQUIRE(change("st.world") && row("list").label=="Return to group" && back() && has("entry.3"));
+    REQUIRE(change("list") && (row("entry.1").flags & NativeRow::focus) && !has("entry.3"));
     // A station after the group: settings reach its own line.
     REQUIRE(change("entry.4") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
     REQUIRE(row("st.on_wheel").section=="RADIO WHEEL - AFTER A RESTART" && row("st.position").section==row("st.on_wheel").section);

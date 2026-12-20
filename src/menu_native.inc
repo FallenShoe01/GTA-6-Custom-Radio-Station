@@ -404,7 +404,14 @@ void NativePane::back(){
     if(page==Page::remove){files.cancel();links.cancel();navigate(Page::item,"item.remove");}
     else if(page==Page::item){
         auto& lib=lib_now();
-        if(station_list)load_library();   // a new name, or a change that waits for a restart
+        if(station_list){
+            load_library();   // a new name, or a change that waits for a restart
+            const int at=lib.index,group=group_of(at);
+            if(group!=at){   // a station in a group: back to the group's page
+                lib.index=group;navigate(Page::item,"entry."+std::to_string(at));
+                return;
+            }
+        }
         navigate(Page::library,"entry."+std::to_string(lib.index));
     }else{
         auto id=return_id;
@@ -469,8 +476,12 @@ void NativePane::load_library(){
 }
 // Bound the number of live native widgets. Overflow is navigable in both directions.
 static constexpr int library_window=128;
-// The Stations page: the radio wheel from top to bottom (a group's stations under it), then what is not on it. A
+// The Stations page: the radio wheel from top to bottom, then what is not on it. A group's page has its stations. A
 // station's own page has the everyday settings first; what needs a restart is under a heading that says so.
+int NativePane::group_of(int at) const {
+    while(at>0 && at<int(station_kinds.size()) && station_kinds[at]==4)--at;
+    return at;
+}
 void NativePane::station_rows(){
     const int total=int(stations.items.size());
     auto info=[&](const char* k){const auto it=station_info.find(k);return it==station_info.end()?std::string():it->second;};
@@ -497,8 +508,9 @@ void NativePane::station_rows(){
         for(int i=start;i<std::min(count,start+library_window);++i){
             const auto& [details,name]=stations.items[i];
             const int kind=station_kinds[i];
+            if(kind==4)continue;   // on its group's page
             if(kind==2 || kind==3)section="Not on the radio wheel";
-            action(section,"entry."+std::to_string(i),(kind==4?"    - ":"")+name,details);
+            action(section,"entry."+std::to_string(i),name,details);
         }
         if(start+library_window<count)action(section,"next","More stations","Show the next part of the list.");
         action("Folders","stations.folder","Open stations folder","Each folder in it is a station of its own: put songs and a logo.png in it.\n\nNew folders appear after a restart"+std::string(started?".":", with Multiple stations on."));
@@ -512,7 +524,7 @@ void NativePane::station_rows(){
     const std::string title=st.empty()?listed:get("name");
     const int kind=std::atoi(get("kind").c_str());
     const std::string about=title+"\n\n"+details;
-    action(title,"list",page==Page::world?"Return to station":"Return to list",about);
+    action(title,"list",page==Page::world?(get("is_group")=="1"?"Return to group":"Return to station"):kind==4?"Return to "+get("group"):"Return to list",about);
     if(page==Page::world){   // its place in the world: genre and chance (used at once)
         const Field* wg=field("world_genre");
         if(st.empty() || !wg)return;
@@ -531,20 +543,28 @@ void NativePane::station_rows(){
             NativeRow::slider,share+1,101,any_taste);
         return;
     }
-    if(st.empty() || kind==4){   // a note, or a station in a group: nothing to set here
-        if(kind==4)action(title,"st.open","Open folder",about);
-        return;
+    if(st.empty())return;   // a note
+    const bool group=get("is_group")=="1";
+    if(group){   // its stations first; each has its own page
+        for(int i=stations.index+1;i<total && station_kinds[i]==4;++i)
+            action("Stations in this group","entry."+std::to_string(i),stations.items[i].second,stations.items[i].first);
+        const std::string own="Group settings";
+        action(own,"st.name","Name: "+get("name"),"Change the group's name on the radio wheel.\n\nReopen the radio wheel to see it.");
+        action(own,"st.world","World radios...","Choose which cars and places can play this group, and how often.");
+        action(own,"st.open","Open folder",about);
     }
-    if(kind==1){
-        action(title,"st.name","Name: "+get("name"),"Change the name shown on the radio wheel.\n\nReopen the radio wheel to see it.");
+    if(!group && (kind==1 || kind==4)){
+        action(title,"st.name","Name: "+get("name"),kind==4?"Change the station's name.":"Change the name shown on the radio wheel.\n\nReopen the radio wheel to see it.");
         const bool local=get("local")=="1",engine=get("has_engine")=="1";
         const int vol=std::clamp(std::atoi(get("volume").c_str()),0,100);
         add(current_tab,title,"st.volume","Volume: "+std::to_string(vol)+"%",engine?"Set this station's volume.\n\nThe volume keys change it too while the station plays in your car."
+            :kind==4?"This station has no songs yet: put some in its folder and restart the game."
             :"This station plays Custom's music, at Custom's volume.",NativeRow::slider,vol,100,engine);
         rows.back().step=5;
         add(current_tab,title,"st.shuffle","Shuffle",local?"Play this station's songs in random order.\n\nStarts with the next song."
             :"Only for stations that play the songs in their folder.",NativeRow::toggle,get("shuffle")=="1",1,local);
     }
+    if(kind==4){action(title,"st.open","Open folder",about);return;}
     const std::string wheel="Radio wheel - after a restart";
     add(current_tab,wheel,"st.on_wheel","Show on the radio wheel","Off takes it off the wheel but keeps its folder, music and settings.\n\nTakes effect the next time the game starts.",
         NativeRow::toggle,get("on_wheel")=="1",1,true);
@@ -556,6 +576,7 @@ void NativePane::station_rows(){
             "Choose this station's place among your stations on the radio wheel. 1 = right after Custom.\n\nAutomatic: the places left, by station number. Takes effect the next time the game starts.",
             NativeRow::slider,pos,positions,true);
     }
+    if(group)return;
     action("More","st.world","World radios...","Choose which cars and places can play this station, and how often.");
     action("More","st.open","Open folder",about);
 }

@@ -17,17 +17,21 @@ struct VolumeSaves {
     } custom, builtin;
     uint64_t station_due=0;   // a station of your own's volume to save (D2)
     int station_ix=-1;
+    int station_member=-1;    // the station in it that played, when it is a group
+    int station_level=0;
     int adjust(bool is_custom, int delta, uint64_t now){
         // One of your stations plays in your car: the volume is that station's (kept in its station.ini).
         if(is_custom && x_here() && g_cur_x>=0 && g_xeng[g_cur_x]){
             auto& e=*g_xeng[g_cur_x];
+            const int member=group_member(g_cur_x);
             const int before=e.volume();
-            e.change_volume(delta);
+            if(member>=0)e.set_source_volume(g_extras[g_cur_x].members[member].source,std::clamp(before+delta,0,100));
+            else e.change_volume(delta);
             const int level=e.volume();
             if(level!=before){
-                if(station_ix>=0 && station_ix!=g_cur_x)flush(now,true);
-                station_ix=g_cur_x;station_due=now+550;
-                logf("custom-radio: %s volume %d",g_extras[g_cur_x].name.c_str(),level);
+                if(station_due && (station_ix!=g_cur_x || station_member!=member))flush(now,true);
+                station_ix=g_cur_x;station_member=member;station_level=level;station_due=now+550;
+                logf("custom-radio: %s volume %d",(member>=0?g_extras[g_cur_x].members[member].name:g_extras[g_cur_x].name).c_str(),level);
             }
             return level;
         }
@@ -74,7 +78,7 @@ static void apply_live_option(const fm::menu::Field& f) {
         volume_saves.custom={};
         g_engine.change_volume(g_cfg.volume - g_engine.volume());
         for (size_t i = 0; i < g_extras.size(); ++i)
-            if (g_xeng[i] && g_extras[i].volume < 0) g_xeng[i]->change_volume(g_cfg.volume - g_xeng[i]->volume());
+            if (g_xeng[i] && g_extras[i].volume < 0) g_xeng[i]->set_volume(g_cfg.volume);
     }
     if (f.key == "now_playing" && g_cfg.now_playing == 0) {
         g_np.clear();
@@ -291,8 +295,8 @@ void VolumeSaves::flush(uint64_t now,bool force){
     persist(custom,"volume",g_cfg.volume,g_engine.volume());
     if(station_due && (force || now>=station_due)){
         if(station_ix>=0 && station_ix<(int)g_extras.size() && g_xeng[station_ix])
-            station_set(station_on_wheel(station_ix),"volume",std::to_string(g_xeng[station_ix]->volume()));
-        station_due=0;station_ix=-1;
+            station_set(station_member>=0?station_in_group(station_ix,station_member):station_on_wheel(station_ix),"volume",std::to_string(station_level));
+        station_due=0;station_ix=station_member=-1;
     }
     persist(builtin,"game_radio_volume",g_cfg.game_radio_volume,g_game_vol);
 }

@@ -189,6 +189,26 @@ bool detour(const std::vector<std::wstring>& files, bool pause, bool cross_end) 
     return true;
 }
 }
+// A group: each source has its own volume, or the one all share.
+static bool check_source_settings() {
+    fm::RadioEngine e;
+    e.start(silent, {{L"One", ""}, {L"Two", ""}, {L"Three", ""}}, {}, true, 60, 0);
+    e.set_source_volume(0, 80);
+    e.set_source_volume(1, 20);
+    e.set_source_shuffle(1, 0);
+    bool ok = e.volume() == 80 && e.source_shuffle(0) && !e.source_shuffle(1);
+    e.next_station();
+    ok = ok && e.volume() == 20;
+    e.set_source_volume(1, 25);
+    e.set_volume(50);
+    ok = ok && e.volume() == 25 && e.source_volume(0) == 80;
+    e.next_station();
+    ok = ok && e.volume() == 50;
+    e.set_shuffle(false);
+    ok = ok && !e.source_shuffle(0) && !e.source_shuffle(2);
+    e.stop();
+    return ok;
+}
 int wmain(int argc, wchar_t** argv) {
     if (argc != 2 || !fs::create_directories(argv[1])) {
         std::cerr << "Supply a fresh fixture directory.\n"; return 2;
@@ -222,6 +242,7 @@ int wmain(int argc, wchar_t** argv) {
     run("Subsonic songs that can't be had", server_trouble(files));
     run("clock Off, Spotify detour holds position and order", clock_off(files, true));
     run("clock Off, library detour holds position and order", clock_off(files, false));
+    run("a group: volume and shuffle for each source", check_source_settings());
     fm::fixture_plex.stop();
     fm::fixture_subsonic.stop();
     return failures ? 1 : 0;

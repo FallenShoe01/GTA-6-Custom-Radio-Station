@@ -885,8 +885,27 @@ int RadioEngine::visible_pos(int i) const
 void RadioEngine::set_shuffle(bool on)
 {
     shuffle_ = on;
+    const int st = station_.load();
+    if (st >= 0 && st < kMaxStations && src_shuffle_[st] >= 0) return;   // the one playing has its own
     reshuffle_req_ = true;
-    if (is_spotify(station_.load())) spotify_set_shuffle(on);
+    if (is_spotify(st)) spotify_set_shuffle(on);
+}
+
+void RadioEngine::set_source_shuffle(int i, int on)
+{
+    if (i < 0 || i >= kMaxStations) return;
+    const bool before = source_shuffle(i);
+    src_shuffle_[i] = on < 0 ? -1 : on != 0;
+    if (i != station_.load() || source_shuffle(i) == before) return;   // else used when it is switched to
+    reshuffle_req_ = true;
+    if (is_spotify(i)) spotify_set_shuffle(source_shuffle(i));
+}
+
+void RadioEngine::set_volume(int v) { volume_ = std::clamp(v, 0, 100); }
+
+void RadioEngine::set_source_volume(int i, int v)
+{
+    if (i >= 0 && i < kMaxStations) src_volume_[i] = std::clamp(v, -1, 100);
 }
 
 void RadioEngine::next_track()
@@ -917,7 +936,7 @@ void RadioEngine::set_tracks(int station, std::vector<YtTrack> tracks)
     std::lock_guard<std::mutex> lk(yt_mu_);
     if (station < 0 || station >= (int)yt_.size()) return;
     // Download one song now, so the station has one ready to start at once the first time too.
-    if (!tracks.empty()) yt_prefetch({tracks[shuffle_ ? (size_t)(GetTickCount64() % tracks.size()) : 0].id});
+    if (!tracks.empty()) yt_prefetch({tracks[source_shuffle(station) ? (size_t)(GetTickCount64() % tracks.size()) : 0].id});
     std::vector<std::string> ids;
     for (const YtTrack& t : tracks)
         if (!server_songs(t.id)) ids.push_back(t.id);   // a server's songs are measured as the files they become
@@ -1009,7 +1028,7 @@ void RadioEngine::worker()
         const bool remote = stations_[order_station].youtube;
         order.resize(remote ? (tracks ? tracks->size() : 0) : files_.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-        if (shuffle_) std::shuffle(order.begin(), order.end(), rng);
+        if (source_shuffle(order_station)) std::shuffle(order.begin(), order.end(), rng);
         order_pos = 0;
         // Remember song position (#94): the remembered song goes first, once.
         {
@@ -1025,7 +1044,7 @@ void RadioEngine::worker()
         }
         // A YouTube station starts on a song that is already downloaded, if there is one, so it
         // plays at once (the rest download while it plays).
-        if (shuffle_ && tracks) {
+        if (source_shuffle(order_station) && tracks) {
             const auto& tr = *tracks;
             std::wstring path;
             for (size_t k = 0; k < order.size() && k < 2000; ++k)
@@ -1129,7 +1148,7 @@ void RadioEngine::worker()
                 away_s = clock_skip_s = 0; clock_walk = 0;
             }
             if (was_playing) { out.pause(); was_playing = false; }
-            const float v = volume_gain(volume_.load());
+            const float v = volume_gain(volume());
             // Through the game: the desktop player's sound is recorded and fed to Custom like local music,
             // and the app itself is turned down so it isn't heard directly. If recording doesn't work, it
             // plays directly. Both capturable apps are desktop apps (Spotify, TIDAL).
@@ -1198,7 +1217,7 @@ void RadioEngine::worker()
             for (const auto& f : files_) kept += idx.count(f);
             log_("custom-radio: music folder changed: %zu songs (%zu new, %zu removed)", nf.size(),
                  nf.size() - kept, files_.size() - kept);
-            if (local_order && shuffle_) {
+            if (local_order && source_shuffle(order_station)) {
                 // Keep the round going: songs already played stay played, new ones go somewhere in the rest.
                 std::vector<bool> seen(nf.size(), false);
                 std::vector<size_t> done, rest;
@@ -1570,11 +1589,11 @@ void RadioEngine::worker()
         }
         if (got > 0) {
             if (through_game) {
-                const float v = volume_gain(volume_.load());
+                const float v = volume_gain(volume());
                 game_feed_push(buf, got, src->rate, v, feed_);
                 if (pace_clock) pace_ms += got * 1000.0 / src->rate;
             } else {
-                out.submit(got, volume_.load(), gain_.load(), spatial());
+                out.submit(got, volume(), gain_.load(), spatial());
             }
             played += got;
             np_pos_ = played;

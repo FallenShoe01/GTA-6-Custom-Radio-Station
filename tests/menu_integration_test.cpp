@@ -587,6 +587,30 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(save_option(*fm::menu::field("song_lines"),"1","0").empty() && !g_cfg.song_lines);
     REQUIRE(save_option(*fm::menu::field("world_share"),"10","22").empty() && g_cfg.world_share==22);
     REQUIRE(save_option(*fm::menu::field("world_genre"),"any","none").empty() && g_cfg.world_genre=="none");
+    {   // A station in a group keeps its own name, shuffle and volume; the group keeps its place.
+        const auto dir=root/"stations"/"Group", inner=dir/"One";
+        fs::create_directories(inner);
+        put(dir/"group.ini","[station]\r\nid=7\r\nvolume=40\r\n");
+        put(inner/"station.ini","[station]\r\nid=3\r\n");
+        ExtraStation g;
+        g.name="Group";g.dir=dir.wstring();g.is_group=true;g.volume=40;
+        ExtraStation::Member one,two;
+        one.name="One";one.dir=inner.wstring();two.name="Two";two.dir=(dir/"Two").wstring();
+        g.members={one,two};
+        g_extras.push_back(g);
+        REQUIRE(menu_stations().size()==3 && menu_stations()[1].kind==4 && station_refs().size()==3);
+        REQUIRE(menu_station_get(0).at("is_group")=="1" && menu_station_get(1).at("group")=="Group");
+        REQUIRE(menu_station_get(1).at("volume")=="40");   // the group's, until it has its own
+        REQUIRE(menu_station_set(1,"volume","55").empty() && menu_station_get(1).at("volume")=="55" && menu_station_get(2).at("volume")=="40");
+        menu_station_set(1,"shuffle","0");
+        REQUIRE(menu_station_set(1,"name","Two").find("already called")!=std::string::npos);
+        REQUIRE(menu_station_set(1,"name","Uno").starts_with("Saved") && menu_stations()[1].name=="Uno");
+        const auto saved=fm::menu::values(get(inner/"station.ini"));
+        REQUIRE(saved.at("volume")=="55" && saved.at("shuffle")=="0" && saved.at("name")=="Uno" && saved.at("id")=="3");
+        REQUIRE(fm::menu::values(get(dir/"group.ini")).at("volume")=="40");
+        REQUIRE(menu_station_set(1,"on_wheel","0").find("group")!=std::string::npos);
+        g_extras.clear();
+    }
     {   // The Stations tab says when the switch waits for a restart, and no longer once it is put back.
         const bool wheel=g_cfg.wheel_mode,sound=g_cfg.game_sound;
         g_cfg.wheel_mode=g_cfg.game_sound=true;

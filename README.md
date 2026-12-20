@@ -140,7 +140,7 @@ The wheel has room for 41 stations of your own. Stations past that are listed on
 
 ### Station settings
 
-With it on, the **Stations** tab lists your extra stations in wheel order (Custom is always first on the wheel, and its settings stay in the other tabs), with a group's stations under it. It also says which saved changes wait for a restart. Select a station to change it:
+With it on, the **Stations** tab lists your extra stations in wheel order (Custom is always first on the wheel, and its settings stay in the other tabs). Select a group to see the stations in it. It also says which saved changes wait for a restart. Select a station to change it:
 
 | Setting | What it does |
 |---|---|
@@ -169,7 +169,7 @@ stations\
   Lo-fi\            a station of its own, as before
 ```
 
-Restart the game: the wheel shows **Rock** with the group's logo. Its name, number and settings are kept in `group.ini`; rename it on the **Stations** tab. Each station inside keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
+Restart the game: the wheel shows **Rock** with the group's logo. While it plays, the wheel shows which of its stations is on, such as **Metal (2 of 3)**, and the song. The group has a name, a place on the wheel and its world radio settings, kept in `group.ini`. Each station inside has its own name, volume and shuffle, and keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
 
 To take a station out of a group, move its folder back to `stations` and restart.
 

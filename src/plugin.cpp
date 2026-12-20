@@ -1722,6 +1722,9 @@ struct ExtraStation {
         bool streaming = false;
         int custom_index = -1;
         std::wstring logo;   // its own logo (shown on the plugin's card while it plays, when the song has no picture)
+        int shuffle = -1;    // its own settings (its station.ini); -1 = the group's, else Custom's
+        int volume = -1;
+        int source = -1;     // its place among the group's sources (-1 = nothing to play: left out)
     };
     std::vector<Member> members;
     std::string rename_to;   // the folder gets this name at the next game start (station.ini rename_folder = 1)
@@ -2078,7 +2081,7 @@ void find_extra_stations(const std::wstring& dir, const std::vector<AutoSource>&
             std::wstring logo;
             for (const wchar_t* f : {L"logo.png", L"logo.jpg", L"logo.jpeg", L"logo.bmp"})
                 if (GetFileAttributesW((s.dir + L"\\" + f).c_str()) != INVALID_FILE_ATTRIBUTES) { logo = s.dir + L"\\" + f; break; }
-            merged[it->second].members.push_back({s.name, s.dir, s.src, {}, s.streaming, s.custom_index, logo});
+            merged[it->second].members.push_back({s.name, s.dir, s.src, {}, s.streaming, s.custom_index, logo, s.shuffle, s.volume});
         }
         // A group hidden in its group.ini (on_wheel = 0), or with no stations in it: not on the wheel.
         merged.erase(std::remove_if(merged.begin(), merged.end(), [](const ExtraStation& g) {
@@ -2811,6 +2814,16 @@ void take_server_lists()
     }
 }
 
+// The station playing in a group of yours: its place in g_extras[x].members, or -1 (not a group, or nothing to play).
+int group_member(int x)
+{
+    if (x < 0 || x >= (int)g_extras.size() || !g_xeng[x]) return -1;
+    const auto& members = g_extras[x].members;
+    const int source = g_xeng[x]->station_index();
+    for (int k = 0; k < (int)members.size(); ++k) if (members[k].source == source) return k;
+    return -1;
+}
+
 // A group of yours tuned in your car: its next (or previous) source.
 void switch_group_source(bool next)
 {
@@ -2855,8 +2868,8 @@ static std::vector<fm::menu::StationRow> menu_stations()
             what += s.logo.empty() ? "\n\nLogo: Custom's (put a logo.png in the group's folder)" : "\n\nLogo: the group's own";
             out.push_back({what, s.name + " (group, " + count + ")", 1});
             for (const auto& m : s.members)   // same order as station_refs
-                out.push_back({"In the group " + s.name + ": the source button switches to it. The group's name, volume and place are "
-                               "the ones used.\n\nFolder: stations\\" + narrow(folder_name(s.dir)) + "\\" + narrow(folder_name(m.dir)) +
+                out.push_back({"In the group " + s.name + ". Press the source button while the group plays to switch to it.\n\nIts place on the "
+                               "wheel and in the world are the group's.\n\nFolder: stations\\" + narrow(folder_name(s.dir)) + "\\" + narrow(folder_name(m.dir)) +
                                "\n\nTo take it out of the group, move its folder to the stations folder and restart the game.", m.name, 4});
             continue;
         }
@@ -2903,14 +2916,15 @@ static std::vector<fm::menu::StationRow> menu_stations()
 }
 // What each line of the Stations page is, in menu_stations' order. kind: 0 = a line that is no station, 1 = on
 // the wheel (x = its g_extras index), 2 = hidden, 3 = no room, 4 = a station in group x.
-struct StationRef { int kind = 0; int x = -1; std::string name; std::wstring dir; };
+struct StationRef { int kind = 0; int x = -1; std::string name; std::wstring dir; int member = -1; };
 static StationRef station_on_wheel(int x) { return {1, x, g_extras[x].name, g_extras[x].dir}; }
+static StationRef station_in_group(int x, int m) { const auto& s = g_extras[x].members[m]; return {4, x, s.name, s.dir, m}; }
 static std::vector<StationRef> station_refs()
 {
     std::vector<StationRef> out;
     for (int i = 0; i < (int)g_extras.size(); ++i) {
         out.push_back(station_on_wheel(i));
-        for (const auto& m : g_extras[i].members) out.push_back({4, i, m.name, m.dir});
+        for (int m = 0; m < (int)g_extras[i].members.size(); ++m) out.push_back(station_in_group(i, m));
     }
     for (const auto& [name, dir] : g_hidden) out.push_back({2, -1, name, dir});
     for (const auto& [name, dir] : g_left_out) out.push_back({3, -1, name, dir});
@@ -2980,7 +2994,20 @@ static std::map<std::string, std::string> menu_station_get(int ix)
     std::map<std::string, std::string> m;
     const StationRef r = station_ref(ix);
     if (r.kind == 0) return m;
-    if (r.kind == 4) { m["kind"] = "4"; m["name"] = r.name; return m; }   // in a group: the group's settings count
+    if (r.kind == 4) {   // in a group: its own name and sound; its place on the wheel and in the world are the group's
+        const ExtraStation& g = g_extras[r.x];
+        const ExtraStation::Member& s = g.members[r.member];
+        const int shuffle = s.shuffle < 0 ? g.shuffle : s.shuffle, volume = s.volume < 0 ? g.volume : s.volume;
+        m["kind"] = "4";
+        m["name"] = s.name;
+        m["group"] = g.name;
+        m["folder"] = narrow(folder_name(s.dir));
+        m["has_engine"] = s.source >= 0 ? "1" : "0";
+        m["local"] = s.source >= 0 && !s.streaming ? "1" : "0";
+        m["shuffle"] = (shuffle < 0 ? g_cfg.shuffle : shuffle != 0) ? "1" : "0";
+        m["volume"] = std::to_string(volume < 0 ? g_cfg.volume : volume);
+        return m;
+    }
     station_wheel_settings(r, m);
     if (r.kind != 1) { m["name"] = r.name; return m; }
     const int i = r.x;
@@ -2994,10 +3021,45 @@ static std::map<std::string, std::string> menu_station_get(int ix)
     m["volume"] = std::to_string(g_xeng[i] ? g_xeng[i]->volume() : s.volume < 0 ? g_cfg.volume : s.volume);
     return m;
 }
+// A station in a group: its name, shuffle and volume, kept in its own station.ini.
+static std::string member_set(const StationRef& r, const std::string& key, const std::string& value)
+{
+    ExtraStation& g = g_extras[r.x];
+    ExtraStation::Member& s = g.members[r.member];
+    fm::RadioEngine* e = s.source >= 0 ? g_xeng[r.x].get() : nullptr;
+    const std::wstring ini = s.dir + L"\\station.ini";
+    if (key == "name") {
+        const std::string name = trim(value);
+        if (name.empty()) return "Enter a station name.";
+        if (name == s.name) return "No changes.";
+        if (const std::string problem = station_name_problem(name); !problem.empty()) return problem;
+        for (const auto& other : g.members)
+            if (&other != &s && same_name(name, other.name)) return "Another station in this group is already called " + other.name + ". Choose another name.";
+        if (!WritePrivateProfileStringW(L"station", L"name", widen(name).c_str(), ini.c_str())) return "Could not save the name.";
+        logf("stations: \"%s\" in %s renamed \"%s\"", s.name.c_str(), g.name.c_str(), name.c_str());
+        s.name = name;
+        return "Saved.";
+    }
+    if (key == "shuffle") {
+        s.shuffle = value == "1";
+        if (!WritePrivateProfileStringW(L"station", L"shuffle", s.shuffle ? L"1" : L"0", ini.c_str())) return "Could not save.";
+        if (e) e->set_source_shuffle(s.source, s.shuffle);
+        logf("stations: %s in %s: shuffle %s", s.name.c_str(), g.name.c_str(), s.shuffle ? "on" : "off");
+        return s.shuffle ? "Shuffle on. Starts with the next song." : "Shuffle off. Starts with the next song.";
+    }
+    if (key == "volume") {
+        s.volume = std::clamp(atoi(value.c_str()), 0, 100);
+        if (e) e->set_source_volume(s.source, s.volume);
+        if (!WritePrivateProfileStringW(L"station", L"volume", std::to_wstring(s.volume).c_str(), ini.c_str())) return "Could not save.";
+        logf("stations: %s in %s: volume %d", s.name.c_str(), g.name.c_str(), s.volume);
+        return "";
+    }
+    return "Change this on the group's page.";
+}
 static std::string station_set(const StationRef& r, const std::string& key, const std::string& value)
 {
     if (r.kind == 0) return "This station is gone. Reopen the list.";
-    if (r.kind == 4) return "This station is in a group: change the group instead.";
+    if (r.kind == 4) return member_set(r, key, value);
     if (key == "world_genre" || key == "world_share") {   // its place in the world: saved, and used at once
         const std::wstring ini = ini_of(r.dir);
         if (key == "world_genre") {
@@ -3429,6 +3491,26 @@ void VISE_CALL on_tick(void*, double dt)
             for (size_t i = 0; i < g_extras.size() && i < (size_t)fm::kMaxExtraStations; ++i) {
                 if (!g_xeng[i]) continue;
                 const unsigned xs = g_xeng[i]->now_playing_seq();
+                // A group of stations: the station playing and its place in the group, then its song on one line.
+                const int m = g_xeng[i]->visible_count() > 1 ? group_member(int(i)) : -1;
+                if (m >= 0) {
+                    static std::string s_line[fm::kMaxExtraStations];
+                    static unsigned long long s_wait[fm::kMaxExtraStations] = {};
+                    const std::string line = cut_text(g_extras[i].members[m].name) + " (" +
+                        std::to_string(g_xeng[i]->visible_pos(g_xeng[i]->station_index()) + 1) + " of " +
+                        std::to_string(g_xeng[i]->visible_count()) + ")";
+                    const auto now = GetTickCount64();
+                    const bool switched = line != s_line[i], waited = s_wait[i] && now >= s_wait[i];
+                    if (s_xset[i] && xs == s_xseq[i] && !switched && !waited) continue;
+                    // Just switched: the song is still the last station's until the player has the new one.
+                    const bool old_song = s_xset[i] && switched && xs == s_xseq[i];
+                    s_wait[i] = old_song ? now + 3000 : 0;
+                    s_line[i] = line;
+                    s_xset[i] = true;
+                    s_xseq[i] = xs;
+                    fm::text_hook_set_song(line, old_song ? std::string() : cut_text(g_xeng[i]->now_playing().text), int(i) + 1);
+                    continue;
+                }
                 if (s_xset[i] && xs == s_xseq[i]) continue;
                 s_xset[i] = true;
                 s_xseq[i] = xs;
@@ -3974,6 +4056,7 @@ void VISE_CALL on_tick(void*, double dt)
         o.vol_h = g_cfg.vol_bar_height;
         // A note (e.g. a YouTube link being added) or the source just switched to, whichever is newer.
         if (g_note_ms > g_source_ms) o.source = g_note;
+        else if (const int m = x_here() ? group_member(g_cur_x) : -1; m >= 0) o.source = "Source: " + g_extras[g_cur_x].members[m].name;
         else o.source = "Source: " + narrow(cur_engine().station_name(cur_engine().station_index()));
         o.xbox_names = xbox_names();
         o.game_w = g_game_w;
@@ -4019,10 +4102,7 @@ void VISE_CALL on_tick(void*, double dt)
             std::wstring fallback;
             if (x_here() && g_cur_x >= 0 && g_cur_x < (int)g_extras.size()) {
                 const ExtraStation& xs = g_extras[g_cur_x];
-                if (!xs.members.empty() && g_xeng[g_cur_x]) {
-                    const std::string src = narrow(g_xeng[g_cur_x]->station_name(g_xeng[g_cur_x]->station_index()));
-                    for (const auto& m : xs.members) if (m.name == src) fallback = m.logo;
-                }
+                if (const int m = group_member(g_cur_x); m >= 0) fallback = xs.members[m].logo;
                 if (fallback.empty()) fallback = xs.logo;
             }
             if (!file.empty()) key = "f:" + narrow(file);
@@ -4603,6 +4683,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                         if (!moved) { yt_urls.push_back(st.url); yt_station.push_back(-(int(i) * 256 + k) - 1); }
                     }
                     list += (list.empty() ? "" : ", ") + m.name;
+                    m.source = k;
                     srcs.push_back(std::move(st));
                 }
                 if (!srcs.empty()) {
@@ -4612,6 +4693,11 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                     g_xeng[i]->set_game_feed(true);
                     g_xeng[i]->start(&logf, std::move(srcs), {}, s.shuffle < 0 ? g_cfg.shuffle : s.shuffle != 0,
                                      s.volume < 0 ? g_cfg.volume : s.volume, 0);
+                    for (const auto& m : s.members)
+                        if (m.source >= 0) {
+                            g_xeng[i]->set_source_volume(m.source, m.volume);
+                            g_xeng[i]->set_source_shuffle(m.source, m.shuffle);
+                        }
                     g_xeng[i]->set_radio_clock(g_cfg.radio_clock);
                     if (first_media) g_xeng[i]->request_media();
                     fm::real_station_set_feed(int(i) + 1, int(i) + 1);

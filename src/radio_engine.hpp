@@ -47,6 +47,10 @@ struct NowPlaying {
 
 class RadioEngine {
 public:
+    RadioEngine() {
+        for (auto& v : src_volume_) v = -1;
+        for (auto& v : src_shuffle_) v = -1;
+    }
     void start(LogFn log, std::vector<Station> stations, std::vector<std::wstring> local_files,
                bool shuffle, int volume, int start_station);
     void stop();
@@ -67,6 +71,10 @@ public:
     void next_track();                // local music: next file; stream: next station
     void prev_track();                // local music: previous file (restart if >3 s in); stream: previous station
     void change_volume(int delta);
+    void set_volume(int v);           // of the sources without a volume of their own
+    // A group of stations: each source has its own volume and shuffle (-1 = the ones all sources share).
+    void set_source_volume(int i, int v);
+    void set_source_shuffle(int i, int on);
     void set_gain(float g) { gain_ = g; }
     // true: the music goes to the game's sound engine (game_audio.cpp) and this engine's own output is silent.
     void set_game_feed(bool on) { game_feed_ = on; }
@@ -106,7 +114,15 @@ public:
         return true;
     }
 
-    int          volume() const { return volume_.load(); }
+    int          volume() const { return source_volume(station_.load()); }   // of the source playing
+    int          source_volume(int i) const {
+        const int own = i >= 0 && i < kMaxStations ? src_volume_[i].load() : -1;
+        return own < 0 ? volume_.load() : own;
+    }
+    bool         source_shuffle(int i) const {
+        const int own = i >= 0 && i < kMaxStations ? src_shuffle_[i].load() : -1;
+        return own < 0 ? shuffle_.load() : own != 0;
+    }
     int          station_index() const { return station_.load(); }
     bool         media_source(int i) const { return is_spotify(i); }   // Spotify, Apple Music or TIDAL
     size_t       station_count() const { return (size_t)count(); }
@@ -163,6 +179,8 @@ private:
     std::atomic<int> requested_media_{-1};
     std::atomic<bool> playing_{false};
     std::atomic<int>  volume_{90};
+    std::atomic<int>  src_volume_[kMaxStations];    // -1 = the shared one
+    std::atomic<int>  src_shuffle_[kMaxStations];
     std::atomic<float> gain_{1.0f};
     std::atomic<bool> game_feed_{false};
     int feed_ = 0;
