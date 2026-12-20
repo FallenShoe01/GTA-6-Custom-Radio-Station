@@ -16,6 +16,7 @@
 {"silence_clone","Silence the original station","Playback & volume","1","bool","",0,0,true,Tier::ini,"Removes stock songs from the copied station in own-player mode."},
 {"long_show","Long hidden show","Playback & volume","1","bool","",0,0,true,Tier::ini,"Game sound: Custom plays over one 83-minute show, so it rarely changes."},
 {"custom_text","Use custom station text","Wheel & appearance","1","bool","",0,0,true,Tier::ini,"Gives Custom its own name and song text on the radio wheel."},
+{"logo_hook","Old logo method","Wheel & appearance","0","bool","",0,0,true,Tier::ini,"Old way to show your logo without VISE pictures. Can freeze loading."},
 {"station_icon","Station icon","Wheel & appearance","-1","int","",-1,22,true,Tier::ini,"Chooses the built-in logo to use if a custom image is not loaded."},
 {"custom_logo","Custom logo filename","Wheel & appearance","logo.png","text","",0,0,true,Tier::ini,"Image in the radio folder. Leave blank to use the built-in icon.","Loaded at startup. Without a personal logo.png, the default uses the bundled CUSTOM artwork."},
 {"mute_game_radio","Mute game radio","Playback & volume","1","bool","",0,0,false,Tier::ini,"Quiets the car's built-in radio while the mod's own player is active."},

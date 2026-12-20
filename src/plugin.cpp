@@ -142,6 +142,7 @@ struct Config {
     bool mute_game_radio = true;
     bool shuffle = true;
     bool remember_position = false;   // start on the song and place you left (#94)
+    bool logo_hook = false;           // without VISE pictures: put the logo in through DirectStorage (#119, #101)
     int repeat_count = 1;                             // repeat (issue #57): times the song plays again; 0 = until you stop it
     bool radio_clock = true;
     int  volume = 90;
@@ -353,6 +354,9 @@ const char kDefaultIni[] =
     "; 1 = after a restart, Custom carries on with the song you were on, where you left it (music folder,\n"
     "; YouTube / SoundCloud links, Plex and Subsonic; Spotify, Apple Music and TIDAL remember on their own)\n"
     "remember_position=0\n"
+    "; 1 = on a VISE that can't show pictures on the wheel, put your logo in through the game's file reads.\n"
+    "; It can freeze loading on newer runners (Larp City 1.3.1, vodka 1.8). 0 = keep a station's logo there.\n"
+    "logo_hook=0\n"
     "; Repeat: hold R3 on the radio wheel (pad_wheel_hold_repeat) to play the song again when it ends,\n"
     "; repeat_count times (0-99; 0 = until you repeat again or change the song). Every source but live streams.\n"
     "; Controller presets repeat on a held X / Square, the keyboard preset on [\n"
@@ -786,6 +790,7 @@ Config parse_config(const std::string& text)
         else if (k == "MUTE_GAME_RADIO") c.mute_game_radio = atoi(v.c_str()) != 0;
         else if (k == "SHUFFLE") c.shuffle = atoi(v.c_str()) != 0;
         else if (k == "REMEMBER_POSITION") c.remember_position = atoi(v.c_str()) != 0;
+        else if (k == "LOGO_HOOK") c.logo_hook = atoi(v.c_str()) != 0;
         else if (k == "REPEAT_COUNT") c.repeat_count = std::clamp(atoi(v.c_str()), 0, 99);
         else if (k == "RADIO_CLOCK") c.radio_clock = atoi(v.c_str()) != 0;
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
@@ -2476,8 +2481,13 @@ void VISE_CALL on_tick(void*, double dt)
     if ((s_remember -= dt) <= 0.0) { s_remember = 10.0; if (g_active) remember_position(false); }
     fm::logo_off_tick(dt, !(g_custom_live || g_custom_here));
     if (fm::logo_pictures_failed() && !g_logo_hook) {
-        logf("logo: VISE can't show it; the plugin puts the logo in itself");
-        start_logo_hook();
+        if (g_cfg.logo_hook) {
+            logf("logo: VISE can't show it; the plugin puts the logo in itself (logo_hook=1)");
+            start_logo_hook();
+        } else {
+            static bool s_said = false;
+            if (!s_said) { s_said = true; logf("logo: VISE can't show it here; logo_hook=1 in radio.ini puts it in the old way"); }
+        }
     }
     // The music folder got its first songs and Custom had no Local Music source: add it.
     if (!g_has_local && g_local_songs.load()) {
@@ -3882,7 +3892,6 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         const auto choice = choose_logo(g_cfg, logo);
         if (choice != LogoChoice::station) {
             const bool bundled = choice == LogoChoice::bundled;
-            fm::wheel_set_icon_slot(-1);
             g_logo_file = bundled ? std::wstring{} : logo;
             logf("logo: using %s as Custom's logo", bundled ? "bundled CUSTOM artwork" : g_cfg.custom_logo.c_str());
             // "<logo>-off.png" beside it: the wheel shows that while Custom isn't the station that plays.
@@ -3891,7 +3900,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 logf("logo: %s shows while Custom isn't tuned in", narrow(off.substr(off.find_last_of(L"\\/") + 1)).c_str());
             // VISE 0.4+ shows pictures on the wheel itself. Only without that does the plugin change the logo in the
             // game's DirectStorage reads, which every texture and shader goes through (issue #101).
-            if (!fm::logo_pictures_start(&logf, g_logo_file, off)) start_logo_hook();
+            // The old way hangs loading on newer runners (Larp City 1.3.1, vodka 1.8, #101, #119), so it only runs
+            // when logo_hook=1 asks for it.
+            const bool pictures = fm::logo_pictures_start(&logf, g_logo_file, off);
+            if (pictures || g_cfg.logo_hook) {
+                fm::wheel_set_icon_slot(-1);
+                if (!pictures) start_logo_hook();
+            } else {
+                logf("logo: this VISE can't show pictures on the wheel (updating VISE helps), so Custom keeps a "
+                     "station's logo. logo_hook=1 in radio.ini puts yours in the old way, which can freeze loading on "
+                     "newer runners");
+            }
         }
     }
 
