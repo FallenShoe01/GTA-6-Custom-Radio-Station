@@ -7,7 +7,8 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     data["mode"]="wheel";data["game_sound"]="1";data["separate_stations"]="1";
     std::vector<StationRow> list{{"Folder","Rock",1},{"Group","Retro (group, 2 stations)",1},
         {"In it","1991",4},{"In it","1993",4},{"Link","Mr Robot (YouTube)",1},{"Hidden","Jazz (hidden)",2},{"Full","Late (no room)",3}};
-    a.save=[&](const Field& f,const std::string&,const std::string& v)->std::string{data[f.key]=v;return {};};   // not counted as the caller's
+    bool locked=false;
+    a.save=[&](const Field& f,const std::string&,const std::string& v)->std::string{if(locked)return "File locked";data[f.key]=v;return {};};   // not counted as the caller's
     std::string set,opened;
     int waiting=0;
     bool started=true;
@@ -30,6 +31,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
         if(k=="name")list[i].name=v;
         return "Saved.";
     };
+    a.stations_folder=[]()->std::string{return "Opened stations";};
     a.station_open=[&](int i)->std::string{opened=list[i].name;return "Opened";};
     NativePane p;
     p.open(a);p.tab(2);
@@ -46,7 +48,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     REQUIRE(fm::pause_row::publish(p));
     // The tab is the list itself: Back leaves Settings from it, and goes up a page below it.
     auto back=[&]{const auto i=ix(has("list")?"list":"st.separate");return p.command(7,i,p.items()[i].token);};
-    REQUIRE(has("entry.0") && row("st.separate").current==1 && row("st.separate").label=="Multiple stations" && !has("st.pending"));
+    REQUIRE(has("entry.0") && row("st.separate").current==1 && row("st.separate").label=="Multiple stations" && row("st.separate").section=="STATIONS");
     REQUIRE((row("st.separate").flags & NativeRow::top) && !back());
     REQUIRE(change("entry.0") && !(row("list").flags & NativeRow::top) && back() && has("entry.0"));
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
@@ -67,15 +69,21 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     // A change that waits for a restart is announced on the list, not by moving this page's rows.
     const auto count=p.items().size();
     REQUIRE(change("st.on_wheel",0) && set=="4 on_wheel=0" && p.items().size()==count);
-    REQUIRE(change("list") && row("st.pending").label=="Restart the game to apply 1 change");
-    REQUIRE((row("entry.4").flags & NativeRow::focus) && change("st.pending"));
+    REQUIRE(change("list") && row("st.separate").section=="RESTART THE GAME TO APPLY 1 CHANGE" && row("st.separate").help.find("- something")!=std::string::npos);
+    REQUIRE((row("entry.4").flags & NativeRow::focus));
+    // What an action did is said on its own row only.
+    REQUIRE(change("stations.folder") && row("stations.folder").help.starts_with("Opened stations") && row("entry.0").help=="Folder" &&
+            row("st.separate").help.find("Opened stations")==std::string::npos);
     // Renaming shows in the list.
     REQUIRE(change("entry.0") && change("st.name") && p.input("Metal") && change("save") && set=="0 name=Metal");
     REQUIRE(change("list") && row("entry.0").label=="Metal");
     // Hidden: the wheel and world settings only.
     REQUIRE(change("entry.5") && !has("st.name") && has("st.on_wheel") && has("st.world") && change("list"));
-    // The switch.
-    REQUIRE(change("st.separate",0) && data["separate_stations"]=="0" && row("st.pending").label=="Restart the game to apply 2 changes");
+    // The switch. A failed save says why.
+    locked=true;
+    REQUIRE(change("st.separate",0) && row("st.separate").current==1 && row("st.separate").help.find("File locked")!=std::string::npos);
+    locked=false;
+    REQUIRE(change("st.separate",0) && data["separate_stations"]=="0" && row("st.separate").section=="RESTART THE GAME TO APPLY 2 CHANGES");
     REQUIRE(row("st.separate").current==0 && (row("st.separate").flags & NativeRow::focus));
     // Far more than fit at once: in parts.
     for(int i=0;i<200;++i)list.push_back({"Hidden","H"+std::to_string(i),2});

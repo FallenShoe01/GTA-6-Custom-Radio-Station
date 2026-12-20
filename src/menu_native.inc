@@ -196,7 +196,7 @@ void NativePane::add(int t,const std::string& section,const std::string& id,
     if(!menu.loaded && active() && field(id))
         help="Could not load your settings. Close and reopen this menu.";
     const bool child=rows.size()>=roots;
-    if((id==feedback || child) && !menu.message.empty())help=menu.message+"\n\n"+help;
+    if(!child && id==feedback && !menu.message.empty())help=menu.message+"\n\n"+help;
     rows.push_back({id,upper(std::string(stock::tabs[t].title)),upper(section),std::move(label),
                     std::move(help),kind,value,std::max(1,max),enabled && active(),edit_token});
     auto& item=rows.back();
@@ -375,6 +375,17 @@ void NativePane::refresh(){
     }
     roots=unsigned(rows.size());
     if(page!=Page::root && current_tab>=0)context_rows();
+    if(roots<rows.size() && !menu.message.empty()){
+        // What the last action did: on the row it was for, or the one in focus if that row is gone. While typing, on all.
+        auto find=[&](const std::string& id){
+            for(size_t i=roots;i<rows.size();++i)if(rows[i].id==id)return i;
+            return rows.size();
+        };
+        size_t at=page==Page::value?rows.size():find(feedback);
+        if(at==rows.size() && page!=Page::value)at=find(focus_id);
+        for(size_t i=roots;i<rows.size();++i)
+            if(at==rows.size() || i==at)rows[i].help=menu.message+"\n\n"+rows[i].help;
+    }
 }
 void NativePane::action(std::string section,std::string id,std::string label,std::string help,bool enabled){
     add(current_tab,section,id,std::move(label),std::move(help),NativeRow::action,0,1,enabled);
@@ -464,7 +475,9 @@ void NativePane::station_rows(){
     const int total=int(stations.items.size());
     auto info=[&](const char* k){const auto it=station_info.find(k);return it==station_info.end()?std::string():it->second;};
     if(page==Page::library){
-        const std::string top="Multiple stations";
+        // What waits for a restart is said in the heading: information, not a row to select.
+        const int waiting=std::atoi(info("pending").c_str());
+        const std::string top=waiting>0?"Restart the game to apply "+std::to_string(waiting)+(waiting==1?" change":" changes"):"Stations";
         const bool started=info("started")=="1";   // off: everything is on Custom, so there is nothing to list
         if(const Field* f=field("separate_stations")){
             const bool can=menu.loaded && menu.show_field(*f,f->tier);
@@ -473,11 +486,9 @@ void NativePane::station_rows(){
                 ?"\n\nNeeds music through the game's speakers: set game_sound=1 in radio.ini and restart the game."
                 :"\n\nNeeds the radio wheel mode: set mode=wheel in radio.ini.";
             help+="\n\nRestart the game for this change to take effect. Turning it off keeps your folders and their settings, but songs that are only in the stations folder don't play.";
+            if(waiting>0)help="Saved, and used the next time the game starts:\n"+info("changes")+"\n\n"+help;
             add(current_tab,top,"st.separate",f->label,help,NativeRow::toggle,menu.setting(*f)=="1",1,can);
         }
-        if(const int waiting=std::atoi(info("pending").c_str()); waiting>0)
-            action(top,"st.pending","Restart the game to apply "+std::to_string(waiting)+(waiting==1?" change":" changes"),
-                "Saved, and used the next time the game starts:\n"+info("changes"));
         const int count=started?total:0;
         const int start=count?stations.index/library_window*library_window:0;
         const std::string on="On the radio wheel: "+info("used")+" of "+info("room")+" places used";
@@ -593,14 +604,16 @@ void NativePane::library_event(const std::string& id,int value){
     if(id=="list" || id=="no"){back();return;}
     if(station_list){
         if(id=="stations.folder" && a.stations_folder)menu.message=a.stations_folder();
-        if(id=="st.pending")menu.message="These are saved already.";
         if(id=="prev" || id=="next"){
             lib.index=(lib.index/library_window+(id=="next"?1:-1))*library_window;
             navigate(Page::library,"entry."+std::to_string(lib.index));
         }
         if(id=="st.separate"){
-            if(const Field* f=field("separate_stations"))menu.write_inline(*f,value?"1":"0");
-            load_library();navigate(Page::library,id);   // the restart line comes or goes: a new page
+            if(const Field* f=field("separate_stations")){
+                menu.write_inline(*f,value?"1":"0");
+                if(menu.failed_inline!=f)menu.message.clear();   // saved: the heading says the rest
+            }
+            load_library();navigate(Page::library,id);   // the heading changes: a new page
         }
         if(id=="st.open"){
             if(a.station_open)menu.message=a.station_open(lib.index);
