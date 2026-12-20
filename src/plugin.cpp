@@ -4639,8 +4639,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     std::vector<std::wstring> files;
     scan_music(dir + L"\\music", files);
     std::vector<fm::Station> stations;
-    if (!files.empty()) stations.push_back({L"Local Music", ""});
-    g_has_local = !files.empty();
+    // Multiple stations: Custom always has Local Music (first), even with no songs yet, so every source that becomes a
+    // station of its own leaves Custom. Without it Custom kept them all, and a source on both (Spotify on Custom and on
+    // its own station) was paused and played by each in turn.
+    const bool separate_soon = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
+    if (!files.empty() || separate_soon) stations.push_back({L"Local Music", ""});
+    g_has_local = !stations.empty();
+    if (files.empty() && separate_soon)
+        logf("custom-radio: no songs in %s\music yet: Custom plays them as you add them (Multiple stations)", narrow(dir).c_str());
     // hide_uninstalled: a streaming source only appears when its app is installed (Spotify and
     // TIDAL register a URL protocol on install; the known install folders are the fallback).
     const bool spotify_on = g_cfg.spotify && (!g_cfg.hide_uninstalled || fm::streaming_app_installed(1));
@@ -4923,7 +4929,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         }
         if (g_extras.empty()) logf("stations: no stations of your own (no sources besides music\\, no folders in stations\\)");
         // Every source its own station: a source that has its station is taken off Custom (it comes back with the
-        // switch off). Custom without songs in music\ keeps them (it would have nothing to play).
+        // switch off). Custom keeps your music folder (Local Music, there even with no songs yet).
         if (g_has_local) {
             int off = 0;
             for (const auto& s : g_extras) {
