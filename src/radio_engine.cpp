@@ -6,6 +6,8 @@
 // Streams use WinHTTP, so both http:// and https:// station URLs work.
 
 #include "radio_engine.hpp"
+#include "spotify_dialogue.hpp"
+#include "spotify_car.hpp"
 #include "server_music.hpp"
 #include "tags.hpp"
 #include "spotify.hpp"
@@ -19,6 +21,9 @@
 
 #include <windows.h>
 #include <mmsystem.h>
+#include "spotify_route.hpp"
+#include "spotify_parked_output.hpp"
+#include "parked_volume.hpp"
 #include <winhttp.h>
 #include <objbase.h>
 
@@ -1079,6 +1084,61 @@ void RadioEngine::worker()
 
     unsigned spot_song = 0;
     int spot_media = 0;
+    int capture_target = 0;
+    SpotifyCaptureWatch capture_watch;
+    unsigned long long next_feed_note = 0;
+    bool reported_reader = false;
+    bool native_lease = false;
+    SpotifyParkedOutput parked_out;
+    SpotifyHandoff handoff;
+    SpotifyCabinStart ignition;
+    SpotifySpeakerLevel speaker_level;
+    bool cabin_playing = false;
+    bool parked_reading = false;
+    unsigned long long prepare_after = 0;
+    unsigned parked_depth = 0;
+    const auto stop_parked = [&](bool resume) {
+        if (!parked_reading) {
+            if (parked_out.prepared()) parked_out.close();
+            return;
+        }
+        parked_reading = false;
+        // Avoid consuming a queue of lead on every exit. If we entered
+        // near or below the live target, let the pending blocks finish
+        // before releasing the decoder. Only the output worker waits.
+        // Only the first pre-ignition handback has no previous native
+        // decoder tail. Let its last queued blocks cover decoder startup.
+        const bool drain_first = resume && !cabin_playing && parked_depth <= 800;
+        const bool was_cabin = cabin_playing;
+        const auto drains = parked_out.queue_drains();
+        cabin_playing = false;
+        if (drain_first) {
+            parked_out.close(true);
+            if (parked_depth < 780) Sleep(10);
+        }
+        game_feed_end_parked(resume);
+        if (!drain_first) parked_out.close(resume);
+        reported_reader = false;
+        if (log_) log_(resume ? (was_cabin ? "spotify: ignition handoff to Custom on same capture"
+                                           : "spotify: buffered handoff back to Custom")
+                              : "spotify: buffered audio stopped");
+        if (log_ && drains) log_("spotify: parked output queue emptied before refill %u time(s)", drains);
+    };
+    // Drop queued live samples before a direct handoff. spotcap_set(false)
+    // also fences in-flight Windows capture packets from the old route.
+    const auto route_capture = [&](int app, float base, float envelope) {
+        if (app != capture_target) {
+            if (capture_target) spotcap_set(false, 0.f);
+            game_feed_flush();
+            capture_target = app;
+            reported_reader = false;
+        }
+        // Only base and per-car volume go into the ring. The envelope is
+        // applied at read time so speech need not wait for the 800 ms lead.
+        game_feed_set_spotify_gain(app == 1 ? envelope : 1.f);
+        if (app) spotcap_set(true, base, app);
+        game_feed_set_live(app && !spotcap_failed(app));
+    };
     Leveler lev;
     LevelConfig track_level;
     bool lev_known = true;                // the playing song's gain is known (or it isn't leveled)
@@ -1090,11 +1150,15 @@ void RadioEngine::worker()
         const int gen = station_gen_.load();
         const int st = station_.load();
         const bool spot = is_spotify(st);
+        // Do not subtract a newer heartbeat from an older clock sample.
+        const auto tick = hb_ms_.load();
+        const auto sampled = GetTickCount64();
+        const auto age_ms = sampled >= tick ? sampled - tick : 0;
         {
             const auto now = std::chrono::steady_clock::now();
             const double dt = std::chrono::duration<double>(now - clock_t).count();
             clock_t = now;
-            if (clock_on_ && clock_running_ && GetTickCount64() - hb_ms_.load() <= 300 && dt < 1.0) {
+            if (clock_on_ && clock_running_ && age_ms <= 300 && dt < 1.0) {
                 radio_s += dt;
                 if (!spot && !playing_) away_s += dt;
             }
@@ -1103,12 +1167,24 @@ void RadioEngine::worker()
         const bool requested = spot && media_requested(st);
         // One slow frame (the game loading a part of the map) is not the game stopping: switching the feed off and on
         // for it made every stream take its place again, heard as the song jumping back and forth.
-        const bool play = requested && playing_ && GetTickCount64() - hb_ms_.load() <= kAppHitchMs;
-        if (!play) spotify_set_playing(false);
+        const bool play = requested && playing_ && age_ms <= kAppHitchMs;
+        if (!play || media != spot_media || st != order_station) {
+            stop_parked(false);
+            handoff = {};
+            ignition = {};
+            prepare_after = 0;
+        }
+        if (!requested || media != spot_media) {
+            native_lease = false;
+            spotify_set_playback(false, 0.f);
+        }
         spotify_set_active(requested ? media : 0);
-        if (play) spotify_set_playing(true);
         if (media != spot_media) { spot_media = media; spot_song = 0; }   // coming back shows its song again
-        if (!spot) { spotcap_set(false, 0.0f); game_feed_set_live(false); }
+        if (!spot) {
+            if (capture_target) route_capture(0, 0.f, 1.f);
+            capture_watch = {};
+            spotify_fallback_ = false;
+        }
         if (spot) {
             if (st != order_station) {
                 remember();
@@ -1120,16 +1196,133 @@ void RadioEngine::worker()
                 away_s = clock_skip_s = 0; clock_walk = 0;
             }
             if (was_playing) { out.pause(); was_playing = false; }
-            const float v = volume_gain(volume_.load());
-            // Through the game: the desktop player's sound is recorded and fed to Custom like local music,
-            // and the app itself is turned down so it isn't heard directly. If recording doesn't work, it
-            // plays directly. Both capturable apps are desktop apps (Spotify, TIDAL).
+            // Direct and native Spotify share a single car level and envelope.
+            // Keep all mixer writes in the existing lease-owning controller.
             const SpotifyState sp = spotify_state();
-            const bool feed = play && game_feed_.load() && (media == 1 || media == 2 || media == 3) && sp.target == media &&
-                              sp.found && sp.desktop_app;
-            spotcap_set(feed, v, media);
-            game_feed_set_live(feed && !spotcap_failed(media));
-            spotify_set_volume(feed && !spotcap_failed(media) ? kSpotifyQuietVolume : std::min(1.0f, v * gain_.load()));
+            const int delta = media == 1 ? spotify_car_offset_.load() : 0;
+            const float base = volume_gain(fm::CarLevels::effective(volume_.load(), delta));
+            const float envelope = std::clamp(fm::SpotifyDialogue::direct(
+                media, gain_.load(), spotify_dialogue_gain_.load()), 0.f, 1.f);
+            const bool matched = sp.target == media && sp.found;
+            const bool game_source = play && game_feed_.load();
+            const bool follow = media == 1 && spotify_follow_power_.load();
+            const bool bridge = !follow && media == 1 && spotify_direct_.load();
+            if (follow && parked_out.prepared()) stop_parked(false);
+            const bool healthy = game_source && media == 1 && matched && sp.desktop_app &&
+                capture_target == 1 && !capture_watch.failed() && !spotcap_failed(1);
+            const auto signal_at = healthy ? spotcap_signal_ms() : 0;
+            const auto step_at = GetTickCount64();
+            const bool seated = spotify_seated_.load();
+            if (play && media == 1) {
+                ignition.update(step_at, bridge, seated, game_source && !capture_watch.failed() &&
+                    (!matched || sp.desktop_app) && !(capture_target == 1 && spotcap_failed(1)));
+            }
+            // Reserve headers during native playback. Preparing the device
+            // never reads PCM, writes, or counts as an active game reader.
+            if (!follow && healthy && !parked_out.prepared() && (ignition.pending || (!bridge &&
+                signal_at && game_audio_custom_heard(500))) && step_at>=prepare_after) {
+                if (!parked_out.prepare()) {
+                    prepare_after = step_at + 10000;
+                    if (ignition.pending) { ignition.finish(); handoff.attempted=true; }
+                    if (log_) log_("spotify: speaker standby unavailable");
+                }
+            }
+            if (ignition.pending && healthy && parked_out.prepared() && signal_at &&
+                step_at >= signal_at && step_at-signal_at<=500) {
+                unsigned depth=0;
+                if (game_feed_start_cabin(&depth) || (game_audio_custom_heard(100) &&
+                    game_feed_begin_parked(&depth))) {
+                    ignition.finish();
+                    if (parked_out.open()) {
+                        parked_reading=cabin_playing=true;
+                        parked_depth=depth;
+                        reported_reader=false;
+                        speaker_level={};
+                        if(log_) log_("spotify: waiting for ignition on buffered speaker (%u ms)", depth);
+                    } else {
+                        game_feed_end_parked(false);
+                        handoff.attempted=true;
+                    }
+                }
+            }
+            unsigned cursor_age = 0;
+            const auto move = handoff.update(step_at, bridge, healthy && !ignition.pending,
+                parked_reading, signal_at, parked_reading && game_audio_custom_heard(80));
+            if (move == SpotifyHandoff::stop || move == SpotifyHandoff::resume) {
+                stop_parked(move == SpotifyHandoff::resume);
+            } else if (move == SpotifyHandoff::start) {
+                unsigned depth = 0;
+                if (parked_out.open(SpotifyParkedOutput::Start::from_car) &&
+                    game_feed_begin_parked(&depth, &cursor_age)) {
+                    parked_reading = true;
+                    cabin_playing = false;
+                    parked_depth = depth;
+                    speaker_level = {};
+                    reported_reader = false;
+                } else {
+                    parked_out.close();
+                    if (log_) log_("spotify: no parked device or recent playback cursor, using Direct");
+                }
+            }
+            if (parked_reading) {
+                if (!seated) cabin_playing=false;
+                const float local = cabin_playing ? spotify_cabin_.load() : spotify_outside_.load();
+                const auto level = speaker_level.follow(local,step_at);
+                if (!parked_out.pump(level)) {
+                    stop_parked(false);
+                    handoff.attempted=true;
+                    if (log_) log_("spotify: local device or feed stalled, releasing buffered stream");
+                } else if (move == SpotifyHandoff::start && parked_out.submitted() && log_) {
+                    // Submit the first PCM blocks before any synchronous log flush.
+                    log_("spotify: parked audio continues buffered stream (%u ms behind live, cursor age %u ms, first pump %u ms, fade %u ms, first target %.3f)",
+                         parked_depth, cursor_age, unsigned(GetTickCount64()-step_at), parked_out.fade_ms(), level);
+                }
+            }
+            const bool native = game_source && (!bridge || parked_reading || ignition.pending);
+            const bool probe = native && media == 1;
+            if (!probe) {
+                capture_watch = {};
+            } else if (matched && !capture_watch.failed()) {
+                const auto stamp = GetTickCount64();
+                const bool started = capture_target == 1;
+                const auto signal = started ? spotcap_signal_ms() : 0;
+                const bool read = started && game_audio_custom_heard(500);
+                // Parked audio intentionally mutes the game's decoder. It is
+                // still a consumer and must not trip the 6 s reader watchdog.
+                capture_watch.update(stamp, sp.desktop_app, sp.playing,
+                                     started && spotcap_failed(1), signal, read || parked_out.active());
+                if (capture_watch.failed()) {
+                    if (log_) log_(follow ? "spotify: waiting for powered Custom audio (%s)"
+                                          : "spotify: switching to direct playback (%s)", capture_watch.why());
+                } else if (!parked_out.active() && read && signal && stamp >= signal && stamp - signal < 500 && !reported_reader) {
+                    if (stamp >= next_feed_note && log_) {
+                        log_("spotify: native capture active with Custom stream reads");
+                        next_feed_note = stamp + 10000;
+                    }
+                    reported_reader = true;
+                }
+            }
+            spotify_fallback_ = capture_watch.failed();
+            const bool feed = native && matched && sp.desktop_app && !capture_watch.failed();
+            if (!feed || media!=1) stop_parked(false);
+            route_capture(feed ? media : 0, base, envelope);
+            // Wait for session identification at the quiet capture level. A failed
+            // capture goes direct only after the old feed has been closed and flushed.
+            const bool quiet = (probe && !capture_watch.failed()) ||
+                               (media != 1 && feed && !spotcap_failed(media));
+            // A menu can suspend all script ticks. Keep the desktop mixer
+            // quiet across that gap, but never acquire a lease while idle.
+            native_lease = retain_native_volume(native_lease, play, feed && media == 1,
+                requested && media == 1 && spotify_native_selected_.load() &&
+                game_feed_.load() && !spotify_direct_.load() && matched && sp.desktop_app);
+            // In Follow mode a missing Custom decoder must not unmute the
+            // Windows player. Wait for the next real game activation.
+            // The controller discovers a desktop session only for an active
+            // playback request. Keep that probe at the quiet capture level.
+            const bool can_probe = game_source && (!matched || sp.desktop_app);
+            const bool audible = SpotifyPower::allow_play(follow, play, can_probe, capture_watch.failed());
+            spotify_set_playback(audible, quiet || native_lease || (follow && audible)
+                ? kSpotifyQuietVolume : (follow ? 0.f : base * envelope));
             const char* app = media == 2 ? "Apple Music" : media == 3 ? "TIDAL" : "Spotify";
             if (sp.target != media) {
                 // The controller hasn't switched over yet: don't show the last app's song.
@@ -1156,11 +1349,11 @@ void RadioEngine::worker()
             np_len_ = (unsigned long long)(sp.len_s * 1000);
             np_pos_ = (unsigned long long)(sp.pos_s * 1000) + 300;   // now_playing() takes the output delay off
             seek_ms_ = 0;
-            Sleep(50);
+            Sleep(parked_reading ? 5 : (feed && media == 1 ? 10 : 50));
             continue;
         }
 
-        if (!playing_ || GetTickCount64() - hb_ms_.load() > 300) {
+        if (!playing_ || age_ms > 300) {
             if (was_playing) { out.pause(); paused_since = std::chrono::steady_clock::now(); was_playing = false; }
             // Live streams can't really pause: drop the connection after 3 s and reconnect on resume.
             if (src && is_stream(src_station) &&
@@ -1607,6 +1800,9 @@ void RadioEngine::worker()
             src.reset();
         }
     }
+    stop_parked(false);
+    if (capture_target) route_capture(0, 0.0f, 1.f);
+    spotify_fallback_ = false;
     src.reset();
     out.close();
     CoUninitialize();

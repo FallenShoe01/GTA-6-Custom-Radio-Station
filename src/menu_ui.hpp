@@ -22,6 +22,8 @@ struct Actions {
     std::function<bool()> spotify_capture_failed, apple_capture_failed, xbox_prompts;
     // A pad binding's button names. xbox: 1 = Xbox names, 0 = PlayStation, -1 = the controller in use.
     std::function<std::string(const std::string &, int xbox)> pad_label;
+    // Only called after explicit confirmation. Empty means the request was accepted.
+    std::function<std::string()> request_exit_game;
 };
 enum class Footer { rows, reset, inline_reset, minus, plus };
 constexpr bool on_stepper(Footer f) { return f == Footer::minus || f == Footer::plus; }
@@ -205,7 +207,7 @@ struct Menu {
     };
     Rows rows() const;
     void refresh_local_files();
-    static constexpr int local_list = 10, local_confirm = 11;
+    static constexpr int local_list = 10, local_confirm = 11, exit_confirm = 12;
     std::vector<Row> local_rows;
     std::string local_path;
     LocalMove local_move;

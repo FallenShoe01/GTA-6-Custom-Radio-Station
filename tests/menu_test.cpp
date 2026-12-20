@@ -1,4 +1,5 @@
 #include "../src/menu_settings.hpp"
+#include "../src/menu_native.hpp"
 #include "../src/wheel_hold.hpp"
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,75 @@ using namespace fm::menu;
     }
 #include "menu_ux_checks.inc"
 #include "../src/menu_motion.hpp"
+static int exit_confirmation_flow() {
+    Menu m;
+    int requests=0;
+    std::string response="Could not request exit.";
+    m.act.load=[](auto &){return true;};
+    m.act.request_exit_game=[&]{++requests;return response;}; // No window operations.
+    m.open();
+    T(open_advanced(m) && focus_row(m,"Exit Game"));
+    auto area=row_area(m.view().selected-m.view().first);
+    m.click(area.x+.02f,area.y+.02f);
+    auto v=m.view();
+    T(requests==0 && v.title=="Exit Game?" && v.description=="Unsaved progress may be lost.");
+    T(v.selected==0 && v.rows.size()==2 && v.rows[0]=="Cancel" && v.rows[1]=="Exit Game");
+    m.choose();
+    T(requests==0 && m.view().title=="Advanced settings");
+    m.choose();m.move(1);m.back();
+    T(requests==0 && m.view().title=="Advanced settings");
+    m.choose();m.move(1);m.choose();
+    T(requests==1 && m.view().message==response && m.view().title=="Advanced settings");
+    m.close();
+
+    NativePane n;
+    T(!n.open_exit_confirmation());
+    n.open(m.act);
+    T(!n.open_exit_confirmation());
+    n.tab(5);
+    const unsigned root=unsigned(n.items().size()-1),cancel=root+1,confirm=root+2;
+    auto row=[&](unsigned i){return n.items().at(i);};
+    auto select=[&](unsigned i){return n.apply(i,1,row(i).token);};
+    T(row(root).id=="game.exit" && row(root).label=="Exit Game" && row(root).tab=="ADVANCED");
+    T(row(root).enabled && row(root).kind==NativeRow::action && !(row(root).flags & NativeRow::reset_all));
+    auto original=row(root).token;
+    T(select(root) && requests==1 && !n.apply(root,1,original));
+    T(row(cancel).label=="Cancel" && (row(cancel).flags & NativeRow::focus));
+    T(row(confirm).label=="Exit Game" && !(row(confirm).flags & NativeRow::focus));
+    T(row(confirm).help=="Unsaved progress may be lost." && row(cancel).help==row(confirm).help);
+    const auto stale=row(confirm).token;
+    T(n.command(7,confirm,stale) && requests==1 && n.items().size()==root+1);
+    T(select(root) && !n.apply(confirm,1,stale) && select(cancel) && requests==1);
+    T(select(root) && !n.apply(confirm,0,row(confirm).token) && requests==1);
+    n.tab(0);n.tab(5);
+    T(n.items().size()==root+1 && requests==1);
+    T(select(root) && select(confirm) && requests==2 && row(root).help.starts_with(response));
+    response.clear();
+    T(select(root));
+    const auto approved=row(confirm).token;
+    T(select(confirm) && !n.apply(confirm,1,approved) && requests==3 && row(root).help.starts_with("Exit requested."));
+    n.close();
+    n.open(m.act);n.tab(0);
+    T(n.open_exit_confirmation() && !n.open_exit_confirmation() && requests==3);
+    T(row(cancel).tab=="PLAYBACK" && row(cancel).label=="Cancel" && (row(cancel).flags & NativeRow::focus));
+    T(row(confirm).tab=="PLAYBACK" && row(confirm).help=="Unsaved progress may be lost.");
+    const auto sidebar=row(confirm).token;
+    T(n.command(7,confirm,sidebar) && (row(0).flags & NativeRow::focus) && requests==3);
+    T(n.open_exit_confirmation() && !n.apply(confirm,1,sidebar) && select(cancel) && requests==3);
+    response="Could not request exit.";
+    T(n.open_exit_confirmation() && select(confirm) && requests==4 && row(0).help.starts_with(response));
+    n.close();
+    m.act.request_exit_game={};
+    n.open(m.act);n.tab(5);
+    T(n.items().size()==root && !n.open_exit_confirmation() && requests==4);
+    for(const auto& r:n.items())T(r.id!="game.exit" && r.section!="GAME");
+    n.close();
+    m.open();
+    T(open_advanced(m) && !focus_row(m,"Exit Game"));
+    m.close();
+    std::cout<<"Exit Game: both menus, Cancel default, Back, stale events, tab switch and stub requests passed.\n";
+    return 0;
+}
 static int save_help_flow() {
     Menu m;
     m.act.load=[](auto &){return true;};
@@ -107,7 +177,233 @@ static int audited_layout_flow() {
     std::cout<<"In-list choice chevrons, hierarchical picker, contextual prompts, source sections and round switches across three aspect ratios passed.\n";
     return 0;
 }
+static int spotify_dialogue_flow() {
+    const auto f=field("spotify_dialogue_volume");
+    T(f && f->def=="25" && f->tier==Tier::regular && !f->restart);
+    T(valid(*f,"0") && valid(*f,"100") && !valid(*f,"-1") && !valid(*f,"101"));
+    Menu m;
+    auto audio=AudioPath::compatibility;
+    std::string ini="spotify=1\r\ngame_sound=0\r\nvolume=80 ; preserve\r\n";
+    const auto original=ini;
+    m.act.audio=[&]{return audio;};
+    m.act.load=[&](auto &v){v=values(ini);return true;};
+    m.act.save=[&](const Field &row,const std::string &before,const std::string &after)->std::string{
+        const auto disk=values(ini);
+        if (&row!=f || !valid(row,after) || before!=(disk.count(row.key)?disk.at(row.key):row.def))
+            return "Invalid setting";
+        ini=edited(ini,row.key,after);
+        return {};
+    };
+    auto browse=[&]{return browse_settings(m,"Playback & volume",false) && focus_row(m,f->label);};
+    auto value=[&]{const auto v=m.view();return v.values.at(v.selected-v.first);};
+    T(browse() && m.adjusting_slider() && value()=="25%");
+    m.change(1);m.flush_slider();
+    T(ini==original+"spotify_dialogue_volume=26\r\n");
+    T(browse() && value()=="26%");
+    m.change(100);m.flush_slider();
+    T(browse() && value()=="100%");
+    m.change(-100);m.flush_slider();
+    T(ini==original+"spotify_dialogue_volume=0\r\n");
+    audio=AudioPath::game;T(browse() && value()=="0%");
+    ini=edited(ini,"spotify_player","browser");T(!browse());
+    ini=edited(ini,"spotify_player","app");T(browse());
+    audio=AudioPath::fallback;T(browse() && value()=="0%");
+    ini=edited(ini,"spotify","0");T(!browse());
+    std::cout<<"Spotify dialogue slider, default, save, limits and source visibility passed.\n";
+    return 0;
+}
+static int spotify_preview_flow() {
+    struct Option { const char *key; int def, low, high, step; const char *unit,*section; };
+    const Option options[] = {
+        {"spotify_call_volume",15,0,100,1,"%","SPOTIFY FADES"},
+        {"spotify_cutscene_volume",20,0,100,1,"%","SPOTIFY FADES"},
+        {"spotify_fade_ms",120,40,500,10," ms","SPOTIFY FADES"},
+        {"spotify_hold_ms",600,0,2000,50," ms","SPOTIFY FADES"},
+        {"spotify_recovery_ms",900,100,3000,50," ms","SPOTIFY FADES"},
+        {"spotify_car_memory",1,0,1,1,"","SPOTIFY IN CARS"},
+        {"spotify_follow_game_radio",0,0,1,1,"","SPOTIFY IN CARS"},
+        {"spotify_double_tap",1,0,1,1,"","SPOTIFY IN CARS"},
+        {"spotify_door_muffle",35,0,80,1,"%","SPOTIFY IN CARS"},
+    };
+    Menu m;
+    auto audio=AudioPath::compatibility;
+    std::string ini="spotify=1\r\ngame_sound=0\r\nvolume=80 ; preserve\r\n";
+    const auto original=ini;
+    m.act.audio=[&]{return audio;};
+    m.act.load=[&](auto &v){v=values(ini);return true;};
+    m.act.save=[&](const Field &row,const std::string &before,const std::string &after)->std::string{
+        const auto disk=values(ini);
+        if (!valid(row,after) || before!=(disk.count(row.key)?disk.at(row.key):row.def)) return "Invalid";
+        ini=edited(ini,row.key,after);return {};
+    };
+    auto browse=[&](const Field &f){return browse_settings(m,"Playback & volume",false) && focus_row(m,f.label);};
+    auto value=[&]{const auto v=m.view();return v.values.at(v.selected-v.first);};
+    for(const auto &opt:options) {
+        const auto f=field(opt.key);
+        T(f && f->def==std::to_string(opt.def) && !f->restart && f->tier==Tier::regular && browse(*f));
+        T(valid(*f,std::to_string(opt.low)) && valid(*f,std::to_string(opt.high)));
+        T(!valid(*f,std::to_string(opt.low-1)) && !valid(*f,std::to_string(opt.high+1)));
+        if(f->kind=="bool") {
+            m.choose();T(values(ini).at(opt.key)==std::to_string(!opt.def));
+            T(browse(*f));m.choose();T(values(ini).at(opt.key)==f->def);
+        } else {
+            T(m.adjusting_slider() && value()==f->def+opt.unit);
+            m.change(1);m.flush_slider();
+            T(browse(*f) && value()==std::to_string(opt.def+opt.step)+opt.unit);
+            m.change(5000);m.flush_slider();
+            T(browse(*f) && value()==std::to_string(opt.high)+opt.unit);
+            m.change(-5000);m.flush_slider();
+            T(browse(*f) && value()==std::to_string(opt.low)+opt.unit);
+        }
+    }
+    T(ini.starts_with(original));
+    ini=original;
+    NativePane n;
+    n.open(m.act);n.tab(0);
+    auto index=[&](const std::string &key){
+        const auto& rows=n.items();
+        return unsigned(std::find_if(rows.begin(),rows.end(),[&](auto& r){return r.id==key;})-rows.begin());
+    };
+    auto apply=[&](const std::string& key,int val){
+        const auto i=index(key);
+        return i<n.items().size() && n.apply(i,val,n.items()[i].token);
+    };
+    for(const auto &opt:options) {
+        const auto r=n.items().at(index(opt.key));
+        T(r.tab=="PLAYBACK" && r.section==opt.section && r.enabled);
+        T(r.minimum==opt.low && r.current+r.minimum==opt.def && r.maximum+r.minimum==opt.high && r.step==opt.step);
+        T(!apply(opt.key,-1) && !apply(opt.key,r.maximum+1));
+        const int changeTo=opt.def==opt.high ? opt.low : opt.high;
+        T(apply(opt.key,changeTo-opt.low));
+        if(r.kind==NativeRow::slider)T(n.update(UINT64_MAX));
+        T(values(ini).at(opt.key)==std::to_string(changeTo));
+    }
+    T(apply("spotify_exit_y",0) && !apply("spotify_double_tap",0));
+    T(!n.items().at(index("spotify_double_tap")).enabled);
+    T(apply("spotify_exit_y",1) && apply("spotify_double_tap",0));
+    n.close();
+    ini=edited(original,"spotify_exit_y","0");
+    T(!browse(*field("spotify_double_tap")) && browse(*field("spotify_door_muffle")));
+    ini=edited(original,"play_outside_car","0");
+    T(!browse(*field("spotify_door_muffle")));
+    ini=original;
+    audio=AudioPath::game;
+    const auto *route=field("game_sound");
+    T(route && route->tier==Tier::regular && route->restart && route->def=="1");
+    T(browse(*route) && value()=="Off" && m.view().detail.find("Restart")!=std::string::npos);
+    m.choose();
+    T(values(ini).at("game_sound")=="1" && m.message.find("restart")!=std::string::npos);
+    T(browse(*route) && value()=="On");
+    ini=edited(ini,"spotify_player","app");
+    for(const auto &opt:options)T(browse(*field(opt.key)));
+    n.open(m.act);n.tab(0);
+    const auto routeRow=n.items().at(index("game_sound"));
+    T(routeRow.label=="Use game audio" && routeRow.tab=="PLAYBACK" && routeRow.kind==NativeRow::toggle);
+    T(routeRow.enabled && routeRow.current==1 && routeRow.help.find("Restart the game")!=std::string::npos);
+    T(apply("game_sound",0) && values(ini).at("game_sound")=="0");
+    T(apply("game_sound",1) && values(ini).at("game_sound")=="1");
+    for(const auto &opt:options)T(n.items().at(index(opt.key)).enabled);
+    const auto timer=n.items().at(index("spotify_parked_seconds"));
+    T(timer.enabled && timer.current==0 && timer.minimum==0 && timer.maximum==3600 && timer.step==60);
+    T(apply(timer.id,60) && n.update(UINT64_MAX) && values(ini).at(timer.id)=="60");
+    T((timer.flags & NativeRow::exact) && valid(*field(timer.id),"73"));
+    T(apply("spotify_exit_y",0) && !n.items().at(index(timer.id)).enabled);
+    T(apply("spotify_exit_y",1) && n.items().at(index(timer.id)).enabled);
+    const auto power=n.items().at(index("spotify_follow_game_radio"));
+    T(power.label=="Follow car radio power" && power.kind==NativeRow::toggle && !power.current);
+    T(power.help.find("When on")!=std::string::npos && power.help.find("When off")!=std::string::npos);
+    T(power.help.find("game audio")!=std::string::npos && power.help.find("tuned to Custom")!=std::string::npos);
+    T(apply(power.id,1) && values(ini).at(power.id)=="1" && values(ini).at("game_sound")=="1");
+    n.close();n.open(m.act);n.tab(0);
+    T(!n.items().at(index(timer.id)).enabled);
+    T(n.items().at(index(power.id)).current==1 && apply(power.id,0) && values(ini).at(power.id)=="0");
+    T(n.items().at(index(timer.id)).current==60 && apply(timer.id,0) && n.update(UINT64_MAX));
+    n.close();
+    ini=edited(ini,"spotify_player","browser");
+    for(const auto &opt:options)T(!browse(*field(opt.key)));
+    ini=edited(ini,"spotify_player","auto");
+    for(const auto &opt:options)T(browse(*field(opt.key)));
+    ini=edited(ini,"mode","hotkey");
+    T(!browse(*route));
+    ini=edited(ini,"mode","wheel");
+    audio=AudioPath::fallback;
+    for(const auto &opt:options)T(browse(*field(opt.key)));
+    ini=edited(ini,"spotify","0");
+    for(const auto &opt:options)T(!browse(*field(opt.key)));
+    std::cout<<"Spotify preview: nine desktop/native controls, car radio power, percentages, millisecond steps, INI and dependencies passed.\n";
+    return 0;
+}
+static int parking_controls_flow() {
+    const auto *range=field("outside_range"), *level=field("outside_volume");
+    T(range && level && range->tier==Tier::regular && level->tier==Tier::regular && !range->restart && !level->restart);
+    T(range->def=="35" && level->def=="0.7");
+    T(valid(*range,"5") && valid(*range,"100") && !valid(*range,"4") && !valid(*range,"101"));
+    T(valid(*level,"0") && valid(*level,"1") && !valid(*level,"-0.01") && !valid(*level,"1.01"));
+    Menu m;
+    auto audio=AudioPath::compatibility;
+    std::string ini="game_sound=0\r\nplay_outside_car=1\r\nvolume=76 ; preserve\r\n";
+    const auto original=ini;
+    m.act.audio=[&]{return audio;};
+    m.act.load=[&](auto &v){v=values(ini);return true;};
+    m.act.save=[&](const Field &f,const std::string &before,const std::string &after)->std::string {
+        const auto disk=values(ini);
+        if (!valid(f,after) || before!=(disk.count(f.key)?disk.at(f.key):f.def)) return "Invalid";
+        ini=edited(ini,f.key,after);
+        return {};
+    };
+    auto browse=[&](const Field &f){return browse_settings(m,"Playback & volume",false) && focus_row(m,f.label);};
+    auto value=[&]{const auto v=m.view();return v.values.at(v.selected-v.first);};
+    T(browse(*range) && value()=="35 m" && m.adjusting_slider());
+    m.change(1);m.flush_slider();T(value()=="36 m" && values(ini).at("outside_range")=="36");
+    T(browse(*level) && value()=="70%" && m.adjusting_slider());
+    m.change(1);m.flush_slider();T(value()=="71%" && values(ini).at("outside_volume")=="0.71");
+    T(m.reset_selected_slider() && value()=="70%" && values(ini).at("outside_volume")=="0.7");
+    ini=edited(ini,"outside_volume","0.42");T(browse(*level) && value()=="42%");
+    NativePane n;
+    n.open(m.act);n.tab(0);
+    auto index=[&](const std::string &key){
+        const auto& rows=n.items();
+        return unsigned(std::find_if(rows.begin(),rows.end(),[&](auto& r){return r.id==key;})-rows.begin());
+    };
+    auto apply=[&](const std::string& key,int val){
+        const auto i=index(key);
+        return i<n.items().size() && n.apply(i,val,n.items()[i].token) && n.update(UINT64_MAX);
+    };
+    auto r=n.items().at(index(range->key)), v=n.items().at(index(level->key));
+    T(r.tab=="PLAYBACK" && r.section=="SPOTIFY IN CARS" && r.current==31 && r.minimum==5 && r.maximum==95 && r.step==1);
+    T(v.tab=="PLAYBACK" && v.section==r.section && v.current==42 && v.minimum==0 && v.maximum==100 && v.step==1);
+    T(r.label=="Parked car range (m)" && v.label=="Parked car volume (%)");
+    T(!apply(range->key,-1) && !apply(range->key,96) && !apply(level->key,101));
+    for(int i=0;i<=100;++i) {
+        T(apply(level->key,i));
+        T(std::abs(std::stod(values(ini).at(level->key))-double(i)/100.0)<0.000001);
+        T(n.items().at(index(level->key)).current==i);
+    }
+    for(int i=0;i<=95;++i) {
+        T(apply(range->key,i));
+        T(values(ini).at(range->key)==std::to_string(i+5));
+    }
+    T(ini.starts_with(original));
+    n.close();
+    ini=edited(original,"play_outside_car","0");T(!browse(*level) && !browse(*range));
+    n.open(m.act);n.tab(0);
+    T(!n.items().at(index(range->key)).enabled && !n.items().at(index(level->key)).enabled);
+    n.close();
+    ini=edited(original,"spotify","0");T(browse(*level) && browse(*range));
+    audio=AudioPath::game;T(!browse(*level) && !browse(*range));
+    ini=edited(ini,"spotify","1");T(browse(*level) && browse(*range));
+    ini=edited(ini,"spotify_player","browser");T(!browse(*level) && !browse(*range));
+    ini=edited(ini,"spotify_player","app");T(browse(*level) && browse(*range));
+    audio=AudioPath::starting;T(!browse(*level) && !browse(*range));
+    audio=AudioPath::fallback;T(browse(*level) && browse(*range));
+    std::cout<<"Parked car controls: native + desktop, 101 percentages, 96 distances, visibility and persistence passed.\n";
+    return 0;
+}
 int main(int argc, char **argv) {
+    T(exit_confirmation_flow()==0);
+    T(parking_controls_flow()==0);
+    T(spotify_preview_flow()==0);
+    T(spotify_dialogue_flow()==0);
     T(audited_layout_flow()==0);
     T(audio_range_and_text_edits()==0);
     {
@@ -162,18 +458,18 @@ int main(int argc, char **argv) {
         T(valid(f, f.def));
         T(!f.description.empty() && f.description.size() <= 74);
     }
-    // In the menu the controls preset and Soloist startup wait for a restart (the menu says so when it saves).
-    for(const auto &f:fields()) if(f.tier!=Tier::ini) { T(!f.restart || f.key == "controls_preset" || f.key == "soloist_prepare_early"); }
+    // Controls, audio route and Soloist startup are picked at launch.
+    for(const auto &f:fields()) if(f.tier!=Tier::ini) { T(!f.restart || f.key == "controls_preset" || f.key == "soloist_prepare_early" || f.key == "game_sound"); }
     T(field("radio_clock")->label=="Radio Clock" && field("radio_clock")->def=="1");
     T(field("pause_when_unfocused")->label=="Pause when unfocused" && field("pause_when_unfocused")->def=="0");
     T(values(cfg).at("radio_clock")=="1" && values(cfg).at("pause_when_unfocused")=="0");
-    T(keys.size() == 116 && !keys.count("pad_scrub_hold"));
+    T(keys.size() == 127 && !keys.count("pad_scrub_hold"));
     T(keys.count("key_add_youtube") == 0 && keys.count("pad_add_youtube") == 0);
     T(field("now_playing") && field("now_playing")->def == "1" && valid(*field("now_playing"), "2"));
     T(field("now_playing_x")->tier == Tier::ini && field("now_playing_y")->tier == Tier::ini);
-    for (const char *k : {"silence_clone", "long_show", "mute_game_radio", "play_outside_car", "outside_range", "outside_volume",
+    for (const char *k : {"silence_clone", "long_show", "mute_game_radio", "play_outside_car",
                           "car_muffle", "play_from_radios", "radio_range", "radio_volume", "spatial_sound", "mode",
-                          "game_sound", "media_slider", "station_icon", "youtube_auto_update", "custom_logo"})
+                          "media_slider", "station_icon", "youtube_auto_update", "custom_logo"})
         T(field(k) && field(k)->tier == Tier::ini);
     // The controls preset and the held wheel actions live in Settings -> Controls and apply at once.
     for (const char *k : {"controls_preset", "pad_wheel_pause", "pad_wheel_hold_next_source",
@@ -188,6 +484,9 @@ int main(int argc, char **argv) {
     for (const char *k : {"volume", "shuffle", "world_genre", "world_share", "key_pause", "pad_pause", "wheel_volume", "apple_music"})
         T(field(k) && field(k)->tier == Tier::regular);
     const auto packaged = values(cfg);
+    T(packaged.at("spotify_parked_seconds")=="0");
+    T(packaged.at("spotify_follow_game_radio")=="0");
+    T(packaged.at("outside_range")=="35" && packaged.at("outside_volume")=="0.7");
     for (auto &kv : packaged)
         T(keys.count(kv.first));
     // The remaining catalog keys are unshipped compatibility settings.

@@ -24,6 +24,7 @@ public:
     void open(const Actions&);
     void close();
     void tab(unsigned);
+    bool open_exit_confirmation(); // From the pause sidebar or the Advanced tab.
     bool apply(unsigned row,int value,uint32_t token);
     // Native Accept, Back, Restore default and Restore all, respectively.
     bool command(unsigned event,unsigned row,uint32_t token);
@@ -46,7 +47,7 @@ private:
     } files,links;
     std::vector<NativeRow> rows;
     std::array<std::vector<const Field*>,6> pages;
-    enum class Page { root, library, item, remove, value };
+    enum class Page { root, library, item, remove, value, exit_confirm };
     Page page=Page::root;
     bool youtube=false;
     std::string return_id,focus_id;

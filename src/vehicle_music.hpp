@@ -3,16 +3,31 @@
 struct ExitGesture {
     uint64_t secondBy = 0, exitBy = 0;
     bool playing = false;
-    bool update(uint64_t now, bool tap, bool seated, bool newCar, bool eligible) {
-        if (newCar) *this = {};
+    bool doubleTapMode = false;
+
+    // The car may cut power while the player is climbing out. Only a live
+    // different station cancels the gesture, not a transient unknown hash.
+    static bool tuned_away(bool seated, bool customLive, bool radioOn,
+                           uint32_t station, uint32_t custom) {
+        return seated && !customLive && radioOn && station && station != 0xffffffffu && station != custom;
+    }
+
+    // tap is a rising edge, never the held Y state. While awaiting a second
+    // tap, keep existing audio continuous even if the player is already out.
+    bool update(uint64_t now, bool tap, bool seated, bool newCar, bool eligible, bool doubleTap = false) {
+        if (newCar || doubleTapMode != doubleTap) *this = {};
+        doubleTapMode = doubleTap;
         if (now > secondBy) secondBy = 0;
         if (now > exitBy) exitBy = 0;
-        if (tap && secondBy) {
+        if (tap && doubleTap && secondBy) {
             secondBy = 0;
-            exitBy = now + 3000; // allow time for the exit animation
-        } else if (tap && eligible) secondBy = now + 550;
-        if (!seated && exitBy) playing = true;
-        return playing || secondBy || exitBy;
+            exitBy = now + 3000;
+        } else if (tap && eligible) {
+            if (!doubleTap) exitBy = now + 3000;
+            else if (!exitBy && !playing) secondBy = now + 550;
+        }
+        if (!seated && (exitBy || (!doubleTap && eligible))) playing = true;
+        return playing || secondBy != 0 || exitBy != 0;
     }
 };
 // Keep a virtual Custom selection; never force a game station change.

@@ -149,7 +149,31 @@ static int check_default_logo(const fs::path& png) {
     return 0;
 }
 #include "menu_blockers_checks.inc"
+static int check_exit_request() {
+    REQUIRE(!parse_config("volume=70\n").exit_game_menu);
+    REQUIRE(!parse_config("exit_game_menu=garbage\n").exit_game_menu);
+    REQUIRE(parse_config("exit_game_menu=1\n").exit_game_menu);
+    REQUIRE(!request_game_window_close(nullptr));
+    // The test owns the hidden window. Inspect the posted command without
+    // dispatching it or interacting with any visible application.
+    HWND window=CreateWindowExW(0,L"STATIC",L"Test only",WS_POPUP,
+        0,0,10,10,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    REQUIRE(window);
+    HWND child=CreateWindowExW(0,L"STATIC",L"",WS_CHILD,0,0,1,1,window,nullptr,GetModuleHandleW(nullptr),nullptr);
+    REQUIRE(child && !request_game_window_close(child));
+    MSG msg{};
+    REQUIRE(!PeekMessageW(&msg,window,WM_SYSCOMMAND,WM_SYSCOMMAND,PM_REMOVE));
+    REQUIRE(request_game_window_close(window));
+    REQUIRE(PeekMessageW(&msg,window,WM_SYSCOMMAND,WM_SYSCOMMAND,PM_REMOVE));
+    REQUIRE(msg.hwnd==window && msg.wParam==SC_CLOSE);
+    REQUIRE(!PeekMessageW(&msg,window,WM_SYSCOMMAND,WM_SYSCOMMAND,PM_REMOVE));
+    DestroyWindow(window);
+    REQUIRE(!request_game_window_close(window));
+    std::puts("PASS opt-in, invalid window rejection and normal close command on hidden test window");
+    return 0;
+}
 int wmain(int argc, wchar_t **argv) {
+    if(argc==2 && std::wstring(argv[1])==L"--check-exit")return check_exit_request();
     // Unbuffered, so a crash still shows the last check that passed.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::cout << std::unitbuf;
@@ -169,9 +193,23 @@ int wmain(int argc, wchar_t **argv) {
         put(ini, "mode=wheel\n");
         const auto defaults = load_config(ini.wstring());
         REQUIRE(!defaults.spotify_auto_car && !defaults.spotify_keep_pause && defaults.spotify_exit_y);
-        put(ini, "spotify_auto_car=1\nspotify_keep_pause=1\nspotify_exit_y=0\n");
+        REQUIRE(defaults.spotify_dialogue_volume == 25);
+        REQUIRE(defaults.outside_range == 35.f && defaults.outside_volume == 0.7f);
+        put(ini, "outside_range=25\noutside_volume=0.7\n");
+        const auto parked = load_config(ini.wstring());
+        REQUIRE(parked.outside_range == 25.f && parked.outside_volume == 0.7f);
+        put(ini, "spotify_dialogue_volume=65\n");
+        REQUIRE(load_config(ini.wstring()).spotify_dialogue_volume == 65);
+        put(ini, "spotify_dialogue_volume=115\n");
+        REQUIRE(load_config(ini.wstring()).spotify_dialogue_volume == 100);
+        put(ini, "spotify_dialogue_volume=-5\n");
+        REQUIRE(load_config(ini.wstring()).spotify_dialogue_volume == 0);
+        std::cout << "Spotify dialogue default, slider load and clamps passed.\n";
+        REQUIRE(!defaults.spotify_follow_game_radio);
+        put(ini, "spotify_auto_car=1\nspotify_keep_pause=1\nspotify_exit_y=0\nspotify_follow_game_radio=1\n");
         const auto changed = load_config(ini.wstring());
         REQUIRE(changed.spotify_auto_car && changed.spotify_keep_pause && !changed.spotify_exit_y);
+        REQUIRE(changed.spotify_follow_game_radio);
         fs::remove(ini);
     }
     {

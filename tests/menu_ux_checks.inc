@@ -597,14 +597,26 @@ static int stock_settings_layout() {
     T(row_offset(0) < 0 && row_offset(1) == 0);
     View v = m.view();
     int rows_drawn_early = 0, rows_drawn_later = 0, ops = 0;
-    auto row = [&](float x, float y) { return x == list_x+row_inset && y >= row_y && y < .74f; };
+    auto row = [&](float x, float y) {
+        return x == list_x+row_inset && y >= row_y && y < row_y + page_size*row_h + section_h;
+    };
     paint(v, [](auto...) {}, [&](float x, float y, const std::string &, unsigned) {
         rows_drawn_early += row(x,y);
     }, {300, row_delay+1});
     paint(v, [&](auto...) { ++ops; }, [&](float x, float y, const std::string &, unsigned) {
         rows_drawn_later += row(x,y); ++ops;
     });
-    T(rows_drawn_early == 1 && rows_drawn_later == v.total && ops <= fm::surface::draw_capacity);
+    // The additional native Spotify options make Playback longer than one page.
+    T(v.total > page_size && v.first == 0 && int(v.rows.size()) == page_size);
+    T(rows_drawn_early == 1 && rows_drawn_later == page_size && ops <= fm::surface::draw_capacity);
+    T(focus_row(m,"Use game audio"));
+    T(focus_row(m,field("spotify_recovery_ms")->label) && m.view().first > 0);
+    int visible=0;
+    ops=0;
+    paint(m.view(), [&](auto...){++ops;}, [&](float x,float y,const std::string&,unsigned){
+        visible+=row(x,y); ++ops;
+    });
+    T(visible == page_size && ops <= fm::surface::draw_capacity);
     std::cout << "Stock Settings: full-screen gradient, two columns, clickable tabs, staggered rows and shared hit areas.\n";
     return 0;
 }

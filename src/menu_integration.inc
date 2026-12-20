@@ -269,8 +269,31 @@ void VolumeSaves::flush(uint64_t now,bool force){
 }
 
 #include "menu_local_files.inc"
+// Use the runner's normal system-close command, just like Alt+F4 in the
+// surface host. Only a second, explicitly confirmed menu action invokes it.
+// This never terminates a process or sends input to the desktop.
+static bool request_game_window_close(HWND game) {
+    DWORD owner = 0;
+    if (!game || !IsWindow(game) || GetAncestor(game,GA_ROOT)!=game || GetWindow(game,GW_OWNER) ||
+        !GetWindowThreadProcessId(game,&owner) || owner != GetCurrentProcessId()) return false;
+    return PostMessageW(game,WM_SYSCOMMAND,SC_CLOSE,0)!=FALSE;
+}
+static std::string confirmed_window_close() {
+    static ULONGLONG pending_until=0;
+    if (!g_engine_started || !g_cfg.exit_game_menu)
+        return "Exit Game is unavailable.";
+    if (GetTickCount64()<pending_until) return "Exit already requested.";
+    HWND game=static_cast<HWND>(fm::overlay_game_window());
+    if (!game || !IsWindowEnabled(game) || !IsWindowVisible(game) ||
+        !request_game_window_close(game))
+        return "Could not request exit. Return to the game and try again.";
+    pending_until=GetTickCount64()+3000;
+    return {};
+}
 void setup_radio_menu() {
     auto &a = g_menu.act;
+    if(g_cfg.exit_game_menu) a.request_exit_game=confirmed_window_close;
+    else a.request_exit_game={};
     a.load = [](auto &m) {
         volume_saves.flush(GetTickCount64(),true);
         std::string t;

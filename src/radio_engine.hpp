@@ -60,6 +60,19 @@ public:
     void prev_track();                // local music: previous file (restart if >3 s in); stream: previous station
     void change_volume(int delta);
     void set_gain(float g) { gain_ = g; }
+    void set_spotify_dialogue_gain(float g) { spotify_dialogue_gain_ = g; }
+    void set_spotify_car_offset(int steps) { spotify_car_offset_ = steps; }
+    // The car can be on a stock station, or already powered down. In those cases
+    // use the buffered speaker if possible, otherwise play Spotify directly.
+    void set_spotify_direct(bool direct) { spotify_direct_ = direct; }
+    void set_spotify_follow_power(bool v) { spotify_follow_power_ = v; }
+    void set_spotify_speaker(float outside, bool seated, float cabin) {
+        spotify_outside_=outside;
+        spotify_cabin_=cabin;
+        spotify_seated_=seated;
+    }
+    void set_spotify_native_selected(bool here) { spotify_native_selected_ = here; }
+    bool spotify_fallback() const { return spotify_fallback_.load(); }
     // true: the music goes to the game's sound engine (game_audio.cpp) and this engine's own output is silent.
     void set_game_feed(bool on) { game_feed_ = on; }   // extra 0..1 factor (e.g. distance to the car), smoothed
     // Where the sound comes from, for playback heard from outside (see spatial_dsp.hpp); smoothed.
@@ -154,6 +167,13 @@ private:
     std::atomic<bool> playing_{false};
     std::atomic<int>  volume_{90};
     std::atomic<float> gain_{1.0f};
+    std::atomic<float> spotify_dialogue_gain_{1.0f};
+    std::atomic<int> spotify_car_offset_{0};
+    std::atomic<bool> spotify_direct_{false}, spotify_fallback_{false};
+    std::atomic<bool> spotify_native_selected_{false};
+    std::atomic<float> spotify_outside_{0.f}, spotify_cabin_{0.f};
+    std::atomic<bool> spotify_seated_{false};
+    std::atomic<bool> spotify_follow_power_{false};
     std::atomic<bool> game_feed_{false};
     mutable std::mutex spatial_mx_;
     SpatialParams spatial_{};

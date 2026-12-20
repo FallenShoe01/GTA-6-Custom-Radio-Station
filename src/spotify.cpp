@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include "apple_music.hpp"
 #include "spotify_capture.hpp"
+#include "spotify_playback.hpp"
 #include "linux_bridge.hpp"
 
 #include <windows.h>
@@ -52,9 +53,8 @@ SpotifyState g_state;
 enum : LONG { kCmdNext = 1, kCmdPrev = 2, kCmdShuffleOn = 3, kCmdShuffleOff = 4, kCmdRepeatOff = 5,
               kCmdRepeatOn = 100 };   // kCmdRepeatOn + n: repeat the song n more times (0 = until stopped)
 std::deque<LONG> g_cmds;
-std::atomic<bool> g_want_play{false};
+std::atomic<SpotifyPlayback> g_playback{};
 const char* const kName[4] = {"", "Spotify", "Apple Music", "TIDAL"};
-std::atomic<float> g_volume{1.0f};
 std::atomic<int> g_seek_ms{0};
 
 #define L(...) do { if (g_log) g_log(__VA_ARGS__); } while (0)
@@ -141,17 +141,21 @@ struct MixerSessions {
     }
     ~MixerSessions(){restore_all();}
 };
-int set_mixer_volume(MixerSessions& owner,const std::vector<std::wstring>& names,float v,bool unmute=false)
+int set_mixer_volume(MixerSessions& owner,const std::vector<std::wstring>& names,float v,bool unmute=false,
+                     SpotifyMixerCheck* check=nullptr)
 {
     int changed = 0;
     v = std::clamp(v, 0.0f, 1.0f);
     IMMDeviceEnumerator* en = nullptr;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
-                                reinterpret_cast<void**>(&en))))
+                                reinterpret_cast<void**>(&en)))) {
+        if (check) check->failed = true;
         return 0;
+    }
     IMMDeviceCollection* devs = nullptr;
     UINT ndev = 0;
     if (SUCCEEDED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &devs))) devs->GetCount(&ndev);
+    if (check && !ndev) check->failed = true;
     for (UINT d = 0; d < ndev; ++d) {
         IMMDevice* dev = nullptr;
         if (FAILED(devs->Item(d, &dev))) continue;
@@ -177,6 +181,7 @@ int set_mixer_volume(MixerSessions& owner,const std::vector<std::wstring>& names
                         std::wstring exe = lower(path);
                         exe = exe.substr(exe.find_last_of(L'\\') + 1);
                         if (std::find(names.begin(), names.end(), exe) != names.end()) {
+                            bool quiet = false;
                             ISimpleAudioVolume* vol = nullptr;
                             if (SUCCEEDED(ctl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(&vol)))) {
                                 LPWSTR id=nullptr;
@@ -186,9 +191,12 @@ int set_mixer_volume(MixerSessions& owner,const std::vector<std::wstring>& names
                                     entry.volume=vol;
                                     entry.due=0;
                                     if(entry.level.apply(vol,v,unmute))++changed;
+                                    float actual;
+                                    quiet = check && SUCCEEDED(vol->GetMasterVolume(&actual)) && MixerSession::same(actual,v);
                                 }
                                 vol->Release();
                             }
+                            if (check) check->observe(quiet);
                         }
                         ctl2->Release();
                     }
@@ -301,9 +309,10 @@ void run_linux_bridge()
         Sleep(20);
         const ULONGLONG now = GetTickCount64();
         c->game_beat = c->game_beat + 1;
-        c->volume = g_volume.load();
+        const auto request = g_playback.load();
+        c->volume = request.volume;
         c->activation = g_selection.current();
-        c->want_play = g_want_play.load() ? 1u : 0u;
+        c->want_play = request.playing;
         if (const int ms = g_seek_ms.exchange(0)) c->seek_total_ms += ms;
         if (c->bridge_beat != beat) { beat = c->bridge_beat; beat_at = now; }
         const bool here = beat_at && now - beat_at < kBridgeStaleMs;
@@ -420,6 +429,10 @@ void run()
     ULONGLONG next_poll = 0;
     AppleWindowController apple;
     MixerSessions mixer;
+    SpotifyMixerPause pause;
+    std::uint64_t mixer_deadline = 0;
+    bool had_native_mixer = false; // survives a transiently missing Windows media session
+    ULONGLONG fast_scan_until = 0;
     const AppleWindowHost apple_host{
         [&](float v, bool unmute) { set_mixer_volume(mixer, apple_mixer_names(), v, unmute); },
         [&]() { mixer.release_later(); },
@@ -437,10 +450,11 @@ void run()
     ULONGLONG seek_tick = 0, seek_hold_until = 0;
 
     while (!g_quit) {
-        Sleep(50);
+        Sleep(GetTickCount64() < fast_scan_until ? 15 : 50);
         apple_music_tick();
         mixer.restore_due(GetTickCount64());
         const auto activation = g_selection.current();
+        const auto request = g_playback.load();
         const int target = SpotifySelection::target(activation);
         const auto player = SpotifySelection::player(activation);
         const bool launch = SpotifySelection::launch(activation);
@@ -453,6 +467,9 @@ void run()
             }
             apple_window_leave(apple, apple_host);
             cur = nullptr;
+            pause = {};
+            had_native_mixer = false;
+            mixer_deadline = 0;
             cur_target = target;
             launched = logged_none = false;
             applied_vol = -1.f;
@@ -468,7 +485,7 @@ void run()
         }
         // A remembered selection alone is not consent to launch an app or
         // change a mixer. An already controlled player can still be paused.
-        if (!target || (!g_want_play && !cur && !apple.active)) continue;
+        if (!target || (!request.playing && !cur && !apple.active)) continue;
         // Apple Music window mode (see apple_music.cpp / apple_uia.cpp).
         if (target == 2 && player == "window") {
             if (apple_window_running()) {
@@ -481,7 +498,7 @@ void run()
                             cmds.push_back(c == kCmdNext ? AppleWindowCmd::next : c == kCmdPrev ? AppleWindowCmd::prev : AppleWindowCmd::shuffle);
                     g_cmds.clear();
                 }
-                apple_window_step(apple, g_want_play.load(), g_volume.load(), g_seek_ms.exchange(0), cmds, apple_host);
+                apple_window_step(apple, request.playing != 0, request.volume, g_seek_ms.exchange(0), cmds, apple_host);
                 std::lock_guard<std::mutex> lk(g_mu);
                 g_state.target = 2;
                 g_state.found = apple.state.found;
@@ -497,7 +514,7 @@ void run()
             apple_window_leave(apple, apple_host);
             {
                 if (!logged_none) { logged_none = true; L("media: the Apple Music app isn't running"); }
-                if (g_want_play && launch && !launched) { launched = true; launch_app(2); L("media: starting the Apple Music app"); }
+                if (request.playing && launch && !launched) { launched = true; launch_app(2); L("media: starting the Apple Music app"); }
                 std::lock_guard<std::mutex> lk(g_mu);
                 g_state.target = 2;
                 g_state.found = false;
@@ -506,7 +523,7 @@ void run()
             }
         }
         GlobalSystemMediaTransportControlsSession s{nullptr};
-        try { s = g_want_play ? pick(mgr, target, player) : cur; } catch (...) {}
+        try { s = request.playing ? pick(mgr, target, player) : cur; } catch (...) {}
 
         if (!s) {
             if (cur) {
@@ -522,7 +539,7 @@ void run()
                 L("media: no %s player is open (start the %s app, or play something in the web player)", kName[target],
                   kName[target]);
             }
-            if (SpotifySelection::should_launch(activation,g_want_play.load(),launched) &&
+            if (SpotifySelection::should_launch(activation,request.playing != 0,launched) &&
                 activation==g_selection.current() && !g_quit) {
                 launched = true;
                 launch_app(target);
@@ -545,6 +562,8 @@ void run()
                 unmute_next=true;
             }
             last_aumid = aumid;
+            pause = {};
+            mixer_deadline = 0;
             L("media: %s: using the player '%s'", kName[target], narrow(aumid).c_str());
             applied_vol = -1.f;
             last_play = -1;
@@ -575,14 +594,23 @@ void run()
                 // Checked again a few times a second, not only when it changes: a paused player often has no
                 // sound stream at all, and opens a new one (at its own volume) when it starts playing. Set once,
                 // that stream played at full volume, straight to the speakers instead of through the game.
-                const float v = g_volume.load();
+                const float v = request.volume;
+                const int want = request.playing ? 1 : 0;
+                const bool desktop = target == 1 && is_spotify_app(aumid);
+                const bool native = desktop && v == kSpotifyQuietVolume;
+                if (!native || !want) mixer_deadline = 0;
+                if (pause.release(request, desktop, you_paused)) mixer.release_later();
+                SpotifyMixerCheck check;
                 const ULONGLONG vnow = GetTickCount64();
                 const bool changed_v = std::fabs(v - applied_vol) > 0.004f || unmute_next;
-                if (g_want_play && (changed_v || vnow >= vol_check_at || last_play!=1)) {
+                if (want && (changed_v || vnow >= vol_check_at || last_play!=1)) {
                     applied_vol = v;
-                    vol_check_at = vnow + 100;
-                    const int n = set_mixer_volume(mixer,names, v, unmute_next);
-                    unmute_next = false;
+                    if (desktop && last_play != 1 && !mixer_deadline) fast_scan_until = vnow + 500;
+                    vol_check_at = vnow + (vnow < fast_scan_until ? 15 : 100);
+                    const int n = set_mixer_volume(mixer,names,v,unmute_next,native ? &check : nullptr);
+                    pause.verified = native && (pause.verified || check.verified());
+                    if (pause.verified) had_native_mixer = true;
+                    unmute_next = native && !check.verified();
                     if (!changed_v && n > 0 && !told_new_stream) {
                         told_new_stream = true;
                         L("media: %s opened a new sound stream; it's turned to Custom's volume too", kName[target]);
@@ -612,14 +640,25 @@ void run()
                 // Play / pause with the game, the car and the radio. Picking the source (or Custom becoming heard)
                 // starts it; Custom stopping being heard (car radio off, out of range, game paused) pauses it.
                 // A pause you make in the player's app while Custom plays it is kept until you press play there.
-                const int want = g_want_play ? 1 : 0;
                 // A session that is going away (track change, player closing) can hand back null objects with
                 // S_OK. Calling into one is an access violation, which catch (...) doesn't stop: skip this round.
                 const auto pb_now = s.GetPlaybackInfo();
                 if (!pb_now) continue;
                 const bool is_playing =
                     pb_now.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-                if (last_play == -1) {
+                const bool starting = want && last_play != 1 && (!you_paused || last_play == -1);
+                const auto ready = native && starting ?
+                    check.resume(lower(aumid), last_play == -1 && !had_native_mixer, GetTickCount64(), mixer_deadline) :
+                    SpotifyMixerCheck::ready;
+                // No delayed Play after a different request arrived while Windows enumerated sessions.
+                if (starting && (g_playback.load().packed() != request.packed() ||
+                                 activation != g_selection.current() || g_quit)) continue;
+                if (ready == SpotifyMixerCheck::stop) {
+                    last_play = want; // retry only after another deliberate pause/play or source change
+                    L("media: Spotify resume skipped: no verified quiet mixer session after 2 s");
+                } else if (ready == SpotifyMixerCheck::wait) {
+                    // Keep reporting the session to the HUD while Windows reopens it.
+                } else if (last_play == -1) {
                     // Just became the source. At game start (not heard yet) whatever plays is left alone.
                     last_play = want;
                     you_paused = false;
@@ -627,7 +666,6 @@ void run()
                 } else if (want != last_play) {
                     last_play = want;
                     if (!want) {
-                        mixer.release_later();
                         unmute_next=true;
                         if(is_playing)s.TryPauseAsync().get();
                         our_pause_at = GetTickCount64();
@@ -750,8 +788,8 @@ void run()
 // ---- helper process (rundll32 "<this .asi>",SpotifyHelper <game pid>) ----------------------
 // Shared memory: the game writes the wishes and commands, the helper writes the player state.
 struct Shared {
-    volatile LONG activation, want_play, seek_ms, shutdown;
-    volatile float volume;
+    volatile LONG activation, seek_ms, shutdown;
+    alignas(8) volatile LONG64 playback;
     volatile LONG cmd_w, cmd_r;
     LONG cmds[16];
     volatile LONG state_seq;          // odd while the helper writes the state
@@ -781,7 +819,7 @@ bool map_shared(DWORD pid, bool create)
                    : OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, shm_name(pid).c_str());
     if (!g_map) return false;
     g_shm = static_cast<Shared*>(MapViewOfFile(g_map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
-    if (g_shm && create) { memset(g_shm, 0, sizeof(Shared)); g_shm->volume = 1.0f; }
+    if (g_shm && create) memset(g_shm, 0, sizeof(Shared));
     if (!g_shm) { unmap_shared(); return false; }
     return true;
 }
@@ -810,8 +848,7 @@ bool start_helper()
     // The controller thread owns the mapping and the process, including teardown. No engine
     // or game thread can dereference a partially initialized or already unmapped bridge.
     while (!g_quit && WaitForSingleObject(pi.hProcess, 30) == WAIT_TIMEOUT) {
-        g_shm->volume = g_volume.load();
-        g_shm->want_play = g_want_play.load();
+        InterlockedExchange64(&g_shm->playback, g_playback.load().packed());
         InterlockedExchange(&g_shm->activation, static_cast<LONG>(g_selection.current()));
         if (int ms = g_seek_ms.exchange(0)) InterlockedExchangeAdd(&g_shm->seek_ms, ms);
         {
@@ -991,13 +1028,12 @@ void spotify_stop()
 }
 
 void spotify_set_active(int target) { g_selection.select(target); }
-void spotify_set_playing(bool p) { g_want_play = p; }
+void spotify_set_playback(bool playing, float volume) { g_playback.store({playing ? 1u : 0u, volume}); }
 void spotify_next() { queue(kCmdNext); }
 void spotify_prev() { queue(kCmdPrev); }
 void spotify_seek_by(int ms) { g_seek_ms += ms; }
 void spotify_set_shuffle(bool on) { queue(on ? kCmdShuffleOn : kCmdShuffleOff); }
 void spotify_repeat(bool on, int times) { queue(on ? kCmdRepeatOn + std::clamp(times, 0, 99) : kCmdRepeatOff); }
-void spotify_set_volume(float v) { g_volume = v; }
 
 SpotifyState spotify_state()
 {
@@ -1024,8 +1060,7 @@ extern "C" __declspec(dllexport) void CALLBACK SpotifyHelperW(HWND, HINSTANCE, L
     while (!InterlockedCompareExchange(&g_shm->shutdown,0,0) && WaitForSingleObject(game, 30) == WAIT_TIMEOUT) {
         g_shm->helper_ms = GetTickCount64();
         g_selection.receive(static_cast<uint32_t>(InterlockedCompareExchange(&g_shm->activation,0,0)));
-        g_want_play = g_shm->want_play != 0;
-        g_volume = g_shm->volume;
+        g_playback.store(SpotifyPlayback::unpack(InterlockedCompareExchange64(&g_shm->playback,0,0)));
         if (const LONG ms = InterlockedExchange(&g_shm->seek_ms, 0)) g_seek_ms += ms;
         while (cmd_r < g_shm->cmd_w) {
             const LONG c = g_shm->cmds[cmd_r % 16];

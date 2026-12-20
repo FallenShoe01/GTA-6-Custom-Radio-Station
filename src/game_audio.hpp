@@ -50,6 +50,18 @@ long long game_feed_depth();
 long long game_feed_hand_depth();
 // The feed is a live source (Spotify recorded as it plays): the game reads it further behind.
 void game_feed_set_live(bool on);
+// Spotify-only live gain, applied on read so buffered frames follow dialogue.
+void game_feed_set_spotify_gain(float gain);
+// Keep one live Spotify timeline when a car powers down before the exit
+// animation finishes. Only start from a recent Custom read. The parked
+// reader returns 48 kHz stereo PCM with base gain/boost already applied,
+// before the current distance/voice envelope. A short read is not padded.
+bool game_feed_begin_parked(unsigned* depth_ms, unsigned* cursor_age_ms = nullptr);
+// At first startup only, claim 360 ms of fresh live PCM before any game
+// decoder has consumed it. Uses the same exclusive reader and handback.
+bool game_feed_start_cabin(unsigned* depth_ms);
+size_t game_feed_read_parked(int16_t* stereo, size_t frames);
+void game_feed_end_parked(bool resume_native);
 // How loud the next moment of your music on Custom is against the 3 s before it: 0 = silent, 1 = the same.
 float game_feed_ahead();
 // Custom's hidden song was just made to jump: its new stream stays silent until it is recognized.
