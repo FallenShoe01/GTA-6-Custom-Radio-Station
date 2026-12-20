@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "spotify_capture.hpp"
+#include "capture_rate.hpp"
 #include "apple_music.hpp"
 #include "spotify.hpp"
 
@@ -317,7 +318,11 @@ void run()
     std::vector<int16_t> pcm;
     double lvl_ms = -1.0;   // recent loudness (mean square), -1 = not measured yet
     double agc = 4.0;       // gain towards a normal music level (starts at +12 dB)
+    CaptureRate cap_rate;   // the rate the recording really arrives at (#118)
+    LARGE_INTEGER qpf{};
+    QueryPerformanceFrequency(&qpf);
     auto close = [&] {
+        cap_rate.gap();
         if (client) client->Stop();
         cap.Reset();
         client.Reset();
@@ -494,14 +499,19 @@ void run()
             if (FAILED(cap->ReleaseBuffer(frames))) { failed(); close(); break; }
             if (frames) {
                 const auto stamp = GetTickCount64();
+                LARGE_INTEGER qpc{};
+                QueryPerformanceCounter(&qpc);
+                if (cap_rate.add(frames, (double)qpc.QuadPart / (double)qpf.QuadPart) && g_log)
+                    g_log("%s: %s's sound arrives at %u Hz, not the 48 kHz asked for; it's played at its own rate now "
+                          "(it played too fast and cut out before)", target_tag(target), target_name(target), cap_rate.rate);
                 {
                     std::lock_guard<std::mutex> lock(g_route_mu);
                     if (!g_on.load() || epoch != g_epoch) break;
-                    game_feed_push(pcm.data(), frames, 48000, g_gain.load());
+                    game_feed_push(pcm.data(), frames, cap_rate.rate, g_gain.load());
                     if (target == 1 && signal) g_signal_ms = stamp;
                 }
                 if (target == 1 && signal && stamp >= next_signal_log && g_log) {
-                    g_log("spotify: native PCM signal -> game feed (48 kHz stereo)");
+                    g_log("spotify: native PCM signal -> game feed (%u Hz stereo)", cap_rate.rate);
                     next_signal_log = stamp + 30000;
                 }
             }
