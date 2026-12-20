@@ -832,7 +832,7 @@ void yt_prefetch(const std::vector<std::string>& ids)
     g_cv.notify_all();
 }
 
-bool PcmProcess::start(const std::string& input, double start_seconds, bool is_page, bool background)
+bool PcmProcess::start(const std::string& input, double start_seconds, bool is_page, bool background, bool live)
 {
     stop();
     // A job ends yt-dlp, ffmpeg and anything they started together when the song stops.
@@ -853,6 +853,7 @@ bool PcmProcess::start(const std::string& input, double start_seconds, bool is_p
     SetHandleInformation(out_rd, HANDLE_FLAG_INHERIT, 0);
 
     std::wstring cmd = q(g_tools + L"\\ffmpeg.exe") + L" -hide_banner -loglevel error -nostdin";
+    if (live) cmd += L" -rw_timeout 10000000";
     if (start_seconds > 0.05) {
         wchar_t ss[32];
         swprintf(ss, 32, L" -ss %.3f", start_seconds);
@@ -905,6 +906,22 @@ bool PcmProcess::ready()
     return false;
 }
 
+bool PcmProcess::ready_stream(size_t frames)
+{
+    if (!pipe_) return true;
+    DWORD avail = 0;
+    if (!PeekNamedPipe((HANDLE)pipe_, nullptr, 0, nullptr, &avail, nullptr) ||
+        WaitForSingleObject((HANDLE)proc_, 0) == WAIT_OBJECT_0)
+        return true;
+    if (avail >= frames * 4) return true;
+    if (GetTickCount64() - started_ms_ > 60000) {
+        L("custom-radio: live stream produced no audio for a minute, reconnecting");
+        stop();
+        return true;
+    }
+    return false;
+}
+
 bool PcmProcess::discard(uint64_t& frames)
 {
     if (!pipe_) { frames = 0; return false; }
@@ -939,6 +956,7 @@ size_t PcmProcess::read(int16_t* out, size_t frames)
         if (!ReadFile((HANDLE)pipe_, p + got, (DWORD)(want - got), &n, nullptr) || n == 0) break;
         got += n;
     }
+    if (got) started_ms_ = GetTickCount64();
     return got / 4;
 }
 

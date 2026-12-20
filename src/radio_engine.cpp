@@ -296,6 +296,19 @@ struct YtSource : Source {
     }
 };
 
+struct LiveSource : Source {
+    PcmProcess proc;
+    explicit LiveSource(const std::string& url, const std::string& name)
+    {
+        channels = 2;
+        rate = 48000;
+        title = song = name;
+        if (!proc.start(url, 0, false, false, true)) rate = 0;
+    }
+    bool waiting() override { return !proc.ready_stream(rate / 20); }
+    size_t read(int16_t* out, size_t frames) override { return proc.read(out, frames); }
+};
+
 // A song from a music server (Plex, Subsonic): downloaded from the server (the cache usually has it already: it's
 // fetched while the song before it plays), then played like a local file. keep_waiting() false = you switched
 // away meanwhile.
@@ -1544,7 +1557,19 @@ void RadioEngine::worker()
                     np_pos_ = 0;
                 }
             } else {
-                src = open_stream(s.url, log_, &station_gen_, gen);
+                if (s.live_ffmpeg) {
+                    if (yt_tools_ready()) {
+                        auto live = std::make_unique<LiveSource>(s.url, narrow(s.name));
+                        if (live->rate) {
+                            np_len_ = 0;
+                            np_rate_ = live->rate;
+                            np_pos_ = 0;
+                            src = std::move(live);
+                        }
+                    }
+                } else {
+                    src = open_stream(s.url, log_, &station_gen_, gen);
+                }
             }
             if (!src && !quit_ && (station_gen_.load() != gen || station_.load() != st)) {   // moved on while it loaded
                 src_gen = -1;

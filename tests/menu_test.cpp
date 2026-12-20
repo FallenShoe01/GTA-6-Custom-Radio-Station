@@ -652,6 +652,14 @@ int main(int argc, char **argv) {
         "key_next_source=F10\r\nKey_Next = F10 ; keep\r\npad_prev=LEFT\r\nkey_skip=F8\r\n");
 
     T(link_url("Mix=https://music.youtube.com/watch?v=a") == "https://music.youtube.com/watch?v=a");
+    T(stream_url("KISSTORY=https://stream-kiss.hellorayo.co.uk/kisstory.aac?x=1&y=2") ==
+      "https://stream-kiss.hellorayo.co.uk/kisstory.aac?x=1&y=2");
+    T(stream_url("BBC=https://example.com/live/audio=320000.m3u8") ==
+      "https://example.com/live/audio=320000.m3u8");
+    T(stream_url("# https://example.com/live").empty());
+    T(stream_url("https:///live").empty());
+    T(stream_url("https://example.com/live\" -i other").empty());
+    T(stream_url("file://local.aac").empty());
     T(link_url("https://example.com/youtube.com/abc").empty());
     T(link_url("https://youtube.com@fake.test/a").empty());
     T(link_url("Sets=https://soundcloud.com/artist/sets/chill") == "https://soundcloud.com/artist/sets/chill");

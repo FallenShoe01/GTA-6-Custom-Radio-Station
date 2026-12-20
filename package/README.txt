@@ -109,6 +109,18 @@ Reading a big set the first time can take a while. Go+ tracks may only play a
 30-second preview, and private links with a secret token aren't supported. See
 https://soundcloud.com/terms-of-use
 
+Live radio streams
+~~~~~~~~~~~~~~~~~~
+
+Add one live HTTP(S) stream per line to plugins\gta6-custom-radio\streams.txt.
+Use Name=https://... to give it a name. AAC and HLS (.m3u8) streams are supported.
+Restart the game after editing, then choose Custom and switch sources with Page Down
+or the source button. Live streams cannot be sought or repeated.
+
+Live streams use the same tools as YouTube: the first use downloads yt-dlp, Deno
+and FFmpeg (about 150 MB) unless youtube_auto_download=0. With downloads disabled,
+put all three tools in plugins\gta6-custom-radio\tools. Check radio.log for errors.
+
 Spotify
 ~~~~~~~
 

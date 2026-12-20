@@ -27,6 +27,7 @@ std::string upper(std::string);
 std::map<std::string, std::string> values(const std::string &);
 std::string edited(const std::string &, const std::string &, const std::string &);
 std::string link_url(const std::string &);
+std::string stream_url(const std::string &);
 // Empty for unsupported URL shapes. Identities never replace what is stored in youtube.txt.
 std::string youtube_identity(const std::string &url);
 std::string without_link(const std::string &, const std::string &);

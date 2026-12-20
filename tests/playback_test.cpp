@@ -211,6 +211,43 @@ bool detour(const std::vector<std::wstring>& files, bool pause, bool cross_end) 
 }
 }
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 5 && std::wstring(argv[1]) == L"--live") {
+        fm::YtConfig cfg;
+        cfg.dir = argv[2];
+        cfg.auto_download = false;
+        cfg.auto_update = false;
+        fm::yt_start(silent, cfg, {}, [](int, std::vector<fm::YtTrack>) {});
+        const auto tools_deadline = std::chrono::steady_clock::now() + 10s;
+        while (!fm::yt_tools_ready() && std::chrono::steady_clock::now() < tools_deadline) Sleep(20);
+        if (!fm::yt_tools_ready()) {
+            std::cerr << "Live test tools are unavailable.\n";
+            fm::yt_stop();
+            return 1;
+        }
+        fm::Station a{L"AAC", fm::narrow(argv[3])};
+        fm::Station b{L"HLS", fm::narrow(argv[4])};
+        a.live_ffmpeg = b.live_ffmpeg = true;
+        fm::RadioEngine engine;
+        engine.start(silent, {a, b}, {}, false, 0, 0);
+        engine.set_playing(true);
+        auto hear_live = [&](const char* title) {
+            const auto deadline = std::chrono::steady_clock::now() + 45s;
+            while (std::chrono::steady_clock::now() < deadline) {
+                engine.heartbeat();
+                auto np = engine.now_playing();
+                if (np.title == title && np.pos_s > 0.3 && np.len_s == 0) return true;
+                Sleep(20);
+            }
+            return false;
+        };
+        const bool aac = hear_live("AAC");
+        engine.next_station();
+        const bool hls = hear_live("HLS");
+        engine.stop();
+        fm::yt_stop();
+        std::cout << "AAC: " << (aac ? "PASS" : "FAIL") << "\nHLS: " << (hls ? "PASS" : "FAIL") << '\n';
+        return aac && hls ? 0 : 1;
+    }
     if (argc != 2 || !fs::create_directories(argv[1])) {
         std::cerr << "Supply a fresh fixture directory.\n"; return 2;
     }
