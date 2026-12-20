@@ -11,13 +11,15 @@ struct MixerSession {
     bool captured=false, volume_owned=false, mute_owned=false;
     static bool same(float a,float b){return std::fabs(a-b)<0.0001f;}
 
+    // baseline: the app's own level when it differs from what the mixer says now (it was left turned down, #126).
     template<class Volume>
-    bool apply(Volume* v,float target,bool unmute){
+    bool apply(Volume* v,float target,bool unmute,float baseline=-1.f){
         float current;
         BOOL mute;
         if(FAILED(v->GetMasterVolume(&current)) || FAILED(v->GetMute(&mute)))return false;
+        const float base = baseline >= 0.f ? baseline : current;
         if(!captured){
-            original=current; muted=mute;
+            original=base; muted=mute;
             captured=true;
         }
         // Remember an intervening Windows mixer change as the new baseline.
@@ -25,7 +27,7 @@ struct MixerSession {
         if(mute_owned && mute!=last_mute){muted=mute;mute_owned=false;}
         bool changed=false;
         if(!same(current,target)){
-            if(!volume_owned)original=current;
+            if(!volume_owned)original=base;
             if(FAILED(v->SetMasterVolume(target,nullptr)))return false;
             written=target; volume_owned=true; changed=true;
         }

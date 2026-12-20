@@ -1,6 +1,7 @@
 // spotify.cpp  --  Spotify through Windows' media controls (SMTC) and the per-app volume mixer.
 #include "spotify.hpp"
 #include "mixer_session.hpp"
+#include "mixer_record.hpp"
 #include <map>
 #include <wrl/client.h>
 #include "apple_music.hpp"
@@ -112,6 +113,9 @@ std::vector<std::wstring> mixer_names(const std::wstring& aumid)
     return {L"chrome.exe"};
 }
 
+// What the mod turned down, kept on disk until it is turned back up (#126). Only the controlling thread uses it.
+MixerRecord g_mixer_record;
+
 // Only the controlling thread (in process or in the helper) owns mixer writes.
 // Hold a reference to exactly the session touched, not every future stream of
 // the same executable. Delayed release lets an outgoing player pause first.
@@ -127,17 +131,22 @@ struct MixerSessions {
         for(auto& [id,e]:sessions) if(!e.due)e.due=due;
     }
     void restore_due(ULONGLONG now){
+        bool any=false;
         for(auto it=sessions.begin();it!=sessions.end();){
             auto& e=it->second;
             if(e.due && now>=e.due){
                 e.level.restore(e.volume.Get());
                 it=sessions.erase(it);
+                any=true;
             }else ++it;
         }
+        if(any && sessions.empty())g_mixer_record.clear();
     }
     void restore_all(){
+        const bool had=!sessions.empty();
         for(auto& [id,e]:sessions)e.level.restore(e.volume.Get());
         sessions.clear();
+        if(had)g_mixer_record.clear();
     }
     ~MixerSessions(){restore_all();}
 };
@@ -190,7 +199,11 @@ int set_mixer_volume(MixerSessions& owner,const std::vector<std::wstring>& names
                                     CoTaskMemFree(id);
                                     entry.volume=vol;
                                     entry.due=0;
-                                    if(entry.level.apply(vol,v,unmute))++changed;
+                                    float now_level=0.f;
+                                    const float base=SUCCEEDED(vol->GetMasterVolume(&now_level))
+                                                         ? g_mixer_record.baseline(exe,now_level) : -1.f;
+                                    if(entry.level.apply(vol,v,unmute,base))++changed;
+                                    if(entry.level.volume_owned)g_mixer_record.note(exe,entry.level.original);
                                     float actual;
                                     quiet = check && SUCCEEDED(vol->GetMasterVolume(&actual)) && MixerSession::same(actual,v);
                                 }
@@ -356,6 +369,34 @@ void run_linux_bridge()
     c->closing = 1;
 }
 
+// The apps the mod turned down last time and couldn't turn back up (the game closed first): back to their level.
+// One that isn't open now is put back when the mod next finds it, through the record's baseline.
+void repair_left_turned_down()
+{
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&repair_left_turned_down), &self);
+    wchar_t path[MAX_PATH * 2] = {};
+    GetModuleFileNameW(self, path, MAX_PATH * 2);
+    std::wstring dir = path;
+    dir = dir.substr(0, dir.find_last_of(L'\\') + 1) + L"gta6-custom-radio";
+    if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    g_mixer_record.file = dir + L"\\mixer-restore.txt";
+    g_mixer_record.load();
+    if (g_mixer_record.volumes.empty()) return;
+    std::vector<std::wstring> names;
+    for (const auto& [exe, v] : g_mixer_record.volumes) names.push_back(exe);
+    // set_mixer_volume's own lease, given back at once: it writes the kept level and leaves it there.
+    for (const auto& [exe, v] : g_mixer_record.volumes)
+        L("media: %s was left turned down last time (the game closed before the mod could turn it back up); "
+          "turning it back up to %.0f%%", narrow(exe).c_str(), v * 100.0f);
+    {
+        MixerSessions once;
+        for (const auto& [exe, v] : g_mixer_record.volumes) set_mixer_volume(once, {exe}, v);
+        for (auto& [id, e] : once.sessions) e.level = {};   // not ours to turn back down
+    }
+}
+
 void run()
 {
     if (under_wine()) { run_linux_bridge(); return; }
@@ -369,6 +410,7 @@ void run()
     } catch (...) {
         L("spotify: Windows media controls unavailable in this process");
     }
+    repair_left_turned_down();
     if (!mgr && g_in_helper) {
         // Error 0x80070422 = a Windows service this needs is disabled: list the disabled services.
         if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE)) {
@@ -837,7 +879,11 @@ bool start_helper()
                        std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    // Out of the runner's job if it allows that: a runner that ends everything the game started when it closes
+    // would end the helper before it turns the player back up (#126). If it doesn't allow it, as before.
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB,
+                        nullptr, nullptr, &si, &pi) &&
+        !CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         L("spotify: could not start the helper (%lu)", GetLastError());
         unmap_shared();
         return false;
