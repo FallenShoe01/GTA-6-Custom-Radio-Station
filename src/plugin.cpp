@@ -3975,7 +3975,7 @@ void VISE_CALL on_tick(void*, double dt)
         if (in_vehicle) {
             // The second station plays Custom's music, so it counts as Custom here.
             const uint32_t h_game = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
-            const uint32_t h = station_as_custom(h_game);
+            uint32_t h = station_as_custom(h_game);   // (a blank just after Custom is still Custom, below)
             static uint32_t s_last_game_hash = 0;
             if (h != g_last_station_hash || h_game != s_last_game_hash) {
                 const ExtraStation* xs = extra_by_hash(h_game);
@@ -4682,7 +4682,7 @@ void VISE_CALL on_tick(void*, double dt)
     // Game sound: the music goes to the game, and plays whenever the game plays Custom near you.
     if (g_game_sound) {
         g_engine.set_game_feed(true);
-        ad_break_tick(inv, dt);   // #106: real adverts and news between your songs, on the native station
+        const bool in_break = ad_break_tick(inv, dt);   // #106: real adverts and news between your songs, on the native station
         // Custom: songs only, no DJ or ads (the copied station has its own). Repeated in case the game resets it.
         if (!in_break && (g_music_only_timer -= dt) <= 0.0) {
             g_music_only_timer = 5.0;
@@ -4847,7 +4847,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
     // A station of your own's music runs while the game plays it near you.
     {
-        const bool clock_ok = !g_user_paused && !g_game_paused && !s_call && (focused || !g_cfg.pause_unfocused);   // a call pauses them too
+        const bool clock_ok = !g_user_paused && !g_game_paused && !calls.connected && (focused || !g_cfg.pause_unfocused);   // a call pauses them too
         static bool s_run[fm::kMaxExtraStations] = {};
         for (size_t i = 0; i < g_extras.size(); ++i) {
             const auto& e = g_xeng[i];
