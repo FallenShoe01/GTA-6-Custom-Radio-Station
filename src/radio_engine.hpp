@@ -25,6 +25,9 @@ using LogFn = void (*)(const char* fmt, ...);
 // one engine at a time: the one feeding this buffer (0 = Custom's, the default). An engine with an app source takes
 // over when it starts playing. -1 = none yet.
 void engine_set_media_owner(int feed);
+// The station tuned in your car plays an app (its buffer; -1 = none): it keeps the apps while that lasts, even when
+// another station's engine starts playing one.
+void engine_pin_media_owner(int feed);
 
 struct Station {
     std::wstring name;   // shown in the log

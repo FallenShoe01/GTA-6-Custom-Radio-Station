@@ -159,7 +159,7 @@ void NativePane::open(const Actions& a){
 }
 void NativePane::cancel(){
     files.cancel(); links.cancel();
-    station_list=false;from_advanced=false;
+    station_list=false;from_advanced=false;source_list=false;
     page=Page::root;focus_id.clear();return_id.clear();
     ++edit_token;
     menu.spec=nullptr;
@@ -237,6 +237,11 @@ void NativePane::refresh(){
         if(t==sources_tab){
             add(t,"Library","files.open","Local Files","Browse your songs, open the music folder or remove a song from your library.",NativeRow::action,0,1,true);
             add(t,"Library","links.open","YouTube Links","Add or remove YouTube and YouTube Music links, or retry a failed link.\n\n"+youtube_access,NativeRow::action,0,1,true);
+            if(menu.act.sources)
+                add(t,"Library","sources.open","Your sources",
+                    "Turn each music source on or off: the music folder, each link, stream and playlist, and the apps.\n\n"
+                    "Off: it isn't one of Custom's sources. With Multiple stations, it doesn't get a station of its own "
+                    "(from the next time the game starts).",NativeRow::action,0,1,true);
         }
         if(t==advanced_tab){
             // Groups: several stations in one place on the radio wheel. Each opens its page (name, place, world radios).
@@ -565,6 +570,11 @@ void NativePane::load_stations(){
     station_info=menu.act.stations_info?menu.act.stations_info():std::map<std::string,std::string>{};
 }
 void NativePane::load_library(){
+    if(source_list){
+        source_items=menu.act.sources?menu.act.sources():std::vector<SourceRow>{};
+        status.clear();status_due=0;
+        return;
+    }
     auto& lib=lib_now();
     lib.cancel();
     if(station_list){
@@ -737,6 +747,18 @@ void NativePane::station_rows(){
         (kind==2 || kind==3?"\n\nOnly while it's on the radio wheel.":""));
     action("More","st.open","Open folder",about);
 }
+// Your sources: one switch per music source Custom has (Actions::sources).
+void NativePane::source_rows(){
+    const std::string title="Your sources";
+    action(title,"list","Return to Music sources",
+        "Each switch turns a music source on or off. Off: it isn't one of Custom's sources, and with Multiple stations it "
+        "doesn't get a station of its own (from the next time the game starts). Its link, playlist or files are kept.");
+    if(source_items.empty())action(title,"empty","No sources yet","Add songs, links, streams or a playlist first.",false);
+    for(size_t i=0;i<source_items.size() && i<size_t(library_window);++i){
+        const auto& s=source_items[i];
+        add(current_tab,title,"src."+std::to_string(i),s.label,s.help,NativeRow::toggle,s.on?1:0,1,true);
+    }
+}
 void NativePane::context_rows(){
     if(page==Page::value){draft_rows();return;}
     if(page==Page::exit_confirm){
@@ -745,6 +767,7 @@ void NativePane::context_rows(){
         return;
     }
     if(station_list){station_rows();return;}
+    if(source_list){source_rows();return;}
     auto& lib=youtube?links:files;
     const std::string title=youtube?"YouTube links":"Local files";
     if(page==Page::library){
@@ -785,6 +808,14 @@ void NativePane::library_event(const std::string& id,int value){
     auto& lib=lib_now();
     auto& a=menu.act;
     if(id=="list" || id=="no"){back();return;}
+    if(source_list){
+        if(id.starts_with("src.") && a.source_set){
+            const size_t i=std::stoul(id.substr(4));
+            if(i<source_items.size())menu.message=a.source_set(source_items[i].id,value!=0);
+            load_library();navigate(Page::library,id);
+        }
+        return;
+    }
     if(station_list){
         if(id=="stations.folder" && a.stations_folder)menu.message=a.stations_folder();
         if(id=="prev" || id=="next"){
@@ -1074,6 +1105,10 @@ bool NativePane::apply(unsigned ix,int value,uint32_t token){
     }
     else if(id=="groups.how"){
         if(menu.act.stations_folder)menu.message=menu.act.stations_folder();
+    }
+    else if(id=="sources.open"){
+        cancel();return_id=id;source_list=true;
+        load_library();navigate(Page::library,source_items.empty()?"list":"src.0");
     }
     else if(id=="files.open" || id=="links.open"){
         cancel();return_id=id;youtube=id=="links.open";

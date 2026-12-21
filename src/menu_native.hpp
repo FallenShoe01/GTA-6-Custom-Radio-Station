@@ -52,6 +52,9 @@ private:
     Page page=Page::root;
     bool youtube=false;
     bool station_list=false;   // the Stations page
+    bool source_list=false;    // the Your sources page (Music sources tab)
+    std::vector<SourceRow> source_items;
+    void source_rows();
     std::vector<int> station_kinds;                    // each line's StationRow::kind
     std::map<std::string,std::string> station_info;    // Actions::stations_info, read with the list
     void station_rows();

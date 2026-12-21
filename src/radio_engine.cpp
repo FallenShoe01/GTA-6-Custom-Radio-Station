@@ -820,13 +820,24 @@ void RadioEngine::stop()
     if (thread_.joinable()) thread_.join();
 }
 
-namespace { std::atomic<int> g_media_owner{0}; }
+namespace {
+std::atomic<int> g_media_owner{0};
+std::atomic<int> g_media_pin{-1};   // the station tuned in your car, while it plays an app (-1: none)
+}
 void engine_set_media_owner(int feed) { g_media_owner = feed; }
+void engine_pin_media_owner(int feed)
+{
+    g_media_pin = feed;
+    if (feed >= 0) g_media_owner = feed;
+}
 
 void RadioEngine::set_playing(bool p)
 {
     playing_ = p;
-    if (p && is_spotify(station_.load())) g_media_owner = feed_;   // this engine plays an app now: it steers the apps
+    // This engine plays an app now: it steers the apps. Not over the station tuned in your car, though: a station
+    // you just tuned away from plays on for a moment and took the apps back (Spotify then played on top of Custom's).
+    const int pin = g_media_pin.load();
+    if (p && is_spotify(station_.load()) && (pin < 0 || pin == feed_)) g_media_owner = feed_;
 }
 
 int RadioEngine::add_station(Station s)
@@ -1122,6 +1133,7 @@ void RadioEngine::worker()
         m.song = current_song;
     };
     int fail_streak = 0;
+    int no_songs_gen = -1;      // the switch to Local Music the "No songs yet" title was shown for
     int yt_fails = 0;   // YouTube songs in a row that gave no sound
 
     unsigned spot_song = 0;
@@ -1621,8 +1633,11 @@ void RadioEngine::worker()
                 ++fail_streak;
                 const bool no_songs = s.url.empty() && !s.youtube && s.media == 0 && files_.empty();
                 if (no_songs) {   // Local Music before any songs: waits for the music folder to get some
-                    if (fail_streak == 1) {
+                    if (fail_streak == 1)
                         log_("custom-radio: Local Music has no songs yet; songs put in the music folder play a few seconds later");
+                    // Each switch to it shows so, or the last source's song (an app's) stayed on the card and wheel.
+                    if (no_songs_gen != gen) {
+                        no_songs_gen = gen;
                         publish_title("No songs yet: put music in the music folder", "No songs yet", "");
                     }
                 } else if (fail_streak == 1 || fail_streak % 10 == 0)

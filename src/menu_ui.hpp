@@ -9,6 +9,12 @@ struct SettingEdit {
     const Field* field;
     std::string before, after;
 };
+// One line of the Your sources page (Music sources tab): a music source of Custom's, on or off. Off: not on Custom
+// (and, with Multiple stations, no station of its own from the next start).
+struct SourceRow {
+    std::string id, label, help;
+    bool on = true;
+};
 // One line of the Stations page. kind: 0 = a note, 1 = on the wheel, 2 = hidden, 3 = no room, 4 = in the group above it.
 struct StationRow {
     std::string details, name;
@@ -36,6 +42,9 @@ struct Actions {
     // Groups: the group folders in stations\ (folder, name), and making a new one by its name (returns the message).
     std::function<std::vector<std::pair<std::string, std::string>>()> groups;
     std::function<std::string(const std::string &)> group_new;
+    // Your sources: every music source, and turning one on or off (returns the message to show).
+    std::function<std::vector<SourceRow>()> sources;
+    std::function<std::string(const std::string &, bool)> source_set;
     std::function<std::string(const std::string &)> remove, link_status, retry;
     std::function<AudioPath()> audio;
     std::function<bool()> spotify_capture_failed, apple_capture_failed, xbox_prompts;

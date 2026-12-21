@@ -143,7 +143,8 @@ Formats the mod can't play, such as Opus, are converted to MP3 by the server, wh
 With game audio on, open the **Stations** tab in the Custom Radio settings, turn on **Multiple stations** (or set `separate_stations=1` in `radio.ini`) and restart the game. Custom then plays your `music` folder, and every other source gets a station of its own on the radio wheel:
 
 - **A folder in `stations`** is a station. Put songs and a square `logo.png` in it.
-- **Spotify, Apple Music, TIDAL, each YouTube link and each Plex or Subsonic playlist** you turned on become stations too. The mod makes a small folder for each one in `stations`, to keep its number, logo and settings.
+- **Spotify, Apple Music, TIDAL, the Media app, each YouTube link, each internet radio stream and each Plex or Subsonic playlist** you turned on become stations too. The mod makes a small folder for each one in `stations`, to keep its number, logo and settings.
+- **Only want some of them?** In **Music sources → Your sources**, switch off the ones you don't want as stations (the apps have their own switches in that tab). They come off Custom right away, and their stations go the next time the game starts.
 
 Turn it off again and everything goes back into Custom. The folders and their settings are kept, but songs that are only in `stations` don't play.
 

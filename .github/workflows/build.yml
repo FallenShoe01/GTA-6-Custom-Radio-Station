@@ -111,6 +111,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/mod/Release/gta6cr_menu_integration.exe --check-native
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/mod/Release/gta6cr_menu_integration.exe --check-stations
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/mod/Release/gta6cr_menu_integration.exe --check-blockers "$env:RUNNER_TEMP/blockers-$([guid]::NewGuid())"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/mod/Release/gta6cr_menu_integration.exe --check-focus

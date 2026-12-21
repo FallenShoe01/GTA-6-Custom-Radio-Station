@@ -148,6 +148,43 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     p.close();
     data=kept;
     std::cout<<"PASS stations page: wheel order, groups, restart line, station and world pages.\n";
+    // Your sources (Music sources tab): one switch per source; a switch calls source_set with the source's id.
+    {
+        std::vector<SourceRow> sources{{"local","Local Music","Your music folder.",true},{"yt:1","Mr Robot","A link.",true},
+                                       {"stream:2","Jazz FM","A stream.",false}};
+        std::string switched;
+        a.sources=[&]{return sources;};
+        a.source_set=[&](const std::string& id,bool on)->std::string{
+            switched=id+(on?" on":" off");
+            for(auto& s:sources)if(s.id==id)s.on=on;
+            return on?"On.":"Off.";
+        };
+        NativePane q;
+        q.open(a);q.tab(1);
+        auto qix=[&](const std::string& id){
+            const auto& r=q.items();
+            return unsigned(std::find_if(r.begin(),r.end(),[&](auto& x){return x.id==id;})-r.begin());
+        };
+        auto qhas=[&](const std::string& id){return qix(id)<q.items().size();};
+        auto qrow=[&](const std::string& id){return q.items().at(qix(id));};
+        auto qchange=[&](const std::string& id,int v=1){
+            const auto i=qix(id);
+            return i<q.items().size() && q.apply(i,v,q.items()[i].token) && fm::pause_row::publish(q);
+        };
+        REQUIRE(fm::pause_row::publish(q) && qhas("sources.open") && qrow("sources.open").section=="LIBRARY");
+        REQUIRE(qchange("sources.open") && qhas("src.0") && qhas("src.2") && !qhas("sources.open"));
+        REQUIRE(qrow("src.0").label=="Local Music" && qrow("src.0").kind==NativeRow::toggle && qrow("src.0").current==1);
+        REQUIRE(qrow("src.2").current==0 && qrow("src.1").section=="YOUR SOURCES" && (qrow("src.0").flags & NativeRow::focus));
+        REQUIRE(qchange("src.1",0) && switched=="yt:1 off" && qrow("src.1").current==0 && (qrow("src.1").flags & NativeRow::focus));
+        REQUIRE(qchange("src.2",1) && switched=="stream:2 on" && qrow("src.2").current==1);
+        REQUIRE(qchange("list") && qhas("sources.open") && !qhas("src.0") && (qrow("sources.open").flags & NativeRow::focus));
+        q.close();
+        a.sources={};a.source_set={};
+        q.open(a);q.tab(1);
+        REQUIRE(fm::pause_row::publish(q) && !qhas("sources.open"));
+        q.close();
+        std::cout<<"PASS your sources page: a switch per source, its id to source_set, back to the tab.\n";
+    }
     return 0;
 }
 // No game, graphics, real profile or filesystem activity. Use the same native

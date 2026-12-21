@@ -2014,6 +2014,12 @@ void classify_station(ExtraStation& s)
     if (kind == "spotify") s.src.media = 1;
     else if (kind == "apple" || kind == "applemusic") s.src.media = 2;
     else if (kind == "tidal") s.src.media = 3;
+    else if (kind == "mediaapp" || kind == "media") s.src.media = 4;   // any app or browser tab Windows lists (#113)
+    else if (kind.rfind("stream:", 0) == 0) {   // an internet radio stream (#112), played live by ffmpeg
+        std::string url = trim(s.source.substr(s.source.find(':') + 1));
+        if (fm::menu::stream_url(url).empty()) logf("stations: %s has a stream that isn't a link: %s; it plays its songs", s.name.c_str(), url.c_str());
+        else { s.src.url = url; s.src.live_ffmpeg = true; }
+    }
     else if (kind == "youtube") {
         if (s.link.empty()) logf("stations: %s says source = youtube but has no link = ...; it plays its songs", s.name.c_str());
         else { s.src.url = s.link; s.src.youtube = true; }
@@ -2022,7 +2028,9 @@ void classify_station(ExtraStation& s)
         while (!url.empty() && (url.front() == ' ' || url.front() == '\t')) url.erase(url.begin());
         while (!url.empty() && (url.back() == ' ' || url.back() == '\t')) url.pop_back();
         s.src.url = url;
-        s.src.youtube = has(kind, "youtube.com/") || has(kind, "youtu.be/");
+        // YouTube and SoundCloud links come through yt-dlp; any other link is an internet radio stream (#112).
+        s.src.youtube = !fm::menu::link_url(url).empty() || has(kind, "youtube.com/") || has(kind, "youtu.be/");
+        s.src.live_ffmpeg = !s.src.youtube;
     } else if (kind.rfind("plex:", 0) == 0 || kind.rfind("subsonic:", 0) == 0) {
         // A Plex / Subsonic source (as source_key writes it): its songs come from the server's list (take_server_lists).
         std::string url = s.source;
@@ -2047,6 +2055,8 @@ std::string source_key(const fm::Station& st)
     if (st.media == 1) return "spotify";
     if (st.media == 2) return "apple";
     if (st.media == 3) return "tidal";
+    if (st.media == 4) return "mediaapp";
+    if (st.live_ffmpeg) return "stream:" + st.url;   // an internet radio stream (streams.txt, #112)
     return st.url;
 }
 
@@ -2749,6 +2759,94 @@ void set_vehicle_radio_volume(const vise::game::NativeInvoker& inv, const vise::
 
 // ---- YouTube links: youtube.txt, also edited while the game runs ----------------------------------
 std::vector<std::string> g_yt_known;   // links on Custom (in youtube.txt)
+
+// ---- Your sources (Music sources tab): every source can be switched off ----
+// Off: not one of Custom's sources, and with Multiple stations no station of its own (from the next start). Kept in
+// sources-off.txt by the sources' own ids (opaque: no links, addresses or names). The apps keep their own switches.
+std::set<std::string> g_sources_off;
+std::set<int> g_moved_sources;   // Custom's sources that are stations of their own (Multiple stations), from the start
+void load_sources_off()
+{
+    g_sources_off.clear();
+    std::string t;
+    if (!fm::menu::read_file(g_dir + L"\\sources-off.txt", t)) return;
+    size_t at = 0;
+    while (at < t.size()) {
+        size_t end = t.find('\n', at);
+        if (end == std::string::npos) end = t.size();
+        const std::string id = trim(t.substr(at, end - at));
+        if (!id.empty() && id[0] != '#') g_sources_off.insert(id);
+        at = end + 1;
+    }
+}
+bool save_sources_off()
+{
+    std::string t = "# GTA6 Custom Radio: the sources you switched off (Custom Radio Settings > Music sources > Your sources)\n";
+    for (const auto& id : g_sources_off) t += id + "\n";
+    const std::wstring path = g_dir + L"\\sources-off.txt";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    const bool ok = WriteFile(h, t.data(), (DWORD)t.size(), &n, nullptr) && n == t.size();
+    CloseHandle(h);
+    return ok;
+}
+bool app_source(const std::string& id) { return id == "spotify" || id == "apple" || id == "tidal" || id == "media"; }
+// Takes a source off Custom (or puts it back), keeping at least one: with none left, Local Music comes back.
+void set_custom_source_off(int i, bool off)
+{
+    if (off && !g_engine.station_off(i) && g_engine.visible_count() == 1 && !g_has_local)
+        g_has_local = g_engine.add_station({L"Local Music", ""}) >= 0;
+    if (off && !g_engine.station_off(i) && g_engine.visible_count() == 1) return;   // the last one stays
+    g_engine.set_station_off(i, off);
+}
+// What the Your sources page lists: Custom's sources (not the apps, not links taken out of youtube.txt).
+std::vector<fm::menu::SourceRow> menu_sources()
+{
+    std::set<std::string> links;
+    for (const auto& k : g_yt_known) links.insert(source_key("yt:", k));
+    std::vector<fm::menu::SourceRow> out;
+    std::set<std::string> listed;
+    const int n = (int)g_engine.station_count();
+    for (int i = 0; i < n && i < (int)source_ids.size(); ++i) {
+        const std::string& id = source_ids[i];
+        if (id.empty() || app_source(id) || !listed.insert(id).second) continue;
+        if (id.starts_with("yt:") && !links.count(id)) continue;   // taken out of youtube.txt
+        fm::menu::SourceRow r;
+        r.id = id;
+        r.label = narrow(g_engine.station_name(i));
+        std::string what = id == "local" ? "Your music folder." : id.starts_with("yt:") ? "A YouTube, YouTube Music or SoundCloud link."
+                         : id.starts_with("stream:") ? "An internet radio stream (streams.txt)."
+                         : (!plex_scope.empty() && id.starts_with(plex_scope)) ? "A Plex playlist."
+                         : (!subsonic_scope.empty() && id.starts_with(subsonic_scope)) ? "A Subsonic playlist." : "A music source.";
+        if (r.label.empty()) r.label = id == "local" ? "Local Music" : "Source " + std::to_string(i + 1);
+        r.on = !g_sources_off.count(id);
+        r.help = what + "\n\nOff: it isn't one of Custom's sources" +
+                 std::string(g_started_separate ? ", and it doesn't get a station of its own (the next time the game starts)."
+                                                : ". With Multiple stations, it doesn't get a station of its own either.") +
+                 " Its music, link or playlist is kept.";
+        if (g_moved_sources.count(i)) r.help += "\n\nNow a station of its own: a change here applies the next time the game starts.";
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+std::string menu_source_set(const std::string& id, bool on)
+{
+    if (id.empty() || app_source(id)) return {};
+    if (on ? !g_sources_off.erase(id) : !g_sources_off.insert(id).second) return {};   // no change
+    if (!save_sources_off()) return "Could not save the change.";
+    bool moved = false, live = false;
+    for (int i = 0; i < (int)g_engine.station_count() && i < (int)source_ids.size(); ++i) {
+        if (source_ids[i] != id) continue;
+        if (g_moved_sources.count(i)) { moved = true; continue; }   // a station of its own: it stays off Custom
+        set_custom_source_off(i, !on);
+        live = true;
+    }
+    logf("custom-radio: source %s switched %s (Your sources)", id.c_str(), on ? "on" : "off");
+    if (moved) return on ? "On. Its station comes back the next time the game starts." : "Off. Its station goes the next time the game starts.";
+    if (!live) return on ? "On." : "Off.";
+    return on ? "On: one of Custom's sources again." : "Off: not one of Custom's sources now.";
+}
 struct YtAdded {
     std::string url, name;
     std::vector<fm::YtTrack> tracks;
@@ -3068,13 +3166,14 @@ static std::vector<fm::menu::StationRow> menu_stations()
         if (s.src.media == 1) { what = "Plays Spotify."; tag = "Spotify"; }
         else if (s.src.media == 2) { what = "Plays Apple Music."; tag = "Apple Music"; }
         else if (s.src.media == 3) { what = "Plays TIDAL."; tag = "TIDAL"; }
+        else if (s.src.media == 4) { what = "Plays the Media app: whatever app or browser tab Windows lists as playing."; tag = "Media app"; }
         else if (s.src.url.rfind("plex:", 0) == 0) { what = "Plays from Plex: " + s.src.url.substr(5); tag = "Plex"; }
         else if (s.src.url.rfind("subsonic:", 0) == 0) {
             what = "Plays from Subsonic: " + (s.src.url.rfind("subsonic:name:", 0) == 0 ? s.src.url.substr(14) : s.name);
             tag = "Subsonic";
         }
         else if (s.src.youtube) { what = "Plays a YouTube link:\n" + s.src.url; tag = "YouTube"; }
-        else if (!s.src.url.empty()) { what = "Plays a stream:\n" + s.src.url; tag = "stream"; }
+        else if (!s.src.url.empty()) { what = "Plays an internet radio stream:\n" + s.src.url; tag = "Internet radio"; }
         else if (g_xeng[i]) what = "Plays the songs in its folder.";
         else { what = "No songs in its folder yet: plays Custom's music. Add songs and restart the game."; tag = "no songs yet"; }
         const size_t cut = s.dir.find_last_of(L"\\/");
@@ -4864,6 +4963,20 @@ void VISE_CALL on_tick(void*, double dt)
             }
         }
     }
+    // The station tuned in your car keeps the streaming apps while it plays one of them (Media app, Spotify, ...):
+    // switching Custom's source to an app takes them over, and a station you just left can't take them back.
+    {
+        int pin = -1;
+        if (our_live()) {
+            fm::RadioEngine& e = cur_engine();
+            if (e.media_source(e.station_index())) pin = g_cur_x >= 0 ? g_cur_x + 1 : 0;
+        }
+        static int s_pin = -2;
+        if (pin != s_pin) {
+            s_pin = pin;
+            fm::engine_pin_media_owner(pin);
+        }
+    }
     // Publish the tick only once the new play/pause state is visible.
     g_engine.heartbeat();
 
@@ -5275,10 +5388,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     // Separate stations: the sources turned on for Custom that become stations of their own (apps, links, and each
     // Plex / Subsonic playlist named in plex.txt / subsonic.ini; the server's "*" playlists, added later, stay on Custom).
     const bool separate = g_cfg.wheel_mode && g_cfg.game_sound && g_cfg.separate_stations;
+    load_sources_off();
     std::vector<AutoSource> autos;
     if (separate)
         for (size_t k = 0; k < stations.size(); ++k) {
             const fm::Station& st = stations[k];
+            if (k < source_ids.size() && g_sources_off.count(source_ids[k])) continue;   // switched off: no station
             if (st.media || st.youtube || !st.url.empty()) autos.push_back({st, (int)k});
         }
     if (g_cfg.remember_position && !g_resume_song.empty() && start >= 0 && (size_t)start < source_ids.size() &&
@@ -5288,7 +5403,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
              (unsigned)g_resume_pos % 60);
     }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
-    bool x_media[4] = {};   // a station of your own uses this app (1 Spotify, 2 Apple Music, 3 TIDAL)
+    {   // Your sources: the ones switched off aren't Custom's
+        int off = 0;
+        for (int i = 0; i < (int)g_engine.station_count() && i < (int)source_ids.size(); ++i)
+            if (!source_ids[i].empty() && !app_source(source_ids[i]) && g_sources_off.count(source_ids[i])) {
+                set_custom_source_off(i, true);
+                off += g_engine.station_off(i) ? 1 : 0;
+            }
+        if (off) logf("custom-radio: %d source(s) switched off (Your sources)", off);
+    }
+    bool x_media[5] = {};   // a station of your own uses this app (1 Spotify, 2 Apple Music, 3 TIDAL, 4 Media app)
     if (!separate && g_cfg.wheel_mode && g_cfg.game_sound)
         logf("stations: separate_stations=0: Custom holds all your sources (as always); stations\\ folders are not on the wheel");
     g_started_separate = separate;
@@ -5383,6 +5507,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                     g_xwatch[i] = std::thread(watch_folder, s.dir, known, g_xeng[i].get());
             }
             const char* what = s.src.media == 1 ? "Spotify" : s.src.media == 2 ? "Apple Music" : s.src.media == 3 ? "TIDAL"
+                             : s.src.media == 4 ? "the Media app" : s.src.live_ffmpeg ? "an internet radio stream"
                              : s.src.url.rfind("plex:", 0) == 0 ? "a Plex playlist" : s.src.url.rfind("subsonic:", 0) == 0
                              ? "a Subsonic playlist" : s.src.youtube ? "a YouTube link" : !s.src.url.empty() ? "a stream link" : nullptr;
             if (what)
@@ -5398,9 +5523,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (g_has_local) {
             int off = 0;
             for (const auto& s : g_extras) {
-                if (s.custom_index > 0) { g_engine.set_station_off(s.custom_index, true); ++off; }
+                if (s.custom_index > 0) { g_engine.set_station_off(s.custom_index, true); g_moved_sources.insert(s.custom_index); ++off; }
                 for (const auto& m : s.members)
-                    if (m.custom_index > 0) { g_engine.set_station_off(m.custom_index, true); ++off; }
+                    if (m.custom_index > 0) { g_engine.set_station_off(m.custom_index, true); g_moved_sources.insert(m.custom_index); ++off; }
             }
             if (off) logf("stations: %d source(s) moved from Custom to stations of their own; Custom plays your music folder", off);
         } else if (!g_extras.empty()) {
@@ -5427,7 +5552,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         sc.apple_launch = g_cfg.apple_music_launch;
         sc.tidal_launch = g_cfg.tidal_launch;
         fm::spotify_set_available(spotify_on || x_media[1], g_cfg.apple_music || x_media[2], tidal_on || x_media[3]);
-        fm::spotify_set_media_app(g_cfg.media_app);
+        fm::spotify_set_media_app(g_cfg.media_app || x_media[4]);
         fm::spotify_start(&logf, sc);
         fm::spotcap_set_boost_db(g_cfg.spotify_boost);
         fm::spotcap_set_apple_boost_db(g_cfg.apple_music_boost);

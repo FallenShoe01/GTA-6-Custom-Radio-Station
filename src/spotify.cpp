@@ -14,6 +14,8 @@
 #include <mmdeviceapi.h>
 #include <psapi.h>
 #include <shellapi.h>
+#include <propsys.h>
+#include <tlhelp32.h>
 #include <winreg.h>
 
 #include <winrt/Windows.Foundation.h>
@@ -119,9 +121,66 @@ std::vector<std::wstring> mixer_names(const std::wstring& aumid)
     return {L"chrome.exe"};
 }
 
+// The program (lower-case "name.exe") of a process id; empty if it can't be read.
+std::wstring exe_of_pid(DWORD pid)
+{
+    std::wstring name;
+    if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH];
+        DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(h, 0, path, &n)) {
+            name.assign(path, n);
+            const size_t slash = name.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) name = name.substr(slash + 1);
+        }
+        CloseHandle(h);
+    }
+    return lower(name);
+}
+
+// A player Windows lists only by an id (no program name), such as Helium's "Helium.TRIUVDAG...": the program of the
+// window that carries that id (browsers built on Chromium mark their windows so), else a running "<first part>.exe".
+std::wstring exe_from_windows(const std::wstring& aumid)
+{
+    struct Find { const std::wstring* id; DWORD pid = 0; } f{&aumid};
+    // PKEY_AppUserModel_ID ({9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5), here so no extra library is needed.
+    static const PROPERTYKEY kAumid = {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};
+    EnumWindows([](HWND w, LPARAM p) -> BOOL {
+        auto& f = *reinterpret_cast<Find*>(p);
+        if (!IsWindowVisible(w)) return TRUE;
+        IPropertyStore* store = nullptr;
+        if (FAILED(SHGetPropertyStoreForWindow(w, IID_PPV_ARGS(&store))) || !store) return TRUE;
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        bool match = false;
+        if (SUCCEEDED(store->GetValue(kAumid, &v)) && v.vt == VT_LPWSTR && v.pwszVal)
+            match = _wcsicmp(v.pwszVal, f.id->c_str()) == 0;
+        PropVariantClear(&v);
+        store->Release();
+        if (match) { GetWindowThreadProcessId(w, &f.pid); return FALSE; }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&f));
+    if (f.pid) {
+        const std::wstring exe = exe_of_pid(f.pid);
+        if (!exe.empty()) return exe;
+    }
+    // "<Name>.<anything>" with a running "<name>.exe".
+    const size_t dot = aumid.find(L'.');
+    if (dot == 0 || dot == std::wstring::npos) return {};
+    const std::wstring want = lower(aumid.substr(0, dot)) + L".exe";
+    std::wstring found;
+    if (HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe{sizeof pe};
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+            if (!_wcsicmp(pe.szExeFile, want.c_str())) { found = want; break; }
+        CloseHandle(snap);
+    }
+    return found;
+}
+
 // Any media app (#113): the program whose sound is recorded and turned down, from what Windows calls the player:
-// a browser, or a desktop program whose name is "<something>.exe". Empty when it can't be told (a Store app):
-// that one plays directly, not through the game.
+// a browser, a desktop program whose name is "<something>.exe", or the program of the window that carries the
+// player's id. Empty when it can't be told (a Store app): that one plays directly, not through the game.
 std::wstring other_exe(const std::wstring& aumid)
 {
     if (is_browser(aumid)) return mixer_names(aumid).front();
@@ -129,7 +188,16 @@ std::wstring other_exe(const std::wstring& aumid)
     const size_t slash = a.find_last_of(L"\\/");
     if (slash != std::wstring::npos) a = a.substr(slash + 1);
     if (a.size() > 4 && a.compare(a.size() - 4, 4, L".exe") == 0 && a.find(L'!') == std::wstring::npos) return a;
-    return {};
+    if (aumid.find(L'!') != std::wstring::npos) return {};   // a Store app's id ("Package!App"): its own sandbox
+    // Looked up at most every 5 s per player (this is asked on every poll).
+    static std::wstring s_id, s_exe;
+    static ULONGLONG s_at = 0;
+    if (aumid != s_id || GetTickCount64() - s_at > 5000) {
+        s_id = aumid;
+        s_exe = exe_from_windows(aumid);
+        s_at = GetTickCount64();
+    }
+    return s_exe;
 }
 
 // What the mod turned down, kept on disk until it is turned back up (#126). Only the controlling thread uses it.
