@@ -210,7 +210,7 @@ struct Config {
     float radio_volume = 0.8f;                        // level right next to a radio object
     bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
     bool game_sound = true;                           // Custom is a native station of the game (real_station.cpp)
-    bool separate_stations = false;                   // PROTOTYPE (multi-native): every source and stations\ folder its own station
+    bool separate_stations = false;                   // Every source and stations\ folder its own station
     int station_limit = fm::kMaxExtraStations;        // at most this many stations of your own on the wheel (lower only)
     float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
@@ -1681,7 +1681,7 @@ static uint64_t seek_sample(const WheelSession& session,bool car,bool menu_open,
 }
 WheelSeek wheel_seek;
 fm::RadioEngine g_engine;
-// PROTOTYPE (multi-native, chunk A): the stations of your own, one per folder in stations\ (station i + 1 on the wheel,
+// The stations of your own, one per folder in stations\ (station i + 1 on the wheel,
 // right after Custom). Each with songs has its own engine, playing into its own buffer whenever the game plays that
 // station near you; one with none plays Custom's music (and counts as Custom here).
 struct ExtraStation {
@@ -3628,7 +3628,7 @@ void VISE_CALL on_tick(void*, double dt)
                 const bool ok = inv.call<bool>(N::HUD::DOES_TEXT_LABEL_EXIST, fm::kCustomLabel);
                 logf("custom-radio: Custom text label check: %s", ok ? "exists" : "MISSING, hook turned off");
                 if (ok) fm::wheel_set_label(fm::kCustomLabel);
-                if (ok) fm::wheel_extra_own_labels(true);   // PROTOTYPE (multi-native): each station's own name
+                if (ok) fm::wheel_extra_own_labels(true);   // Each station's own name
                 else fm::text_hook_disable();
             }
             g_text_state = 2;
@@ -3753,7 +3753,7 @@ void VISE_CALL on_tick(void*, double dt)
     bool selected = false;
     if (g_cfg.wheel_mode) {
         if (in_vehicle) {
-            // PROTOTYPE (multi-native): the second station plays Custom's music, so it counts as Custom here.
+            // The second station plays Custom's music, so it counts as Custom here.
             const uint32_t h_game = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
             const uint32_t h = station_as_custom(h_game);
             static uint32_t s_last_game_hash = 0;
@@ -4341,7 +4341,7 @@ void VISE_CALL on_tick(void*, double dt)
         if ((g_music_only_timer -= dt) <= 0.0) {
             g_music_only_timer = 5.0;
             inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, fm::kCustomHash, true);
-            for (const auto& s : g_extras) inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, s.hash, true);   // PROTOTYPE
+            for (const auto& s : g_extras) inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, s.hash, true);
             static bool s_logged = false;
             if (!s_logged) { s_logged = true; logf("game-sound: Custom set to songs only (no ads or talk segments)"); }
         }
@@ -4410,7 +4410,7 @@ void VISE_CALL on_tick(void*, double dt)
              selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, g_game_paused ? 1 : 0);
         g_engine.set_playing(active);
     }
-    // PROTOTYPE (multi-native): a station of your own's music runs while the game plays it near you.
+    // A station of your own's music runs while the game plays it near you.
     {
         const bool clock_ok = !g_user_paused && !g_game_paused && !s_call && (focused || !g_cfg.pause_unfocused);   // a call pauses them too
         static bool s_run[fm::kMaxExtraStations] = {};
@@ -4829,7 +4829,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         logf("stations: separate_stations=0: Custom holds all your sources (as always); stations\\ folders are not on the wheel");
     g_started_separate = separate;
     fm::real_station_set_many(separate);
-    if (separate) {   // PROTOTYPE (multi-native, chunks A and C): the stations of your own
+    if (separate) {   // The stations of your own
         find_extra_stations(dir, autos);
         std::vector<uint32_t> hashes;
         std::vector<std::pair<uint32_t, std::string>> names;
@@ -5008,7 +5008,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             // VISE 0.4+ shows pictures on the wheel itself. Only without that does the plugin change the logo in the
             // game's DirectStorage reads, which every texture and shader goes through (issue #101).
             if (!fm::logo_pictures_start(&logf, g_logo_file, off)) start_logo_hook();
-            // PROTOTYPE (multi-native): the stations of your own get their logos only through the plugin's hook (VISE's
+            // The stations of your own get their logos only through the plugin's hook (VISE's
             // pictures can only replace a picture the game has, and their wheel slots are new), so it runs with them.
             if (!g_extras.empty() && !g_logo_hook) {
                 logf("logo: your stations' logos come from the plugin's own hook");

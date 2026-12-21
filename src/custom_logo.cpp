@@ -297,7 +297,7 @@ int logo_request(const DsRequest& r)
 }
 
 
-// ---- EXPERIMENT (branch logo-research): a logo texture of our own ------------------------------------
+// ---- Logo textures of our own ------------------------------------------------------------------------
 // The game reads ttdb_ui.ttpf's texture index (chunk 0, stored as is) through DirectStorage: a 16-byte header with the
 // texture count N, N 16-byte descriptors, N 8-byte codes; it sorts the codes itself. Texture data is found through the
 // pack's chunk table (pack object +0x20, count +0x28, logical size +8), loaded with plain file reads when the pack opens
@@ -315,7 +315,7 @@ constexpr uint64_t kUiEndPage = 0x52E74;        // the end marker's page (4 KiB 
 constexpr uint32_t kUiTextures = 10013;
 constexpr uint64_t kIndexRaw = 0x17500;         // the index in the file
 constexpr uint64_t kTemplateCode = 0x4565E7460CD71E92ull;   // Thrillbilly's logo: the descriptor new logos copy
-constexpr int kExtra = 1 + kMaxExtraStations;   // PROTOTYPE (multi-native): Custom's, then one per station of your own
+constexpr int kExtra = 1 + kMaxExtraStations;   // Custom's, then one per station of your own
 constexpr uint64_t kFakeRaw = 0x40000000;       // where the new logos "lie" in the file (past its end), 64 KiB apart
 constexpr uint64_t kLogoPages = kTexBytes / 4096;
 
@@ -329,7 +329,7 @@ std::atomic<bool> g_tried{false};               // only the first ui pack the ga
 std::atomic<bool> g_extra_active{false};        // Custom's wheel record uses the new texture
 std::atomic<int> g_index_served{0}, g_extra_served{0};
 uint8_t g_blank[kTexBytes] = {};                // until the picture is ready
-// PROTOTYPE (multi-native): each station's own logo file ([i] for station i; empty = Custom's picture), and its picture.
+// Each station's own logo file ([i] for station i; empty = Custom's picture), and its picture.
 std::vector<std::wstring> g_station_logo_path;
 std::vector<uint8_t> g_station_pic[kExtra];
 
@@ -494,7 +494,7 @@ bool install_pack_hook()
         g_log("logo-extra: cannot hook the pack opener; off");
         return false;
     }
-    g_log("logo-extra: EXPERIMENT: adding %d logo texture(s) of our own to the game's ui pack", kExtra);
+    g_log("logo-extra: adding %d logo texture(s) of our own to the game's ui pack", kExtra);
     return true;
 }
 
@@ -661,7 +661,7 @@ void worker(std::wstring path)
         g_log("logo: %s; Custom shows the Thrillbilly logo instead", error.c_str());
         return;
     }
-    // PROTOTYPE (multi-native): each station's own logo file (before the game reads the logos, a few seconds in).
+    // Each station's own logo file (before the game reads the logos, a few seconds in).
     for (size_t i = 1; i < g_station_logo_path.size() && i < size_t(kExtra); ++i) {
         if (g_station_logo_path[i].empty()) continue;
         std::string e2;
@@ -674,7 +674,7 @@ void worker(std::wstring path)
         error = install_hooks();
         if (error.empty()) {
             g_log("logo: your picture is ready (%zu bytes); the game will get it when it loads the logo", g_picture.size());
-            // EXPERIMENT: once the game's ui pool has the new texture, Custom's wheel record uses it.
+            // Once the game's ui pool has the new texture, Custom's wheel record uses it.
             for (int t = 0; !g_stop.load() && t < 1200; ++t) {   // 5 minutes
                 if (g_main_ui.load() && g_index_served.load() >= 3 && check_pool()) {
                     g_extra_active = true;
@@ -710,7 +710,7 @@ bool custom_logo_start(LogFn log, const std::wstring& image_path)
     if (g_thread.joinable()) return false;
     g_log = log;
     g_stop = false;
-    install_pack_hook();   // EXPERIMENT: must be in before the game opens its ui pack (a few seconds after start)
+    install_pack_hook();   // Must be in before the game opens its ui pack (a few seconds after start)
     g_thread = std::thread(worker, image_path);
     return true;
 }

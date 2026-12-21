@@ -591,7 +591,7 @@ std::unique_ptr<Source> open_stream(std::string url, LogFn log, const std::atomi
 class Output {
 public:
     static constexpr int kBuffers = 6;
-    int feed = 0;   // the native station buffer flush() empties (PROTOTYPE multi-native)
+    int feed = 0;   // the native station buffer flush() empties
 
     ~Output() { close(); }
 
@@ -1015,7 +1015,7 @@ void RadioEngine::worker()
     int src_station = -1;
     unsigned cur_rate_ = 0;
 
-    // Each station's engine its own order (PROTOTYPE multi-native: they may start at the same moment with the same songs).
+    // Each station's engine its own order (they may start at the same moment with the same songs).
     std::mt19937 rng((unsigned)GetTickCount64() ^ (unsigned)(feed_ + 1) * 2654435761u ^ std::random_device{}());
     std::vector<size_t> order;
     size_t order_pos = 0;
@@ -1127,7 +1127,7 @@ void RadioEngine::worker()
         // One slow frame (the game loading a part of the map) is not the game stopping: switching the feed off and on
         // for it made every stream take its place again, heard as the song jumping back and forth.
         const bool play = requested && playing_ && GetTickCount64() - hb_ms_.load() <= kAppHitchMs;
-        // The streaming apps are shared: one engine steers them (PROTOTYPE multi-native, see engine_set_media_owner).
+        // The streaming apps are shared: one engine steers them (see engine_set_media_owner).
         const bool media_owner = g_media_owner.load() == feed_;
         if (spot && !media_owner) { Sleep(50); continue; }   // another station's engine has the apps now
         if (media_owner) {

@@ -63,7 +63,7 @@ int share_for(bool place)
     return s < 0 ? g_share.load() : s;
 }
 
-// PROTOTYPE (multi-native): the stations of your own (1..g_nown; 0 = Custom, which follows the general setting). Each
+// The stations of your own (1..g_nown; 0 = Custom, which follows the general setting). Each
 // has a mode (-1 = the general one) and a share (-1 = none of its own). world_share is the total for Custom and every
 // station of yours without a share of its own, split evenly among them; a station's own share is its alone.
 std::atomic<int> g_nown{0};

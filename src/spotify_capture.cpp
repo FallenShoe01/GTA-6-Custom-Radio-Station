@@ -37,7 +37,7 @@ std::atomic<int> g_target{1};
 std::atomic<bool> g_ok[4]{{false}, {false}, {false}, {false}};
 std::atomic<bool> g_failed[4]{{false}, {false}, {false}, {false}};
 std::atomic<float> g_gain{1.0f};
-std::atomic<int> g_cap_feed{0};   // PROTOTYPE (multi-native): the station buffer the recording goes into
+std::atomic<int> g_cap_feed{0};   // The station buffer the recording goes into
 std::atomic<float> g_boost{1.0f};         // Spotify extra loudness on top of automatic level (1 = none)
 std::atomic<float> g_apple_boost{1.0f};   // Apple Music extra loudness on top of automatic level (1 = none)
 std::thread g_thread;

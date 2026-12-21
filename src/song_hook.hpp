@@ -26,7 +26,7 @@ int song_hook_last_radio_station();
 void song_hook_set_player_vehicle(uint64_t lo, uint64_t hi);
 // Radios in the world (portable speakers) playing Custom: they get Custom's song lines too.
 void song_hook_set_radios(const std::vector<std::pair<uint64_t, uint64_t>>& radios);
-// PROTOTYPE (multi-native): the stations of your own ({hash, whose lines: its own 1..kMaxExtraStations, or 0 = Custom's}).
+// The stations of your own ({hash, whose lines: its own 1..kMaxExtraStations, or 0 = Custom's}).
 void song_hook_set_own_stations(const std::vector<std::pair<uint32_t, int>>& stations);
 // Diagnostics for the tick: logs (once per change) which vehicles the wheel asked about.
 void song_hook_report(LogFn log);

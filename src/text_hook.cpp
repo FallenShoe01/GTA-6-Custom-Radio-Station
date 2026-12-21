@@ -44,7 +44,7 @@ bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
 int g_active = 0;                         // which name buffer the fake object points at
 
-// PROTOTYPE (multi-native): the names of the stations of your own (up to 89, as many as the wheel takes): text objects at
+// The names of the stations of your own (up to 89, as many as the wheel takes): text objects at
 // +0x4000 + 0x10 * i (kNameObjBase; up to +0x4590 for 89), their two text buffers after the song lines' (0x800 each, +0x400 for the second);
 // label i is the station's hash.
 constexpr int kMaxNames = 89;
@@ -68,7 +68,7 @@ struct SongText {
     int active;
     std::atomic<uint32_t> label;
 };
-// [station][title, artist]: station 0 = Custom (as before); PROTOTYPE (multi-native) stations 1..89 of your own: objects
+// [station][title, artist]: station 0 = Custom (as before); stations 1..89 of your own: objects
 // at +0x3400 + 0x10 * (2 * station + line), buffers at +0x8000 + 0x800 * (2 * station + line) (two of 0x400), below the
 // name buffers (kSongStations is set above, with the names).
 constexpr size_t kSongObjBase = 0x3400;

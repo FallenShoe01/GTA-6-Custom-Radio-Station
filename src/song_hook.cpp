@@ -72,7 +72,7 @@ uint32_t station_of(const uint64_t* entity)
     return h;
 }
 
-// PROTOTYPE (multi-native): the stations of your own: their hashes and whose song lines each shows (its own, or
+// The stations of your own: their hashes and whose song lines each shows (its own, or
 // Custom's for one that plays Custom's music).
 constexpr int kOwnStations = kMaxExtraStations;   // every station of yours (was 16: stations past 16 had no song lines)
 std::atomic<uint32_t> g_own_hash[kOwnStations] = {};

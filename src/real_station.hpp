@@ -1,6 +1,6 @@
 #pragma once
 
-// EXPERIMENTAL: Custom as a native station of the game, with its own track, song and decoder. See real_station.cpp.
+// Custom as a native station of the game, with its own track, song and decoder. See real_station.cpp.
 
 #include "radio_engine.hpp"
 
@@ -12,10 +12,10 @@ bool real_station_install(LogFn log);
 bool real_station_gave_up();
 // Once per game frame, from the plugin tick (game thread): keeps Custom's track table on its station.
 void real_station_tick();
-// PROTOTYPE (multi-native, step 2): native station `station` plays music buffer `feed` (game_audio). The second station
+// Native station `station` plays music buffer `feed` (game_audio). The second station
 // plays Custom's buffer until the plugin gives it its own music.
 void real_station_set_feed(int station, int feed);
-// PROTOTYPE (multi-native): Separate stations is on (many stations of yours on the wheel): the loop watch then counts
+// Separate stations is on (many stations of yours on the wheel): the loop watch then counts
 // only the station your car is tuned to (set_tuned: 0 = Custom, 1.. = yours, -1 = none) and needs 20 starts in 3 s.
 void real_station_set_many(bool many);
 void real_station_set_tuned(int station);

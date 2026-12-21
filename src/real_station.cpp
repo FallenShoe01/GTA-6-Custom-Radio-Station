@@ -1,6 +1,6 @@
 // real_station.cpp  --  Custom as a native station of the game (see real_station.hpp).
 //
-// EXPERIMENTAL. Found in game_scarlett_master.exe (1.0.2.1). Custom's station (the wheel's clone, wheel_inject.cpp)
+// Found in game_scarlett_master.exe (1.0.2.1). Custom's station (the wheel's clone, wheel_inject.cpp)
 // gets records of its own, answered by the plugin through the game's record lookups, and nothing of another station:
 //
 //   track table (station +0x3B8) -> show (category 2BE42A81) -> track list -> track -> sound -> wave part (song FF7E)
@@ -18,7 +18,7 @@
 // values 0x28 and their entry arrays, bag nodes 0x18 and bag values 0x68. So everything the game may free is made with
 // the game's allocator (4F97130), on a game thread, in exactly those sizes. The records are metadata: never freed.
 //
-// PROTOTYPE (branch multi-native): Custom and up to 8 stations of your own (wheel_native_station(1..8)). Each has its own
+// Custom and the stations of your own (wheel_native_station(1..kMaxExtraStations)). Each has its own
 // ids, refs, records, song number, track table and shuffle bag, and plays its own music buffer (game_audio).
 //
 // Safety: every hooked or called function is checked byte for byte first (another game version: off, Custom works as
@@ -549,9 +549,9 @@ struct Voice {
     std::atomic<DWORD> last_pump{0};
     std::atomic<uint32_t> total{0};      // the song's length (samples, both channels): the voice would end there
     std::atomic<bool> filling{true};     // waiting for a cushion of music before it plays (start, skip, ran low)
-    std::atomic<int> feed{0};            // the music buffer it plays (game_audio: its station's, PROTOTYPE multi-native)
+    std::atomic<int> feed{0};            // the music buffer it plays (game_audio: its station's)
 };
-// PROTOTYPE (multi-native, step 2): the buffer each station plays (the second station plays Custom's until it has music).
+// The buffer each station plays (the second station plays Custom's until it has music).
 std::atomic<int> g_station_feed[kStations] = {};
 Voice g_voices[32];
 std::atomic<uint32_t> g_voice_n{0};
@@ -819,8 +819,7 @@ bool real_station_install(LogFn L)
     std::thread(reader_thread).detach();
     g_gave_up = false;
     g_enabled = true;
-    L("native radio: EXPERIMENTAL: on (Custom is a station of its own: own track, song and decoder); PROTOTYPE: %d native "
-      "stations", kStations);
+    L("native radio: on (Custom is a station of its own: own track, song and decoder); %d native stations", kStations);
     return true;
 }
 

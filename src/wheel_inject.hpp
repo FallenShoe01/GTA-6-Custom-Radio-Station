@@ -7,7 +7,7 @@
 namespace fm {
 
 inline constexpr uint32_t kCustomHash = 0xF60CF1EAu;   // joaat("VIP_RADIO_CUSTOM"), same as PS5
-// PROTOTYPE (multi-native): stations of your own, one per folder in stations\, on the wheel right after Custom.
+// Stations of your own, one per folder in stations\, on the wheel right after Custom.
 // Station i (1..n) has the hash joaat("VIP_RADIO_CUSTOM<id>") of its permanent id (station.ini).
 // Room inside the plugin (logos, buffers, ids, text): as many as the wheel's raised window takes (112 entries, minus the
 // game's 22 stations and Custom).
@@ -32,7 +32,7 @@ bool wheel_custom_on_wheel();
 bool wheel_station_on_wheel(uintptr_t station);
 // 0 = default donor logo, N = use the logo of wheel station N (1-based). Applies on next inject.
 void wheel_set_icon_slot(int slot);
-// EXPERIMENT (logo-research): Custom's wheel record uses this texture code (0 = as wheel_set_icon_slot says).
+// Custom's wheel record uses this texture code (0 = as wheel_set_icon_slot says).
 void wheel_set_custom_logo_code(uint64_t code);
 // Empty the clone's copied track lists so the game plays nothing on Custom (default on).
 void wheel_set_silence(bool on);
@@ -43,21 +43,21 @@ void wheel_set_carrier(uint32_t station_hash);
 void wheel_set_world_genre(const char* name);
 // Puts Custom's genre back if the game changed it (cheap; the plugin calls it every 2 seconds).
 void wheel_keep_genre(LogFn log);
-// PROTOTYPE (multi-native): station i (1..) of yours carries this genre (its world_genre; "" = the general one).
+// Station i (1..) of yours carries this genre (its world_genre; "" = the general one).
 void wheel_set_extra_genre(int i, const char* name);
 // Text label for Custom's name on the wheel.
 void wheel_set_label(uint32_t label);
 bool wheel_custom_is_current();
 uintptr_t wheel_clone();
-// PROTOTYPE: the native stations: 0 = Custom (wheel_clone), 1..n = the stations of your own; 0 if not built.
+// The native stations: 0 = Custom (wheel_clone), 1..n = the stations of your own; 0 if not built.
 uintptr_t wheel_native_station(int i);
-// PROTOTYPE: the stations of your own (n of them, their hashes), added after Custom. Set before wheel_inject.
+// The stations of your own (n of them, their hashes), added after Custom. Set before wheel_inject.
 void wheel_set_extra_stations(int n, const uint32_t* hashes);
-// PROTOTYPE: station i's logo (1..n; a texture code, 0 = Custom's logo). Set before it is added.
+// Station i's logo (1..n; a texture code, 0 = Custom's logo). Set before it is added.
 void wheel_set_extra_logo(int i, uint64_t code);
-// PROTOTYPE: the stations of your own use their own text labels (= their hashes; text_hook has their names).
+// The stations of your own use their own text labels (= their hashes; text_hook has their names).
 void wheel_extra_own_labels(bool on);
-// PROTOTYPE: station i's RadioStationSettings copy (1..n), or null.
+// Station i's RadioStationSettings copy (1..n), or null.
 void* wheel_extra_settings(int i);
 // Custom's RadioStationSettings copy (what the game resolves the Custom hash to), or null.
 void* wheel_custom_settings();

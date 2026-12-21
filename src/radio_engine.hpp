@@ -21,7 +21,7 @@ namespace fm {
 
 using LogFn = void (*)(const char* fmt, ...);
 
-// PROTOTYPE (multi-native, chunk C): the streaming apps (Spotify, Apple Music, TIDAL) and their recording are steered by
+// The streaming apps (Spotify, Apple Music, TIDAL) and their recording are steered by
 // one engine at a time: the one feeding this buffer (0 = Custom's, the default). An engine with an app source takes
 // over when it starts playing. -1 = none yet.
 void engine_set_media_owner(int feed);
@@ -31,7 +31,7 @@ struct Station {
     std::string  url;    // empty = local music station
     bool youtube = false;   // url is a YouTube / YouTube Music link (songs come from set_tracks)
     int  media = 0;         // 1 = Spotify, 2 = Apple Music, 3 = TIDAL: an app / web player steered through Windows' media controls
-    // PROTOTYPE (multi-native, groups): a local source with songs of its own (a station folder in a group); null = the
+    // A local source with songs of its own (a station folder in a group); null = the
     // engine's local files (start's local_files, set_files).
     std::shared_ptr<const std::vector<std::wstring>> files;
 };
@@ -78,7 +78,7 @@ public:
     void set_gain(float g) { gain_ = g; }
     // true: the music goes to the game's sound engine (game_audio.cpp) and this engine's own output is silent.
     void set_game_feed(bool on) { game_feed_ = on; }
-    // PROTOTYPE (multi-native, step 2): which native station's buffer this engine feeds (0 = Custom's). Before start.
+    // Which native station's buffer this engine feeds (0 = Custom's). Before start.
     void set_feed(int f) { feed_ = f; }   // extra 0..1 factor (e.g. distance to the car), smoothed
     // Where the sound comes from, for playback heard from outside (see spatial_dsp.hpp); smoothed.
     void set_spatial(const SpatialParams& p) { std::lock_guard<std::mutex> lk(spatial_mx_); spatial_ = p; }

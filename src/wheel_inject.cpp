@@ -52,7 +52,7 @@ uint64_t g_custom_logo_code = 0;
 uint32_t g_label = 0xFD094486u;   // text label for Custom's name (set by the plugin)
 uint8_t* g_tab = nullptr;
 bool g_silence = true;
-// PROTOTYPE (multi-native): the stations of your own, more copies of the template, on the wheel after Custom ([1..n]).
+// The stations of your own, more copies of the template, on the wheel after Custom ([1..n]).
 uint8_t* g_xst[kMaxExtraStations + 1] = {};
 bool g_xbuilt[kMaxExtraStations + 1] = {};
 uint32_t g_xhash[kMaxExtraStations + 1] = {};
@@ -265,7 +265,7 @@ void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo, uint32
     };
     uint64_t logo = own_logo ? own_logo : g_custom_logo_code ? g_custom_logo_code : find_logo(want);
     if (own_logo || g_custom_logo_code)
-        L("wheel: %08X's logo is the new texture %016llX (logo-extra experiment)", hash, (unsigned long long)logo);
+        L("wheel: %08X's logo is the new texture %016llX", hash, (unsigned long long)logo);
     if (!logo && want != ICON_DONOR) {
         L("wheel: no logo for station %08X (station_icon=%d), using the default", want, g_icon_slot);
         logo = find_logo(ICON_DONOR);
@@ -405,7 +405,7 @@ bool station_on_wheel(uintptr_t st)
     return false;
 }
 
-// PROTOTYPE: station i of your own, built once and put at the end of the wheel (after Custom and the ones before it; the
+// Station i of your own, built once and put at the end of the wheel (after Custom and the ones before it; the
 // off-wheel stations move up by one, their order kept), with a ui record of its own. False if it could not be added.
 bool inject_extra(LogFn L, int i)
 {
@@ -442,7 +442,7 @@ bool inject_extra(LogFn L, int i)
     const uint8_t one = 1;
     ok = ok && wr(g_obj + O_CHANGE, &one, 1);
     if (!ok) { L("wheel: list write failed (station %d)", i); return false; }
-    L("wheel: PROTOTYPE: station %d (%08X) added to the wheel at slot %u (wheel now %u, total %u)", i, g_xhash[i], wheel, w1, c1);
+    L("wheel: station %d (%08X) added to the wheel at slot %u (wheel now %u, total %u)", i, g_xhash[i], wheel, w1, c1);
     ui_record(L, w1, g_xhash[i], g_xlogo[i], g_xown_labels ? g_xhash[i] : g_label);
     return true;
 }

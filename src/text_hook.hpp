@@ -22,7 +22,7 @@ bool radio_menu_dictionary(bool enable);
 // Builds Custom's text object once a template has been seen. Returns true when Custom has a name.
 bool text_hook_build(LogFn log, const std::string& name);
 bool text_hook_ready();
-// PROTOTYPE (multi-native): the names of the stations of your own ({label, name}; up to 8). Before text_hook_build.
+// The names of the stations of your own ({label, name}; up to kMaxExtraStations). Before text_hook_build.
 void text_hook_set_station_names(std::vector<std::pair<uint32_t, std::string>> names);
 // A station of your own renamed while the game runs (label = its hash): the wheel shows it from its next opening.
 bool text_hook_rename_station(uint32_t label, const std::string& name);
@@ -31,7 +31,7 @@ bool text_hook_rename_station(uint32_t label, const std::string& name);
 bool text_hook_set(const std::string& text);
 // The radio wheel's song lines for Custom: sets the text of Custom's song title / artist labels
 // (game thread). An empty string means no label (the game then shows no line).
-// PROTOTYPE (multi-native): `station` 0 = Custom, 1..8 = the stations of your own (each has its own lines).
+// `station` 0 = Custom, 1.. = the stations of your own (each has its own lines).
 bool text_hook_set_song(const std::string& title, const std::string& artist, int station = 0);
 // Custom's current song title (artist = false) or artist (artist = true) label, or 0 for none.
 // Safe from any thread.

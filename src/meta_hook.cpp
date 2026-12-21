@@ -29,7 +29,7 @@ constexpr uint32_t kTypeRadioStationSettings = 0x36;
 using MetaLookupFn = void*(__fastcall*)(void* store, uint32_t hash, uint32_t type);
 MetaLookupFn g_orig = nullptr;
 std::atomic<void*> g_custom_settings{nullptr};
-// PROTOTYPE (multi-native): the stations of your own: {hash, settings}.
+// The stations of your own: {hash, settings}.
 constexpr int kOwn = 64;   // the stations on the wheel, and the ones a save may still name (hidden or removed)
 std::atomic<uint32_t> g_own_hash[kOwn] = {};
 std::atomic<void*> g_own_settings[kOwn] = {};
