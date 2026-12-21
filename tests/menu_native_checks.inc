@@ -14,6 +14,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     bool started=true;
     std::string room="41";
     a.stations=[&]{return list;};
+    a.tap_targets=[&]{return std::vector<std::pair<std::string,std::string>>{{"F60CF1EA","Custom"},{"0000ABCD","Rock"}};};
     a.stations_info=[&]{return std::map<std::string,std::string>{{"started",started?"1":"0"},{"used","3"},{"room",room},
         {"pending",std::to_string(waiting+(data["separate_stations"]!="1"))},{"changes","\n- something"}};};
     a.station_get=[&](int i){
@@ -69,6 +70,10 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     REQUIRE(has("st.custom") && row("st.custom").current==1 && row("st.custom").label=="Custom on the radio wheel");
     REQUIRE(change("st.custom",0) && data["show_custom"]=="0" && row("st.custom").current==0);
     REQUIRE(change("st.custom",1) && data["show_custom"]=="1" && row("st.custom").current==1 && has("entry.0"));
+    // Where double-tap D-pad Right goes: Previous station, or one of the stations on the wheel.
+    REQUIRE(has("st.tap") && row("st.tap").label=="Double-tap Right goes to: Previous station" && row("st.tap").maximum==2);
+    REQUIRE(change("st.tap",2) && data["double_tap_station"]=="0000ABCD" && row("st.tap").label=="Double-tap Right goes to: Rock");
+    REQUIRE(change("st.tap",0) && data["double_tap_station"]=="previous" && row("st.tap").current==0);
     REQUIRE(change("entry.0") && !(row("list").flags & NativeRow::top) && back() && has("entry.0"));
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
     p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
@@ -293,7 +298,7 @@ static int check_native_radio(bool stations_only=false){
         REQUIRE(help.find("Saves automatically.")==std::string::npos);
     }
     REQUIRE(!field("pad_scrub_hold") && ix("pad_scrub_hold")==n.items().size());
-    REQUIRE(expected==101 && hidden==30);
+    REQUIRE(expected==102 && hidden==30);
     REQUIRE(row("game_sound").tab=="PLAYBACK" && row("game_sound").kind==NativeRow::toggle);
     REQUIRE(row("game_sound").enabled && row("game_sound").current==1);
     REQUIRE(row("game_sound").help.find("Restart the game")!=std::string::npos);

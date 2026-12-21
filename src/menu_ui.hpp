@@ -41,6 +41,8 @@ struct Actions {
     std::function<std::string(int, const std::string &, const std::string &)> station_set;
     // Groups: the group folders in stations\ (folder, name), and making a new one by its name (returns the message).
     std::function<std::vector<std::pair<std::string, std::string>>()> groups;
+    // Where double-tap D-pad Right can go: your stations on the wheel now, as {hash (hex), name}.
+    std::function<std::vector<std::pair<std::string, std::string>>()> tap_targets;
     std::function<std::string(const std::string &)> group_new;
     // Your sources: every music source, and turning one on or off (returns the message to show).
     std::function<std::vector<SourceRow>()> sources;

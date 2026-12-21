@@ -245,7 +245,8 @@ struct Config {
     bool tidal = true;                                // "TIDAL" source on Custom
     bool tidal_launch = true;                         // start the TIDAL app when its source is selected
     bool media_app = false;                           // "Media app" source: any app or browser tab Windows lists (#113)
-    bool double_tap_custom = true;                    // double-tap D-pad Right in a vehicle: radio on, on Custom (#117)
+    bool double_tap_custom = true;                    // double-tap D-pad Right in a vehicle: back to your station (#117)
+    std::string double_tap_station = "previous";      // where it goes: "previous" or a station's hash (hex)
     int ad_breaks = 0;                                // % chance of a game advert / news break after a song (#106)
     bool hide_uninstalled = true;                     // a source whose app is missing stays hidden (Spotify, TIDAL)
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
@@ -358,8 +359,8 @@ const char kDefaultIni[] =
     "; 1 = after a restart, Custom carries on with the song you were on, where you left it (music folder,\n"
     "; YouTube / SoundCloud links, Plex and Subsonic; Spotify, Apple Music and TIDAL remember on their own)\n"
     "remember_position=0\n"
-    "; 1 = in a vehicle, double-tap D-pad Right to turn the radio on and switch to Custom (one tap is still the\n"
-    "; turn signal). Nothing happens when the radio is already on Custom.\n"
+    "; 1 = in a vehicle, double-tap D-pad Right to turn the radio on and go back to your previous station (the\n"
+    "; one of yours you were on before; remembered after a restart). One tap is still the turn signal.\n"
     "double_tap_custom=1\n"
     "; Chance (0-100 %) of a break after a song: one of the game's real adverts or a news bulletin, while Custom\n"
     "; plays through the game in your car (game_sound=1). 0 = never.\n"
@@ -840,6 +841,7 @@ Config parse_config(const std::string& text)
         else if (k == "TIDAL_LAUNCH") c.tidal_launch = atoi(v.c_str()) != 0;
         else if (k == "MEDIA_APP") c.media_app = atoi(v.c_str()) != 0;
         else if (k == "DOUBLE_TAP_CUSTOM") c.double_tap_custom = atoi(v.c_str()) != 0;
+        else if (k == "DOUBLE_TAP_STATION") c.double_tap_station = v;
         else if (k == "AD_BREAKS") c.ad_breaks = std::clamp(atoi(v.c_str()), 0, 100);
         else if (k == "HIDE_UNINSTALLED") c.hide_uninstalled = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
@@ -1214,6 +1216,9 @@ void scan_music(const std::wstring& dir, std::vector<std::wstring>& out, int dep
 
 // Remembered between game sessions in state.ini
 std::wstring g_state_path;
+// Double-tap D-pad Right's "previous station": the last two of your stations (Custom or one of yours) you were on,
+// newest first. Game stations don't count. Kept in state.ini, so it works right after starting the game.
+uint32_t g_tap_last = 0, g_tap_prev = 0;
 std::wstring g_data_dir;               // plugins\gta6-custom-radio
 
 // A short message on screen (in the "Source: ..." spot), e.g. about a YouTube link being added.
@@ -1265,6 +1270,7 @@ void save_state()
             fprintf(f,"resume_source=%s\nresume_song=%s\nresume_pos=%.1f\n",g_resume_source.c_str(),g_resume_song.c_str(),g_resume_pos);
         fprintf(f, "; GTA6 Custom Radio state (written by the plugin)\nlast_custom=%d\ncustom_station=%d\ncustom_source=%s\n",
                 g_last_custom ? 1 : 0, g_saved_station, g_saved_source.c_str());
+        if (g_tap_last) fprintf(f, "last_station=%08X\nprevious_station=%08X\n", g_tap_last, g_tap_prev);
         fclose(f);
     }
 }
@@ -1286,6 +1292,8 @@ void load_state()
         else if (k == "RESUME_SOURCE") g_resume_source = trim(line.substr(eq + 1));
         else if (k == "RESUME_SONG") g_resume_song = trim(line.substr(eq + 1));
         else if (k == "RESUME_POS") g_resume_pos = atof(line.c_str() + eq + 1);
+        else if (k == "LAST_STATION") g_tap_last = (uint32_t)strtoul(line.c_str() + eq + 1, nullptr, 16);
+        else if (k == "PREVIOUS_STATION") g_tap_prev = (uint32_t)strtoul(line.c_str() + eq + 1, nullptr, 16);
     });
 }
 
@@ -2752,10 +2760,37 @@ uint32_t first_own_on_wheel()
     }
     return 0;
 }
-// Where double-tap D-pad Right tunes: Custom, or with Custom off the wheel your first station (0: nowhere).
-uint32_t double_tap_target()
+// This station of the mod's (Custom or one of yours) is on the radio wheel now: it can be tuned.
+bool on_wheel_now(uint32_t h)
 {
-    if (!fm::wheel_custom_hidden()) return fm::wheel_custom_on_wheel() ? fm::kCustomHash : 0;
+    if (!h) return false;
+    if (h == fm::kCustomHash) return !fm::wheel_custom_hidden() && fm::wheel_custom_on_wheel();
+    for (size_t i = 0; i < g_extras.size(); ++i)
+        if (g_extras[i].hash == h) {
+            const uintptr_t st = fm::wheel_native_station(int(i) + 1);
+            return st && fm::wheel_station_on_wheel(st);
+        }
+    return false;
+}
+std::string station_label(uint32_t h)
+{
+    if (h == fm::kCustomHash) return g_cfg.station_name.empty() ? std::string("Custom") : g_cfg.station_name;
+    if (const ExtraStation* x = extra_by_hash(h)) return x->name;
+    return "a station";
+}
+// Where double-tap D-pad Right tunes (0: nowhere). The station chosen in the Stations tab (double_tap_station), or
+// your previous station: the one of yours you were on before this one (from a game station: the last of yours you
+// were on). One that is not on the wheel now is skipped: then Custom, or your first station.
+uint32_t double_tap_target(uint32_t now)
+{
+    const std::string& pick = g_cfg.double_tap_station;
+    if (!pick.empty() && upper(pick) != "PREVIOUS") {
+        const uint32_t h = (uint32_t)strtoul(pick.c_str(), nullptr, 16);
+        if (on_wheel_now(h)) return h;
+    }
+    const uint32_t prev = now && now == g_tap_last ? g_tap_prev : g_tap_last;
+    if (on_wheel_now(prev)) return prev;
+    if (on_wheel_now(fm::kCustomHash)) return fm::kCustomHash;
     return first_own_on_wheel();
 }
 
@@ -3277,6 +3312,21 @@ static StationRef station_ref(int ix)
 }
 static std::string group_display(const std::wstring& folder);   // a group folder's name (below)
 // The Stations page as a whole: the places used, and the saved changes that wait for a restart.
+// The Stations tab's "Double-tap Right goes to" choices: your stations on the wheel now, as {hash (hex), name}.
+static std::vector<std::pair<std::string, std::string>> menu_tap_targets()
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    char id[16];
+    auto add = [&](uint32_t h) {
+        if (!on_wheel_now(h)) return;
+        snprintf(id, sizeof id, "%08X", h);
+        out.push_back({id, station_label(h)});
+    };
+    add(fm::kCustomHash);
+    for (const auto& x : g_extras) add(x.hash);
+    return out;
+}
+
 static std::map<std::string, std::string> menu_stations_info()
 {
     std::map<std::string, std::string> m;
@@ -4199,8 +4249,14 @@ void VISE_CALL on_tick(void*, double dt)
                     }
                 }
             }
-            // Double-tap D-pad Right (#117): the radio on and on Custom, like the game's double-tap Left turns it on
-            // and off. D-pad Right alone (a combo with another button is someone's binding); two presses within
+            // Your stations as you tune them here, for the double-tap's "previous station" (game stations don't count).
+            if (on && h_game && h_game != g_tap_last && (h_game == fm::kCustomHash || extra_by_hash(h_game))) {
+                g_tap_prev = g_tap_last;
+                g_tap_last = h_game;
+                save_state();
+            }
+            // Double-tap D-pad Right (#117): the radio on and back to your previous station, or the station chosen in
+            // the Stations tab (double_tap_target). D-pad Right alone (a combo with another button is someone's binding); two presses within
             // 0.35 s. The tune itself waits until it is safe: the game's tune call faulted on a car you were
             // getting out of and crashed the game a moment later (also seen after a load on 1.0.0). So it runs only
             // while you sit in the car (not getting in or out), the radio isn't retuning and that has held for
@@ -4208,6 +4264,7 @@ void VISE_CALL on_tick(void*, double dt)
             // game restarts.
             {
                 static uint64_t s_tap_ms = 0, s_pending_ms = 0;
+                static uint32_t s_target = 0;   // chosen at the second tap
                 static double s_seated = 0.0, s_pending = -1.0, s_safe = 0.0;
                 static bool s_broken = false;
                 s_seated = same(veh, previous_car_for_tap) ? s_seated + dt : 0.0;
@@ -4221,6 +4278,7 @@ void VISE_CALL on_tick(void*, double dt)
                         s_pending = 0.0;
                         s_pending_ms = now_ms;
                         s_safe = 0.0;
+                        s_target = double_tap_target(on ? h_game : 0);
                     } else {
                         s_tap_ms = now_ms;
                     }
@@ -4228,21 +4286,20 @@ void VISE_CALL on_tick(void*, double dt)
                 // (counted by the clock: out of the car this code doesn't run, and a tap must not fire in the next car)
                 if (s_pending >= 0.0) s_pending = (GetTickCount64() - s_pending_ms) / 1000.0;
                 if (s_pending >= 0.0) {
-                    const uint32_t target = double_tap_target();
+                    const uint32_t target = s_target;
                     const bool sitting = inv.try_call<bool>(N::PED::IS_PED_SITTING_IN_VEHICLE, ped, veh).value_or(false);
                     const bool retuning = inv.try_call<bool>(N::AUDIO::IS_RADIO_RETUNING).value_or(true);
                     s_safe = sitting && !retuning && s_seated >= 2.0 && !g_game_paused ? s_safe + dt : 0.0;
                     if (on && h_game == target && target) {
                         s_pending = -1.0;   // already there: nothing to do
                     } else if (!target) {
-                        logf("custom-radio: double-tap Right: not now (%s)", fm::wheel_custom_hidden()
-                             ? "Custom is hidden and none of your stations is on the wheel" : "Custom isn't on the radio wheel");
+                        logf("custom-radio: double-tap Right: not now (none of your stations is on the radio wheel)");
                         s_pending = -1.0;
                     } else if (s_safe >= 0.4) {
                         s_pending = -1.0;
                         const auto r = inv.try_call<bool>(N::AUDIO::_CHANGE_ENTITY_RADIO_STATION, veh, target, true, false);
                         if (!r.has_value()) s_broken = true;
-                        logf("custom-radio: double-tap Right: radio on %s (%s)", target == fm::kCustomHash ? "Custom" : "your station",
+                        logf("custom-radio: double-tap Right: radio on %s (%s)", station_label(target).c_str(),
                              !r.has_value() ? "call failed; double-tap off until the game restarts" : *r ? "ok" : "the game said no");
                     } else if (s_pending > 1.5) {
                         logf("custom-radio: double-tap Right: not now (%s)", !sitting ? "not sitting in the car"

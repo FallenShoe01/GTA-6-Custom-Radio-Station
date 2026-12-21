@@ -27,7 +27,7 @@ struct Placement {
 constexpr Placement settings_order[]={
     {"controls_preset",controls_tab,preset_section,"Controls preset"},
 
-    {"double_tap_custom",controls_tab,wheel_section,"Double-tap Right for Custom"},
+    {"double_tap_custom",controls_tab,wheel_section,"Double-tap Right"},
     {"pad_wheel_next_track",controls_tab,wheel_section,"Next song"},
     {"pad_wheel_prev_track",controls_tab,wheel_section,"Previous song"},
     {"scrub_step_seconds",controls_tab,wheel_section,"Seek step (seconds)"},
@@ -616,6 +616,15 @@ void NativePane::station_rows(){
         if(const Field* f=field("show_custom"); f && started && menu.setting(*field("separate_stations"))=="1")
             add(current_tab,top,"st.custom",f->label,std::string(f->description)+"\n\n"+f->note,NativeRow::toggle,
                 menu.setting(*f)!="0",1,menu.loaded);
+        // Where double-tap D-pad Right goes: your previous station, or one of your stations on the wheel now.
+        if(const Field* f=field("double_tap_station"); f && started && menu.setting(*field("separate_stations"))=="1"){
+            tap_targets=menu.act.tap_targets?menu.act.tap_targets():std::vector<std::pair<std::string,std::string>>{};
+            const std::string v=menu.setting(*f);
+            int cur=0;
+            for(int i=0;i<int(tap_targets.size());++i)if(upper(tap_targets[i].first)==upper(v))cur=i+1;
+            add(current_tab,top,"st.tap",std::string(f->label)+": "+(cur?tap_targets[cur-1].second:std::string("Previous station")),
+                std::string(f->description)+"\n\n"+f->note,NativeRow::choice,cur,int(tap_targets.size()),menu.loaded);
+        }
         struct Line{std::string section,id,label,help;};
         std::vector<Line> shown;
         if(started){
@@ -833,6 +842,13 @@ void NativePane::library_event(const std::string& id,int value){
                 if(menu.failed_inline!=f)menu.message.clear();   // saved: the heading says the rest
             }
             load_library();navigate(Page::library,id);   // the heading changes: a new page
+        }
+        if(id=="st.tap"){
+            if(const Field* f=field("double_tap_station")){
+                const std::string to=value>0 && value<=int(tap_targets.size())?tap_targets[value-1].first:std::string("previous");
+                menu.write_inline(*f,to);
+            }
+            navigate(page,id);
         }
         if(id=="st.custom"){
             if(const Field* f=field("show_custom")){

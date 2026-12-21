@@ -359,6 +359,7 @@ void setup_radio_menu() {
     a.station_get=[](int ix) {return menu_station_get(ix);};
     a.station_set=[](int ix,const std::string &k,const std::string &v) {return menu_station_set(ix,k,v);};
     a.groups=[] {return menu_groups();};
+    a.tap_targets=[] {return menu_tap_targets();};
     a.sources=[] {return menu_sources();};
     a.source_set=[](const std::string &id,bool on) {return menu_source_set(id,on);};
     a.group_new=[](const std::string &name) {return menu_group_new(name);};
