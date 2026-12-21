@@ -389,9 +389,17 @@ Output: `build\modules\Release\gta6-custom-radio.asi`. The release build uses th
 
 For a Windows release with the optional Soloist worker, run `.\soloist\Build.ps1` from the repository root in PowerShell. This compiles and self-tests the worker with the system .NET Framework compiler. Copy `soloist\out\Soloist.Native.exe` next to `radio.ini` on Vodka. The release packaging workflow performs this step automatically.
 
-See the [native settings adapter license](third_party/radio-native/LICENSE) (GPL-3.0-or-later), [MinHook license](third_party/minhook/LICENSE.txt) and [release data generators](tools/README.md). The original GTA6-FM is provided as-is for educational and personal use.
+See the [license](#license), the [MinHook license](third_party/minhook/LICENSE.txt) and the [release data generators](tools/README.md).
 
 </details>
+
+## License
+
+GTA6 Custom Radio's code is free software under the **GNU General Public License v3.0 or later** ([LICENSE](LICENSE)). You can use it, change it and share it, including your own versions and add-ons, as long as what you share stays under the same license, comes with its source code and keeps the credits.
+
+The license covers the mod's own code only, not GTA VI or anything that comes from the game: its music, sounds, station and song data, names, logos, and data files made from the game (such as the song fingerprint indexes and the lists of the game's commercials and news). Those belong to Rockstar Games and Take-Two Interactive.
+
+Included components keep their own licenses: MinHook (BSD 2-clause), dr_mp3, dr_flac, dr_wav and stb_vorbis (public domain or MIT) and the VISE SDK (MIT).
 
 ## Credits
 

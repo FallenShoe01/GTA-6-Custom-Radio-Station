@@ -118,6 +118,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/GTA6-Custom-Radio | Out-Null
           Copy-Item -Recurse package/* dist/GTA6-Custom-Radio/
+          Copy-Item LICENSE dist/GTA6-Custom-Radio/LICENSE.txt
           Copy-Item third_party/radio-native/LICENSE dist/GTA6-Custom-Radio/LICENSE-NativeUI.txt
           Copy-Item third_party/minhook/LICENSE.txt dist/GTA6-Custom-Radio/LICENSE-MinHook.txt
           Copy-Item build/mod/modules/Release/gta6-custom-radio.asi dist/GTA6-Custom-Radio/plugins/
