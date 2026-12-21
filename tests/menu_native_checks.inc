@@ -1,8 +1,158 @@
 #include "../src/radio_hud.hpp"
 #include "../src/menu_shared_pause.hpp"
+// The Stations page: the list with group headings, the restart line, a station's page, the world page and Advanced's Groups.
+static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::string>& data){
+    using namespace fm::menu;
+    const auto kept=data;
+    data["mode"]="wheel";data["game_sound"]="1";data["separate_stations"]="1";
+    std::vector<StationRow> list{{"Folder","Rock",1},{"Group","Retro",1},
+        {"In it","1991",4},{"In it","1993",4,40},{"Link","Mr Robot (YouTube)",1},{"Hidden","Jazz (hidden)",2},{"Full","Late (no room)",3}};
+    bool locked=false;
+    a.save=[&](const Field& f,const std::string&,const std::string& v)->std::string{if(locked)return "File locked";data[f.key]=v;return {};};   // not counted as the caller's
+    std::string set,opened;
+    int waiting=0;
+    bool started=true;
+    std::string room="41";
+    a.stations=[&]{return list;};
+    a.stations_info=[&]{return std::map<std::string,std::string>{{"started",started?"1":"0"},{"used","3"},{"room",room},
+        {"pending",std::to_string(waiting+(data["separate_stations"]!="1"))},{"changes","\n- something"}};};
+    a.station_get=[&](int i){
+        std::map<std::string,std::string> m;
+        if(i<0 || i>=int(list.size()))return m;
+        m["name"]=list[i].name;m["kind"]=std::to_string(list[i].kind);
+        m["folder"]=list[i].name;m["local"]=m["has_engine"]="1";m["shuffle"]="0";m["volume"]="70";
+        if(list[i].kind==4){m["group"]="Retro";m["group_at"]="Retro";return m;}
+        m["is_group"]=i+1<int(list.size()) && list[i+1].kind==4?"1":"0";
+        m["on_wheel"]=list[i].kind==2?"0":"1";m["position"]="0";m["positions"]="5";m["place"]="1";
+        m["world_genre"]="";m["world_share"]="-1";m["general_genre"]="ANY";
+        return m;
+    };
+    a.station_set=[&](int i,const std::string& k,const std::string& v)->std::string{
+        set=std::to_string(i)+" "+k+"="+v;
+        if(k=="on_wheel")++waiting;
+        if(k=="name")list[i].name=v;
+        return "Saved.";
+    };
+    a.stations_folder=[]()->std::string{return "Opened stations";};
+    std::string made;
+    a.groups=[]{return std::vector<std::pair<std::string,std::string>>{{"Retro","Retro"},{"Rock","Rock"}};};
+    a.group_new=[&](const std::string& n)->std::string{if(n.empty())return "Enter a group name.";made=n;return "Made the group "+n+".";};
+    a.station_open=[&](int i)->std::string{opened=list[i].name;return "Opened";};
+    NativePane p;
+    p.open(a);p.tab(2);
+    auto ix=[&](const std::string& id){
+        const auto& r=p.items();
+        return unsigned(std::find_if(r.begin(),r.end(),[&](auto& x){return x.id==id;})-r.begin());
+    };
+    auto has=[&](const std::string& id){return ix(id)<p.items().size();};
+    auto row=[&](const std::string& id){if(ix(id)>=p.items().size())std::fprintf(stderr,"no row: %s\n",id.c_str());return p.items().at(ix(id));};
+    auto change=[&](const std::string& id,int v=1){
+        const auto i=ix(id);
+        return i<p.items().size() && p.apply(i,v,p.items()[i].token) && fm::pause_row::publish(p);
+    };
+    REQUIRE(fm::pause_row::publish(p));
+    // The tab is the list itself: Back leaves Settings from it, and goes up a page below it.
+    auto back=[&]{const auto i=ix(has("list")?"list":"st.separate");return p.command(7,i,p.items()[i].token);};
+    REQUIRE(has("entry.0") && row("st.separate").current==1 && row("st.separate").label=="Multiple stations" && row("st.separate").section=="STATIONS");
+    REQUIRE((row("st.separate").flags & NativeRow::top) && !back());
+    REQUIRE(change("entry.0") && !(row("list").flags & NativeRow::top) && back() && has("entry.0"));
+    p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
+    p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
+    // The wheel in order, a group as one row in its place, then what is not on the wheel.
+    REQUIRE(row("entry.0").section=="ON THE RADIO WHEEL" && row("entry.4").section==row("entry.0").section && row("entry.0").label=="Rock");
+    REQUIRE(row("entry.1").label=="Retro (group of 2)" && row("entry.1").section==row("entry.0").section && !has("entry.2") && !has("entry.3"));
+    REQUIRE(row("entry.5").section=="NOT ON THE RADIO WHEEL" && row("entry.6").section==row("entry.5").section);
+    REQUIRE(ix("entry.0")<ix("entry.1") && ix("entry.1")<ix("entry.4") && ix("entry.4")<ix("entry.5"));
+    // A group's page here: its stations, nothing else (its own settings are in Advanced).
+    REQUIRE(change("entry.1") && row("list").label=="Return to list" && row("list").section=="GROUP: RETRO");
+    REQUIRE(row("entry.2").label=="1991" && row("entry.3").label=="1993 - 40%" && row("entry.2").section=="STATIONS IN RETRO" && !has("st.name") && !has("st.on_wheel"));
+    // A station in it: how it sounds; its place is the group's. Back: the group's page, then the list.
+    REQUIRE(change("entry.3") && row("list").label=="Return to Retro" && has("st.volume") && has("st.shuffle") && !has("st.on_wheel") && !has("st.world"));
+    REQUIRE(change("st.volume",30) && set=="3 volume=30" && change("st.shuffle",1) && set=="3 shuffle=1");
+    REQUIRE(change("st.open") && opened=="1993");
+    REQUIRE(row("st.group").label=="Group: Retro" && row("st.group").section=="AFTER A RESTART" && change("st.group",0) && set=="3 group=");
+    REQUIRE(change("st.name") && p.input("Nineties") && change("save") && set=="3 name=Nineties");
+    REQUIRE(back() && (row("entry.3").flags & NativeRow::focus) && row("entry.3").label=="Nineties - 40%" && row("list").section=="GROUP: RETRO");
+    REQUIRE(back() && (row("entry.1").flags & NativeRow::focus) && has("entry.4") && !has("entry.3"));
+    // A station after the group: settings reach its own line.
+    REQUIRE(change("entry.4") && ix("st.name")<ix("st.volume") && ix("st.shuffle")<ix("st.on_wheel"));
+    REQUIRE(row("st.on_wheel").section=="RADIO WHEEL - AFTER A RESTART" && row("st.position").section==row("st.on_wheel").section);
+    REQUIRE(change("st.volume",43) && set=="4 volume=45");
+    REQUIRE(row("st.group").label=="Group: None" && row("st.group").section=="RADIO WHEEL - AFTER A RESTART" && change("st.group",2) && set=="4 group=Rock");
+    REQUIRE(!has("st.world_genre") && change("st.world") && has("st.world_genre") && !has("st.volume"));
+    REQUIRE(change("st.world_share",26) && set=="4 world_share=25" && change("st.world_genre",0) && set=="4 world_genre=");
+    REQUIRE(change("list") && (row("st.world").flags & NativeRow::focus));
+    // A change that waits for a restart is announced on the list, not by moving this page's rows.
+    const auto count=p.items().size();
+    REQUIRE(change("st.on_wheel",0) && set=="4 on_wheel=0" && p.items().size()==count);
+    REQUIRE(change("list") && row("st.separate").section=="RESTART THE GAME TO APPLY 1 CHANGE" && row("st.separate").help.find("- something")!=std::string::npos);
+    REQUIRE((row("entry.4").flags & NativeRow::focus));
+    // What an action did is said on its own row only.
+    REQUIRE(change("stations.folder") && row("stations.folder").help.starts_with("Opened stations") && row("entry.0").help=="Folder" &&
+            row("st.separate").help.find("Opened stations")==std::string::npos);
+    // Renaming shows in the list.
+    REQUIRE(change("entry.0") && change("st.name") && p.input("Metal") && change("save") && set=="0 name=Metal");
+    REQUIRE(change("list") && row("entry.0").label.ends_with("Metal"));
+    // Hidden: the wheel and world settings only.
+    REQUIRE(change("entry.5") && !has("st.name") && has("st.on_wheel") && has("st.world") && change("list"));
+    // The switch. A failed save says why.
+    locked=true;
+    REQUIRE(change("st.separate",0) && row("st.separate").current==1 && row("st.separate").help.find("File locked")!=std::string::npos);
+    locked=false;
+    REQUIRE(change("st.separate",0) && data["separate_stations"]=="0" && row("st.separate").section=="RESTART THE GAME TO APPLY 2 CHANGES");
+    REQUIRE(row("st.separate").current==0 && (row("st.separate").flags & NativeRow::focus));
+    // Far more than fit at once: in parts.
+    for(int i=0;i<200;++i)list.push_back({"Hidden","H"+std::to_string(i),2});
+    REQUIRE(change("entry.5") && change("list") && has("next") && change("next") && (row("prev").flags & NativeRow::focus));
+    REQUIRE(has("entry.206") && !has("entry.0") && row("prev").section=="NOT ON THE RADIO WHEEL" && change("prev") && has("entry.0") && !has("entry.206"));
+    // The places left: said only when few are left.
+    room="5";REQUIRE(change("entry.0") && change("list") && row("entry.0").section=="ON THE RADIO WHEEL: 2 PLACES LEFT");
+    room="3";REQUIRE(change("entry.0") && change("list") && row("entry.0").section=="ON THE RADIO WHEEL: FULL");
+    room="41";
+    // A group's settings are in the Advanced tab: its page there, and Back to it.
+    p.tab(6);
+    REQUIRE(fm::pause_row::publish(p) && row("grp.1").label=="Retro (2 stations)" && row("grp.1").section=="GROUPS" && has("groups.how") && !has("entry.0"));
+    REQUIRE(change("grp.1") && row("st.name").section=="GROUP: RETRO" && row("list").label=="Return to Advanced" && (row("list").flags & NativeRow::child));
+    REQUIRE(has("st.on_wheel") && has("st.world") && !has("st.volume") && !has("st.shuffle"));
+    REQUIRE(change("st.position",2) && set=="1 position=2");
+    REQUIRE(change("st.world") && row("list").label=="Return to Retro settings" && back() && (row("st.world").flags & NativeRow::focus));
+    REQUIRE(back() && has("grp.1") && (row("grp.1").flags & NativeRow::focus) && !has("st.name"));
+    REQUIRE(change("groups.how") && row("groups.how").help.starts_with("Opened stations"));
+    // A new group: its name typed; refused here until it is right, then back on the row.
+    REQUIRE(change("groups.new") && has("save") && change("save") && has("save") && row("save").help.find("Enter a group name")!=std::string::npos);
+    REQUIRE(p.input("Rock") && change("save") && made=="Rock" && !has("save"));
+    REQUIRE((row("groups.new").flags & NativeRow::focus) && row("groups.new").help.starts_with("Made the group Rock"));
+    {   // A big group: its page in parts. (One group, as in the Advanced tab's rows published first.)
+        const auto all=list;
+        list.assign(1,{"Group","Big",1});
+        for(int i=0;i<140;++i)list.push_back({"In it","M"+std::to_string(i),4});
+        p.close();p.open(a);p.tab(2);
+        REQUIRE(fm::pause_row::publish(p) && row("entry.0").label=="Big (group of 140)" && !has("entry.1"));
+        REQUIRE(change("entry.0") && has("entry.1") && !has("entry.140") && has("next") && change("next") && (row("prev").flags & NativeRow::focus));
+        REQUIRE(has("entry.140") && !has("entry.1") && change("entry.140") && back() && (row("entry.140").flags & NativeRow::focus));
+        REQUIRE(change("prev") && has("entry.1") && back() && (row("entry.0").flags & NativeRow::focus));
+        REQUIRE(change("entry.0") && has("entry.1"));   // opened again: from its top
+        list=all;
+    }
+    p.close();
+    // Off: only the switch and the folder.
+    started=false;
+    p.open(a);p.tab(2);
+    REQUIRE(fm::pause_row::publish(p) && has("st.separate") && has("stations.folder") && !has("entry.0") && !has("next"));
+    REQUIRE(change("st.separate",1) && data["separate_stations"]=="1" && !has("entry.0"));
+    p.tab(6);REQUIRE(fm::pause_row::publish(p) && has("groups.how") && row("groups.how").help.find("Needs Multiple stations")!=std::string::npos);
+    p.close();
+    data["game_sound"]="0";
+    p.open(a);p.tab(2);
+    REQUIRE(!row("st.separate").enabled && row("st.separate").help.find("game_sound=1")!=std::string::npos);
+    p.close();
+    data=kept;
+    std::cout<<"PASS stations page: wheel order, groups, restart line, station and world pages.\n";
+    return 0;
+}
 // No game, graphics, real profile or filesystem activity. Use the same native
 // data model and Rust publication boundary that on_tick uses.
-static int check_native_radio(){
+static int check_native_radio(bool stations_only=false){
     using namespace fm::menu;
     using List=std::vector<std::pair<std::string,std::string>>;
     List music{{"a/song.mp3","song.mp3"},{"b/song.mp3","song.mp3"}};
@@ -64,6 +214,8 @@ static int check_native_radio(){
         view.close();
         std::cout<<"PASS shared pause: library, stale command, back; integrated radio off guard.\n";
     }
+    // A run of its own: its Advanced tab has a group, and the game keeps a tab's own rows as first published.
+    if(stations_only)return check_stations_page(a,data);
     NativePane n;
     n.seed();
     const auto layout=n.items();
@@ -74,7 +226,7 @@ static int check_native_radio(){
         auto& rows=n.items();
         return unsigned(std::find_if(rows.begin(),rows.end(),[&](auto& x){return key==x.id;})-rows.begin());
     };
-    auto row=[&](const std::string& key){return n.items().at(ix(key));};
+    auto row=[&](const std::string& key){if(ix(key)>=n.items().size())std::fprintf(stderr,"no row: %s\n",key.c_str());return n.items().at(ix(key));};
     auto change=[&](std::string key,int value=1){
         auto i=ix(key);
         if(i>=n.items().size() || !n.apply(i,value,n.items()[i].token))return false;
@@ -89,9 +241,9 @@ static int check_native_radio(){
             first_sections.push_back(item.section);
         }
     }
-    const std::vector<std::string> wanted{"PLAYBACK","SOURCES","WORLD","APPEARANCE","CONTROLS","ADVANCED"};
+    const std::vector<std::string> wanted{"PLAYBACK","SOURCES","STATIONS","WORLD","APPEARANCE","CONTROLS","ADVANCED"};
     REQUIRE(titles==wanted);
-    REQUIRE(first_sections.front()=="VOLUME" && first_sections[4]=="PRESET" && row("controls_preset").tab=="CONTROLS");
+    REQUIRE(first_sections.front()=="VOLUME" && first_sections[5]=="PRESET" && row("controls_preset").tab=="CONTROLS");
     REQUIRE(row("volume").enabled && row("shuffle").enabled);
     REQUIRE(row("volume").kind==NativeRow::slider && row("world_genre").kind==NativeRow::choice);
     REQUIRE(row("files.open").kind==NativeRow::action && row("station_name").kind==NativeRow::action);
@@ -114,7 +266,7 @@ static int check_native_radio(){
         REQUIRE(help.find("Saves automatically.")==std::string::npos);
     }
     REQUIRE(!field("pad_scrub_hold") && ix("pad_scrub_hold")==n.items().size());
-    REQUIRE(expected==99 && hidden==32);
+    REQUIRE(expected==100 && hidden==30);
     REQUIRE(row("game_sound").tab=="PLAYBACK" && row("game_sound").kind==NativeRow::toggle);
     REQUIRE(row("game_sound").enabled && row("game_sound").current==1);
     REQUIRE(row("game_sound").help.find("Restart the game")!=std::string::npos);
@@ -171,7 +323,7 @@ static int check_native_radio(){
     REQUIRE(change("volume",90) && !(row("volume").flags & (NativeRow::reset|NativeRow::reset_all)));
     REQUIRE(change("level_songs",0) && !row("level_target").enabled);
     REQUIRE(!change("world_share",55));
-    n.tab(2);REQUIRE(change("world_genre",1) && !row("world_share").enabled);
+    n.tab(3);REQUIRE(change("world_genre",1) && !row("world_share").enabled);
     REQUIRE(!change("world_share",45));
     REQUIRE(row("world_share").help.find("Any taste first.")!=std::string::npos);
     REQUIRE(row("level_target").help.find("Even out song volume")!=std::string::npos);
@@ -192,14 +344,14 @@ static int check_native_radio(){
     REQUIRE(change("links.add") && adds==1 && change("entry.0"));
     n.update(UINT64_MAX);
     REQUIRE(change("links.retry") && retries==1);
-    REQUIRE(change("item.remove"));n.tab(3);n.tab(1);REQUIRE(!change("yes") && !removes);
+    REQUIRE(change("item.remove"));n.tab(4);n.tab(1);REQUIRE(!change("yes") && !removes);
     REQUIRE(change("links.open") && change("entry.1") && change("item.remove") && change("yes"));
     REQUIRE(removes==1 && target=="https://youtu.be/12345678902");
     for(int i=0;i<300;i++)links.emplace_back(std::to_string(i),"Track "+std::to_string(i));
     REQUIRE(change("refresh") && change("next") && change("next") && change("entry.300"));
     REQUIRE(command(7,"list") && change("prev") && change("prev") && removes==1);
     links.resize(1);
-    n.tab(3);
+    n.tab(4);
     REQUIRE(change("station_name") && n.typing() && n.input("Draft"));
     REQUIRE(row("cancel").enabled && row("save").enabled);
     REQUIRE(row("save").label=="Save: Draft");
@@ -245,7 +397,7 @@ static int check_native_radio(){
     REQUIRE(change("cancel") && data["station_name"]=="Existing");
     REQUIRE(change("station_name") && change("paste") && change("save") && data["station_name"]=="paste");
     REQUIRE(change("station_name") && n.input("Studio FM") && change("save") && data["station_name"]=="Studio FM");
-    n.tab(4);
+    n.tab(5);
     REQUIRE(ix("key_menu")==n.items().size() && ix("pad_menu")==n.items().size());
     for(auto id:{"pad_wheel_vol_up","pad_wheel_vol_down","pad_wheel_source","volume_step",
                  "pad_wheel_next_track","pad_wheel_prev_track","scrub_step_seconds"})
@@ -275,9 +427,9 @@ static int check_native_radio(){
         }
     }
     REQUIRE(controls==std::vector<std::string>({"PRESET","CONTROLLER - RADIO WHEEL","KEYBOARD SHORTCUTS"}));
-    REQUIRE(advanced==std::vector<std::string>({"AUDIO","PLAYBACK","YOUTUBE","SPOTIFY","SPOTIFAST / SOLOIST","APPLE MUSIC","TIDAL","CONTROLLER - ANYTIME"}));
-    if(n.items().size()!=size_t(expected+2))std::fprintf(stderr,"native rows: %zu\n",n.items().size());
-    REQUIRE(n.items().size()==size_t(expected+2));
+    REQUIRE(advanced==std::vector<std::string>({"GROUPS","AUDIO","PLAYBACK","YOUTUBE","SPOTIFY","SPOTIFAST / SOLOIST","APPLE MUSIC","TIDAL","CONTROLLER - ANYTIME"}));
+    if(n.items().size()!=size_t(expected+4))std::fprintf(stderr,"native rows: %zu\n",n.items().size());
+    REQUIRE(n.items().size()==size_t(expected+4));
     REQUIRE(change("key_vol_down") && change("record") && n.input("[",false,true) && change("save"));
     REQUIRE(change("key_vol_up") && change("record") && n.input("]",false,true) && change("save"));
     REQUIRE(command(8,"key_vol_up") && data["key_vol_up"]=="=" && data["key_vol_down"]=="[");
@@ -365,7 +517,7 @@ static int check_native_radio(){
     REQUIRE(change("record") && n.input("F5",false,true) && !data.count("key_pause"));
     REQUIRE(change("save") && data["key_pause"]=="F5");
     REQUIRE(!change("pad_next_track") && !change("pad_pause"));
-    n.tab(5);
+    n.tab(6);
     for(auto id:{"pad_pause","pad_next_track","pad_prev_track"}){
         REQUIRE(field(id)->def.empty() && row(id).label.ends_with(": Unassigned"));
         REQUIRE(!(row(id).flags & NativeRow::reset));
@@ -376,7 +528,7 @@ static int check_native_radio(){
     REQUIRE(change("pad_pause") && change("clear") && change("save") && data["pad_pause"].empty());
     REQUIRE(change("pad_pause") && change("record") && n.input("L1",false,true));
     REQUIRE(change("save") && data["pad_pause"]=="L1");
-    n.tab(5);
+    n.tab(6);
     REQUIRE(change("pad_next_track") && change("record") && n.input("L1+CIRCLE",false,true) && change("save"));
     REQUIRE(data["pad_next_track"]=="L1+CIRCLE");
     REQUIRE(row("now_playing_seconds").minimum==500 && row("now_playing_seconds").step==100);
@@ -441,12 +593,12 @@ static int check_native_radio(){
     REQUIRE(row("music_boost").help.find("-5.6 dB")!=std::string::npos);
     REQUIRE(row("music_boost").label=="Music boost: -5.6 dB" && row("music_boost").current==21);
     n.tab(0);REQUIRE(data["music_boost"]=="-5.6");
-    REQUIRE(change("level_songs",1));n.tab(5);
+    REQUIRE(change("level_songs",1));n.tab(6);
     REQUIRE(change("level_target",0) && n.update(UINT64_MAX) && data["level_target"]=="-20");
     REQUIRE(change("level_target",100) && n.update(UINT64_MAX) && data["level_target"]=="-10");
     REQUIRE(command(6,"level_target") && n.input("-9.9") && change("save"));
     REQUIRE(n.typing() && change("cancel") && data["level_target"]=="-10");
-    n.tab(1);REQUIRE(change("apple_music",1));n.tab(5);
+    n.tab(1);REQUIRE(change("apple_music",1));n.tab(6);
     for(auto id:{"music_boost","level_target","spotify_boost","apple_music_boost"}){
         const auto* spec=field(id);
         REQUIRE(!change(id,-1) && !change(id,101));
@@ -467,7 +619,7 @@ static int check_native_radio(){
     REQUIRE(row("apple_music_boost").help.find("Automatic, Desktop app or App window")!=std::string::npos);
     REQUIRE(change("apple_music_player",3) && row("apple_music_boost").enabled && row("apple_music_launch").enabled);
     REQUIRE(change("apple_music_player",0));
-    n.tab(1);REQUIRE(change("apple_music",0));n.tab(5);
+    n.tab(1);REQUIRE(change("apple_music",0));n.tab(6);
     REQUIRE(!row("apple_music_player").enabled);
     std::cout<<"PASS native audio meters: 303 positions, signed labels, exact entry, reset and Spotify / Apple Music routing.\n";
     n.tab(0);
@@ -481,7 +633,7 @@ static int check_native_radio(){
     REQUIRE(row("outside_range").enabled && row("outside_volume").enabled);
     REQUIRE(row("music_boost").help.find("through the game")!=std::string::npos);
     REQUIRE(row("music_boost").help.find("Select to")==std::string::npos);
-    for(unsigned i=0;i<6;++i){n.tab(i);REQUIRE(fm::pause_row::publish(n));}
+    for(unsigned i=0;i<7;++i){n.tab(i);REQUIRE(fm::pause_row::publish(n));}
     REQUIRE(layout.size()==n.items().size());
     for(size_t i=0;i<layout.size();++i)REQUIRE(n.items()[i].id==layout[i].id);
     n.close();
@@ -502,12 +654,12 @@ static int check_native_radio(){
     REQUIRE(!command(8,"links.open") && command(9,"files.open") && ix("yes")==n.items().size());
     REQUIRE(data["spotify"]=="1" && !command(9,"files.open"));
     REQUIRE(links.size()==1 && music.size()==1 && data["station_name"]=="Studio FM");
-    n.tab(5);
+    n.tab(6);
     REQUIRE(command(9,"youtube_cache_mb") && ix("yes")==n.items().size());
     REQUIRE(data["custom_logo"]=="private.png" && data["pad_wheel_vol_down"]=="X");
     REQUIRE(data["pad_wheel_next_track"]=="RIGHT" && data["pad_next_track"].empty() && data["pad_pause"].empty());
     REQUIRE(data["scrub_step_seconds"]=="8" && !change("scrub_step_seconds",1));
-    n.tab(4);
+    n.tab(5);
     REQUIRE(command(9,"wheel_volume") && ix("yes")==n.items().size());
     REQUIRE(data["custom_logo"]=="private.png" && data["pad_wheel_vol_down"]=="B");
     REQUIRE(data["pad_wheel_next_track"]=="UP" && data["scrub_step_seconds"]=="5");
@@ -526,7 +678,7 @@ static int check_native_radio(){
         const auto before=data;
         const auto old_saves=saves;
         g_pad_prompts.update(parse_pad("SQUARE"),0,true,false);
-        n.open(a);n.tab(4);
+        n.open(a);n.tab(5);
         REQUIRE(row("scrub_step_seconds").current==19 && row("volume_step").current==9);
         REQUIRE(row("now_playing_seconds").current==0 && row("level_target").current==100);
         REQUIRE(row("level_target").label=="Target loudness: -10 LUFS");
@@ -536,7 +688,7 @@ static int check_native_radio(){
         REQUIRE(parse_pad("SQUARE")==parse_pad("X"));
         n.close();
         g_pad_prompts.update(0,parse_pad("X"),false,true);
-        n.open(a);n.tab(4);
+        n.open(a);n.tab(5);
         REQUIRE(row("pad_wheel_source").label=="Next source: X");
         REQUIRE(row("scrub_step_seconds").help.find("RT: Fast-forward\nLT: Rewind")!=std::string::npos);
         REQUIRE(row("scrub_step_seconds").help.find("R2:")==std::string::npos);

@@ -38,7 +38,7 @@ static int exit_confirmation_flow() {
     T(!n.open_exit_confirmation());
     n.open(m.act);
     T(!n.open_exit_confirmation());
-    n.tab(5);
+    n.tab(6);   // Advanced (after #128's Stations tab)
     const unsigned root=unsigned(n.items().size()-1),cancel=root+1,confirm=root+2;
     auto row=[&](unsigned i){return n.items().at(i);};
     auto select=[&](unsigned i){return n.apply(i,1,row(i).token);};
@@ -53,7 +53,7 @@ static int exit_confirmation_flow() {
     T(n.command(7,confirm,stale) && requests==1 && n.items().size()==root+1);
     T(select(root) && !n.apply(confirm,1,stale) && select(cancel) && requests==1);
     T(select(root) && !n.apply(confirm,0,row(confirm).token) && requests==1);
-    n.tab(0);n.tab(5);
+    n.tab(0);n.tab(6);
     T(n.items().size()==root+1 && requests==1);
     T(select(root) && select(confirm) && requests==2 && row(root).help.starts_with(response));
     response.clear();
@@ -72,7 +72,7 @@ static int exit_confirmation_flow() {
     T(n.open_exit_confirmation() && select(confirm) && requests==4 && row(0).help.starts_with(response));
     n.close();
     m.act.request_exit_game={};
-    n.open(m.act);n.tab(5);
+    n.open(m.act);n.tab(6);
     T(n.items().size()==root && !n.open_exit_confirmation() && requests==4);
     for(const auto& r:n.items())T(r.id!="game.exit" && r.section!="GAME");
     n.close();
@@ -458,16 +458,16 @@ int main(int argc, char **argv) {
         T(valid(f, f.def));
         T(!f.description.empty() && f.description.size() <= 74);
     }
-    // Controls, audio route and Soloist startup are picked at launch.
-    for(const auto &f:fields()) if(f.tier!=Tier::ini) { T(!f.restart || f.key == "controls_preset" || f.key == "soloist_prepare_early" || f.key == "game_sound"); }
+    // Controls, audio route, Soloist startup and Multiple stations are picked at launch.
+    for(const auto &f:fields()) if(f.tier!=Tier::ini) { T(!f.restart || f.key == "controls_preset" || f.key == "soloist_prepare_early" || f.key == "game_sound" || f.key == "separate_stations"); }
     T(field("radio_clock")->label=="Radio Clock" && field("radio_clock")->def=="1");
     T(field("pause_when_unfocused")->label=="Pause when unfocused" && field("pause_when_unfocused")->def=="0");
     T(values(cfg).at("radio_clock")=="1" && values(cfg).at("pause_when_unfocused")=="0");
-    T(keys.size() == 131 && !keys.count("pad_scrub_hold"));
+    T(keys.size() == 130 && !keys.count("pad_scrub_hold"));
     T(keys.count("key_add_youtube") == 0 && keys.count("pad_add_youtube") == 0);
     T(field("now_playing") && field("now_playing")->def == "1" && valid(*field("now_playing"), "2"));
     T(field("now_playing_x")->tier == Tier::ini && field("now_playing_y")->tier == Tier::ini);
-    for (const char *k : {"silence_clone", "long_show", "mute_game_radio", "play_outside_car",
+    for (const char *k : {"mute_game_radio", "play_outside_car",
                           "car_muffle", "play_from_radios", "radio_range", "radio_volume", "spatial_sound", "mode",
                           "media_slider", "station_icon", "youtube_auto_update", "custom_logo"})
         T(field(k) && field(k)->tier == Tier::ini);

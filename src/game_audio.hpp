@@ -1,78 +1,63 @@
-// game_audio.hpp  --  Custom heard through the game's own sound engine.
+// game_audio.hpp  --  the music buffer Custom's native station plays from.
 //
-// With the copied station's songs kept (silence_clone=0), the game plays real songs on Custom: in the
-// car, from portable speakers, anywhere. The game decodes every song through the Xbox audio chip's
-// interface (xapu.dll, emulated by the runner): XApuEnqueueCommand(PROCESS) turns one Opus packet into
-// 20 ms of PCM in the game's buffer, and XApuDequeueResult hands the finished result back. Some runners
-// (vodka, LARP_AUDIO_ASYNC) decode on their own threads after the enqueue returns, so this module
-// fingerprints each packet at enqueue time and changes the decoded sound only when the game dequeues it,
-// which works whether the runner decodes synchronously or not. A stream whose packets
-// belong to the song Custom is playing right now (found by packet fingerprints, research index
-// custom-index.lsix, and the song's length, which the game reports per station) gets your music written
-// over the decoded sound, before the game places it in the world. Distance, direction, walls, rooms and the
-// car's own sound then come from the game, exactly as for its stations.
+// Every source (your files, YouTube, Plex, Subsonic, Spotify recorded from the app) is resampled to the game's
+// 48 kHz, boosted (music_boost, with a limiter) and written into one ring of about 8 s. Custom's voices in the
+// game (real_station.cpp, the native radio) each read it from their own position, like listeners of a live
+// station; the radio engine keeps it filled about 0.7 s ahead of the slowest of them.
 #pragma once
 
 #include "radio_engine.hpp"
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 
 namespace fm {
 
-// Loads the fingerprint index and wraps the decoder import. False (and logs why) if it can't.
-bool game_audio_install(LogFn log, const std::wstring& index_path);
-void game_audio_uninstall();
-bool game_audio_installed();
+// One buffer per native station (0 = Custom, 1.. = the stations of your own; 8 s, about 3 MB,
+// made when first filled). Every call takes the buffer as its last argument; leaving it out means Custom's.
+inline constexpr int kFeeds = 90;   // Custom + 89 stations of your own (a ring is made only when a station plays)
 
-// The stations whose current song length is checked (Custom's song must not match any of them).
-size_t game_audio_station_count();
-uint32_t game_audio_station_hash(size_t i);
-// Song lengths in seconds (0 = none), from AUDIO::_GET_CURRENT_TRACK_DURATION, every game tick.
-void game_audio_set_lengths(float custom, const float* stations, size_t n);
-// Time left in Custom's hidden song (AUDIO::_GET_CURRENT_TRACK_TIME_REMAINING), every game tick.
-void game_audio_set_custom_left(float seconds);
-// Long show: the station whose show is Custom's hidden track (0 = none), so the show starting again is held too.
-void game_audio_set_long_show(uint32_t station_hash);
+// Turns the buffer on (the native radio is in place). Always true.
+bool game_audio_install(LogFn log);
+void game_audio_uninstall();
 
 // Your music, from the radio engine's worker: interleaved stereo at `rate`, already at its volume.
-void game_feed_push(const int16_t* stereo, size_t frames, unsigned rate, float gain);
-// Extra loudness for everything fed to the game (dB), with a soft limiter so peaks don't clip.
+void game_feed_push(const int16_t* stereo, size_t frames, unsigned rate, float gain, int feed = 0);
+// Extra loudness for everything fed to the game (dB), with a limiter so peaks don't clip.
 void game_feed_set_boost_db(float db);
-// Song change / skip: streams drop what they have not played yet and go straight to the new audio.
-void game_feed_flush();
-// How much of your music (frames at 48 kHz) the game has left to read on the stream that reads
-// furthest ahead; -1 when no stream of the game plays Custom right now.
-long long game_feed_depth();
-// Music buffered past where the game last read it, while that was under 10 s ago; -1 otherwise. Between
-// two of the game's streams (it switched Custom's song) the player holds at this, so nothing is skipped.
-long long game_feed_hand_depth();
-// The feed is a live source (Spotify recorded as it plays): the game reads it further behind.
-void game_feed_set_live(bool on);
-// Spotify-only live gain, applied on read so buffered frames follow dialogue.
+// Song change / skip: readers drop what they have not played yet and go straight to the new audio.
+void game_feed_flush(int feed = 0);
+// How much of your music (frames at 48 kHz) the slowest of Custom's voices has left to read; -1 when none
+// reads right now (the engine then keeps time like a radio playing on).
+long long game_feed_depth(int feed = 0);
+// The native radio's readers: a start position (lead frames behind the newest), a copy from a position as
+// 16-bit stereo (frames copied; the position may jump on a skip), the slowest reader for game_feed_depth,
+// and how much a position has ready to play (from the newest song / skip on).
+uint64_t game_feed_reader_start(unsigned lead_frames, int feed = 0);
+size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames, int feed = 0);
+void game_feed_set_reader(uint64_t cursor, bool on, int feed = 0);
+long long game_feed_reader_ahead(uint64_t cursor, int feed = 0);
+// Frames written into the buffer so far (for the log: how fast music comes in).
+uint64_t game_feed_written(int feed = 0);
+
+// ---- Spotify in cars (PR #124 by jon2281): the buffer the app's recording goes into (Custom's by default) ----
+// That buffer is a live source (Spotify recorded as it plays).
+void game_feed_set_live(bool on, int feed = 0);
+// Spotify's live gain (dialogue, parked car), applied as Custom's voices read, so what is buffered follows at once.
 void game_feed_set_spotify_gain(float gain);
-// Keep one live Spotify timeline when a car powers down before the exit
-// animation finishes. Only start from a recent Custom read. The parked
-// reader returns 48 kHz stereo PCM with base gain/boost already applied,
-// before the current distance/voice envelope. A short read is not padded.
+// Parked car: when the car's radio powers down, the plugin's own output carries on from where Custom's voices
+// last read (begin_parked, from a read under 1.5 s ago), or, at the first start only, from 360 ms of fresh music
+// (start_cabin). Meanwhile Custom's voices get nothing. read_parked returns 48 kHz stereo with the base gain and
+// boost applied, not the dialogue/parked gain; a short read is not padded. end_parked(true) lets Custom's voices
+// go on from where the parked output got to; false drops what it didn't play.
 bool game_feed_begin_parked(unsigned* depth_ms, unsigned* cursor_age_ms = nullptr);
-// At first startup only, claim 360 ms of fresh live PCM before any game
-// decoder has consumed it. Uses the same exclusive reader and handback.
 bool game_feed_start_cabin(unsigned* depth_ms);
 size_t game_feed_read_parked(int16_t* stereo, size_t frames);
 void game_feed_end_parked(bool resume_native);
-// How loud the next moment of your music on Custom is against the 3 s before it: 0 = silent, 1 = the same.
-float game_feed_ahead();
-// Custom's hidden song was just made to jump: its new stream stays silent until it is recognized.
-void game_audio_song_sent();
-// What it jumped to is to be heard, though it won't be recognized: a break's advert or news (from PR #80).
-void game_audio_let_through();
-// Custom is heard right now (your car on Custom, or a speaker near you): its DJ voice is silenced.
-void game_audio_set_custom_playing(bool on);
-// True if a Custom stream got your music within the last `ms` milliseconds.
-bool game_audio_custom_heard(unsigned ms);
-// For the log: streams replaced and packets of Custom's song that went through unchanged.
-void game_audio_stats(long long* replaced, long long* missed);
+
+// Custom's voice is playing in the game right now (the native radio, every decoder tick).
+void game_audio_note_heard(int feed = 0);
+// True if one of Custom's voices played within the last `ms` milliseconds (a radio near you is on Custom).
+bool game_audio_custom_heard(unsigned ms, int feed = 0);
 
 } // namespace fm

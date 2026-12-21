@@ -609,6 +609,7 @@ std::unique_ptr<Source> open_stream(std::string url, LogFn log, const std::atomi
 class Output {
 public:
     static constexpr int kBuffers = 6;
+    int feed = 0;   // the native station buffer flush() empties
 
     ~Output() { close(); }
 
@@ -666,7 +667,7 @@ public:
     void flush()
     {
         if (dev_) waveOutReset(dev_);   // marks all queued buffers done
-        game_feed_flush();              // the game's copy too: play the new audio at once
+        game_feed_flush(feed);          // the game's copy too: play the new audio at once
     }
 
     // Returns a free buffer's sample pointer, or nullptr after waiting up to wait_ms.
@@ -819,7 +820,14 @@ void RadioEngine::stop()
     if (thread_.joinable()) thread_.join();
 }
 
-void RadioEngine::set_playing(bool p) { playing_ = p; }
+namespace { std::atomic<int> g_media_owner{0}; }
+void engine_set_media_owner(int feed) { g_media_owner = feed; }
+
+void RadioEngine::set_playing(bool p)
+{
+    playing_ = p;
+    if (p && is_spotify(station_.load())) g_media_owner = feed_;   // this engine plays an app now: it steers the apps
+}
 
 int RadioEngine::add_station(Station s)
 {
@@ -895,8 +903,27 @@ int RadioEngine::visible_pos(int i) const
 void RadioEngine::set_shuffle(bool on)
 {
     shuffle_ = on;
+    const int st = station_.load();
+    if (st >= 0 && st < kMaxStations && src_shuffle_[st] >= 0) return;   // the one playing has its own
     reshuffle_req_ = true;
-    if (is_spotify(station_.load())) spotify_set_shuffle(on);
+    if (is_spotify(st)) spotify_set_shuffle(on);
+}
+
+void RadioEngine::set_source_shuffle(int i, int on)
+{
+    if (i < 0 || i >= kMaxStations) return;
+    const bool before = source_shuffle(i);
+    src_shuffle_[i] = on < 0 ? -1 : on != 0;
+    if (i != station_.load() || source_shuffle(i) == before) return;   // else used when it is switched to
+    reshuffle_req_ = true;
+    if (is_spotify(i)) spotify_set_shuffle(source_shuffle(i));
+}
+
+void RadioEngine::set_volume(int v) { volume_ = std::clamp(v, 0, 100); }
+
+void RadioEngine::set_source_volume(int i, int v)
+{
+    if (i >= 0 && i < kMaxStations) src_volume_[i] = std::clamp(v, -1, 100);
 }
 
 void RadioEngine::next_track()
@@ -927,7 +954,7 @@ void RadioEngine::set_tracks(int station, std::vector<YtTrack> tracks)
     std::lock_guard<std::mutex> lk(yt_mu_);
     if (station < 0 || station >= (int)yt_.size()) return;
     // Download one song now, so the station has one ready to start at once the first time too.
-    if (!tracks.empty()) yt_prefetch({tracks[shuffle_ ? (size_t)(GetTickCount64() % tracks.size()) : 0].id});
+    if (!tracks.empty()) yt_prefetch({tracks[source_shuffle(station) ? (size_t)(GetTickCount64() % tracks.size()) : 0].id});
     std::vector<std::string> ids;
     for (const YtTrack& t : tracks)
         if (!server_songs(t.id)) ids.push_back(t.id);   // a server's songs are measured as the files they become
@@ -996,6 +1023,7 @@ void RadioEngine::worker()
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Output out;
+    out.feed = feed_;
     // Playing through the game: the music is paced by the game, a local buffer replaces the device's.
     std::vector<int16_t> feed_buf;
     unsigned long long pace_clock = 0;   // no stream of the game reads Custom: real-time pacing from here
@@ -1005,7 +1033,8 @@ void RadioEngine::worker()
     int src_station = -1;
     unsigned cur_rate_ = 0;
 
-    std::mt19937 rng((unsigned)GetTickCount64());
+    // Each station's engine its own order (they may start at the same moment with the same songs).
+    std::mt19937 rng((unsigned)GetTickCount64() ^ (unsigned)(feed_ + 1) * 2654435761u ^ std::random_device{}());
     std::vector<size_t> order;
     size_t order_pos = 0;
     size_t cur_pos = 0;          // order index of the file now playing
@@ -1018,7 +1047,7 @@ void RadioEngine::worker()
         const bool shuffle = shuffle_.load();
         order.resize(remote ? (tracks ? tracks->size() : 0) : files_.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-        if (shuffle) std::shuffle(order.begin(), order.end(), rng);
+        if (source_shuffle(order_station)) std::shuffle(order.begin(), order.end(), rng);
         order_pos = 0;
         // Try the saved song when selecting a source or loading its list, not when wrapping
         // past an unreadable last song. In order, move the cursor without moving any songs.
@@ -1039,7 +1068,7 @@ void RadioEngine::worker()
         }
         // A YouTube station starts on a song that is already downloaded, if there is one, so it
         // plays at once (the rest download while it plays).
-        if (shuffle && tracks) {
+        if (source_shuffle(order_station) && tracks) {
             const auto& tr = *tracks;
             std::wstring path;
             for (size_t k = 0; k < order.size() && k < 2000; ++k)
@@ -1142,15 +1171,18 @@ void RadioEngine::worker()
     const auto route_capture = [&](int app, float base, float envelope) {
         if (app != capture_target) {
             if (capture_target) spotcap_set(false, 0.f);
-            game_feed_flush();
+            game_feed_flush(feed_);
             capture_target = app;
             reported_reader = false;
         }
         // Only base and per-car volume go into the ring. The envelope is
         // applied at read time so speech need not wait for the 800 ms lead.
         game_feed_set_spotify_gain(app == 1 ? envelope : 1.f);
-        if (app) spotcap_set(true, base, app);
-        game_feed_set_live(app && !spotcap_failed(app));
+        if (app) {
+            spotcap_set_feed(feed_);   // the recording goes into this engine's station (#128)
+            spotcap_set(true, base, app);
+        }
+        game_feed_set_live(app && !spotcap_failed(app), feed_);
     };
     Leveler lev;
     LevelConfig track_level;
@@ -1181,19 +1213,24 @@ void RadioEngine::worker()
         // One slow frame (the game loading a part of the map) is not the game stopping: switching the feed off and on
         // for it made every stream take its place again, heard as the song jumping back and forth.
         const bool play = requested && playing_ && age_ms <= kAppHitchMs;
-        if (!play || media != spot_media || st != order_station) {
-            stop_parked(false);
-            handoff = {};
-            ignition = {};
-            prepare_after = 0;
+        // The streaming apps are shared: one engine steers them (see engine_set_media_owner, PR #128).
+        const bool media_owner = g_media_owner.load() == feed_;
+        if (spot && !media_owner) { Sleep(50); continue; }   // another station's engine has the apps now
+        if (media_owner) {
+            if (!play || media != spot_media || st != order_station) {
+                stop_parked(false);
+                handoff = {};
+                ignition = {};
+                prepare_after = 0;
+            }
+            if (!requested || media != spot_media) {
+                native_lease = false;
+                spotify_set_playback(false, 0.f);
+            }
+            spotify_set_active(requested ? media : 0);
         }
-        if (!requested || media != spot_media) {
-            native_lease = false;
-            spotify_set_playback(false, 0.f);
-        }
-        spotify_set_active(requested ? media : 0);
         if (media != spot_media) { spot_media = media; spot_song = 0; }   // coming back shows its song again
-        if (!spot) {
+        if (!spot && media_owner) {
             if (capture_target) route_capture(0, 0.f, 1.f);
             capture_watch = {};
             spotify_fallback_ = false;
@@ -1213,7 +1250,7 @@ void RadioEngine::worker()
             // Keep all mixer writes in the existing lease-owning controller.
             const SpotifyState sp = spotify_state();
             const int delta = media == 1 ? spotify_car_offset_.load() : 0;
-            const float base = volume_gain(fm::CarLevels::effective(volume_.load(), delta));
+            const float base = volume_gain(fm::CarLevels::effective(volume(), delta));
             const float envelope = std::clamp(fm::SpotifyDialogue::direct(
                 media, gain_.load(), spotify_dialogue_gain_.load()), 0.f, 1.f);
             const bool matched = sp.target == media && sp.found;
@@ -1395,7 +1432,7 @@ void RadioEngine::worker()
             for (const auto& f : files_) kept += idx.count(f);
             log_("custom-radio: music folder changed: %zu songs (%zu new, %zu removed)", nf.size(),
                  nf.size() - kept, files_.size() - kept);
-            if (local_order && shuffle_) {
+            if (local_order && source_shuffle(order_station)) {
                 // Keep the round going: songs already played stay played, new ones go somewhere in the rest.
                 std::vector<bool> seen(nf.size(), false);
                 std::vector<size_t> done, rest;
@@ -1454,6 +1491,9 @@ void RadioEngine::worker()
         double back_s = -1;   // coming back to a source with its own clock: where it has got to
         if (switched) {
             if (src && st != src_station) remember();
+            // A local source with songs of its own (a group's station folder): its songs become the local files.
+            if (stations_[st].url.empty() && !stations_[st].youtube && stations_[st].media == 0 && stations_[st].files)
+                files_ = *stations_[st].files;
             order_station = st;
             tracks = latest;
             reshuffle(true);
@@ -1722,17 +1762,12 @@ void RadioEngine::worker()
             // PC's sound device. A device that stalls for a moment (a headset, a driver, Bluetooth) no
             // longer stops Custom's music in the game, and a game that reads ahead finds music ready.
             constexpr long long kFeedTarget = 48000LL * 7 / 10;   // keep about 0.7 s ready
-            const long long depth = game_feed_depth();
+            const long long depth = game_feed_depth(feed_);
             if (depth >= 0) {
                 pace_clock = 0;
                 if (depth >= kFeedTarget) { Sleep(5); continue; }
-            } else if (const long long held = game_feed_hand_depth(); held >= 0) {
-                // The game read Custom moments ago and is switching to its next song (a new stream): hold
-                // here, so the new stream carries on where the last one stopped (issue #30).
-                pace_clock = 0;
-                if (held >= kFeedTarget) { Sleep(5); continue; }
             } else {
-                // No stream of the game reads Custom right now: keep time like a radio playing on.
+                // None of Custom's voices reads right now: keep time like a radio playing on.
                 const unsigned long long now = GetTickCount64();
                 if (!pace_clock) { pace_clock = now; pace_ms = 0.0; }
                 if (pace_ms > (double)(now - pace_clock) + 300.0) { Sleep(5); continue; }
@@ -1781,11 +1816,11 @@ void RadioEngine::worker()
         }
         if (got > 0) {
             if (through_game) {
-                const float v = volume_gain(volume_.load());
-                game_feed_push(buf, got, src->rate, v);
+                const float v = volume_gain(volume());
+                game_feed_push(buf, got, src->rate, v, feed_);
                 if (pace_clock) pace_ms += got * 1000.0 / src->rate;
             } else {
-                out.submit(got, volume_.load(), gain_.load(), spatial());
+                out.submit(got, volume(), gain_.load(), spatial());
             }
             played += got;
             np_pos_ = played;

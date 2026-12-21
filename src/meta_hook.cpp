@@ -29,6 +29,10 @@ constexpr uint32_t kTypeRadioStationSettings = 0x36;
 using MetaLookupFn = void*(__fastcall*)(void* store, uint32_t hash, uint32_t type);
 MetaLookupFn g_orig = nullptr;
 std::atomic<void*> g_custom_settings{nullptr};
+// The stations of your own: {hash, settings}.
+constexpr int kOwn = 64;   // the stations on the wheel, and the ones a save may still name (hidden or removed)
+std::atomic<uint32_t> g_own_hash[kOwn] = {};
+std::atomic<void*> g_own_settings[kOwn] = {};
 bool g_installed = false;
 
 void* __fastcall detour(void* store, uint32_t hash, uint32_t type)
@@ -36,6 +40,10 @@ void* __fastcall detour(void* store, uint32_t hash, uint32_t type)
     if (hash == kCustomHash && type == kTypeRadioStationSettings) {
         if (void* s = g_custom_settings.load()) return s;
     }
+    if (type == kTypeRadioStationSettings)
+        for (int i = 0; i < kOwn; ++i)
+            if (hash && g_own_hash[i].load() == hash)
+                if (void* s = g_own_settings[i].load()) return s;
     return g_orig(store, hash, type);
 }
 
@@ -85,5 +93,15 @@ bool meta_hook_install(LogFn L)
 }
 
 void meta_hook_set_custom_settings(void* settings) { g_custom_settings = settings; }
+void meta_hook_set_station_settings(uint32_t hash, void* settings)
+{
+    for (int i = 0; i < kOwn; ++i)
+        if (g_own_hash[i].load() == hash || !g_own_hash[i].load()) {
+            g_own_settings[i] = settings;
+            g_own_hash[i] = hash;
+            return;
+        }
+    // (more than kOwn: the rest resolve as the game does without the mod)
+}
 
 } // namespace fm

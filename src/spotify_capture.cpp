@@ -46,6 +46,7 @@ std::atomic<std::uint64_t> g_signal_ms{0};
 // activation or a packet from the previous source must never restart a feed.
 std::mutex g_route_mu;
 std::uint64_t g_epoch = 0;
+std::atomic<int> g_cap_feed{0};   // The station buffer the recording goes into
 std::atomic<float> g_boost{1.0f};         // Spotify extra loudness on top of automatic level (1 = none)
 std::atomic<float> g_apple_boost{1.0f};   // Apple Music extra loudness on top of automatic level (1 = none)
 std::thread g_thread;
@@ -293,7 +294,7 @@ void run_linux_bridge()
             {
                 std::lock_guard<std::mutex> lock(g_route_mu);
                 if (!g_on.load() || epoch != g_epoch) break;
-                game_feed_push(pcm.data(), n, 48000, g_gain.load());
+                game_feed_push(pcm.data(), n, 48000, g_gain.load(), g_cap_feed.load());
                 if (std::any_of(pcm.data(), pcm.data() + 2*n, [](int16_t v) { return v != 0; }))
                     g_signal_ms = now;
             }
@@ -519,7 +520,7 @@ void run()
                 {
                     std::lock_guard<std::mutex> lock(g_route_mu);
                     if (!g_on.load() || epoch != g_epoch) break;
-                    game_feed_push(pcm.data(), frames, cap_rate.rate, g_gain.load());
+                    game_feed_push(pcm.data(), frames, cap_rate.rate, g_gain.load(), g_cap_feed.load());
                     if (target == 1 && signal) g_signal_ms = stamp;
                 }
                 if (target == 1 && signal && stamp >= next_signal_log && g_log) {
@@ -559,6 +560,8 @@ void spotcap_stop()
     if (g_thread.joinable()) g_thread.join();
     spotcap_set(false, 0.f);
 }
+
+void spotcap_set_feed(int feed) { g_cap_feed = feed; }
 
 void spotcap_set(bool on, float gain, int target)
 {

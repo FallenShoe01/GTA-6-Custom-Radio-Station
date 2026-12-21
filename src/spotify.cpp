@@ -497,6 +497,7 @@ void run()
     GlobalSystemMediaTransportControlsSession cur{nullptr};   // the player being steered
     bool you_paused = false;      // you paused the player in its app while Custom played it
     ULONGLONG our_pause_at = 0;   // when Custom last paused the player (its status lags behind)
+    ULONGLONG play_asked_at = 0;  // when Custom last asked it to play (a play that lands mid-pause is dropped: asked again)
     bool seen_playing = false;    // playing at the last look
     bool unmute_next = false;     // unmute it with the next volume change
     ULONGLONG next_poll = 0;
@@ -752,7 +753,17 @@ void run()
                     }
                     // Played again soon after Custom paused it: the player may still report playing
                     // (its status lags), so ask it to play anyway, or it stays paused.
-                    else if (want && !you_paused && (!is_playing || GetTickCount64() - our_pause_at < 3000)) s.TryPlayAsync().get();
+                    else if (want && !you_paused && (!is_playing || GetTickCount64() - our_pause_at < 3000)) {
+                        s.TryPlayAsync().get();
+                        play_asked_at = GetTickCount64();
+                    }
+                } else if (want && !you_paused && !is_playing && GetTickCount64() - our_pause_at < 6000 &&
+                           GetTickCount64() - play_asked_at >= 700) {
+                    // Asked to play while its own pause was still landing: the player dropped the play. Ask again
+                    // (for a few seconds after Custom's pause only: a pause you make in the app is still kept).
+                    s.TryPlayAsync().get();
+                    play_asked_at = GetTickCount64();
+                    L("media: %s: asked to play again (the last play came while it was still pausing)", kName[target]);
                 } else if (want && seen_playing && !is_playing && GetTickCount64() - our_pause_at >= 3000) {
                     // Paused in its app while Custom plays it (not Custom's own pause catching up).
                     you_paused = true;   // you paused it in the app while Custom played it

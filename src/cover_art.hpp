@@ -35,7 +35,7 @@ public:
     // for a song that has none.
     std::shared_ptr<const CoverImage> tick(const std::string& key, const std::wstring& file,
                                             const std::shared_ptr<const std::vector<uint8_t>>& art,
-                                            const std::string& what = {});
+                                            const std::string& what = {}, const std::wstring& fallback = {});
 
 private:
     struct Request {
@@ -43,6 +43,7 @@ private:
         std::wstring file;
         std::shared_ptr<const std::vector<uint8_t>> art;
         std::string what;   // the song, for the log
+        std::wstring fallback;   // a picture for a song that has none (the station's own logo), or empty
     };
     void worker();
     bool load(const Request& r, std::shared_ptr<const CoverImage>& out);

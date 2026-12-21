@@ -403,6 +403,8 @@ const RECORDING: u32 = 16;
 const TYPING: u32 = 32;
 const RESET_ALL: u32 = 64;
 const PAD_CAPTURE: u32 = 256;
+// A child page that is the tab itself (a list): Back leaves Settings.
+const TOP: u32 = 512;
 fn can_reset(ix: usize) -> u8 {
     u8::from(
         screen_lock()
@@ -1604,7 +1606,7 @@ fn dispatch(s: &Screen, cat: u32, line: u32, msg: u32, editor_navigation: bool) 
         return Handled;
     }
     if msg == BACK {
-        return if flags & CHILD != 0 {
+        return if flags & CHILD != 0 && flags & TOP == 0 {
             Post(7, first, first_row.token)
         } else {
             Pass
@@ -1745,14 +1747,21 @@ unsafe fn bind_page_state(this: *mut c_void, cat: u32, refocus: bool) {
         }
         if refocus {
             let set: PushInt = std::mem::transmute(base + RVA_PUSH_I32);
-            set(
-                (this as usize + 0x1b70) as *mut i32,
-                position as i32,
-                path,
-                FOCUSED_INDEX,
-            );
+            let focused = (this as usize + 0x1b70) as *mut i32;
+            // The setter (game+388560) does nothing when the value is unchanged, but the rebuilt list
+            // has gone back to its top: a row that keeps its place (one that opens or closes the rows
+            // under it) would lose the selection. Move it away first, then back.
+            if let Some(other) = nudge(*focused, position as i32) {
+                set(focused, other, path, FOCUSED_INDEX);
+            }
+            set(focused, position as i32, path, FOCUSED_INDEX);
         }
     }
+}
+
+/// A different index to set first when the selection would not change, so the game hears it.
+fn nudge(current: i32, position: i32) -> Option<i32> {
+    (current == position).then_some(if position > 0 { position - 1 } else { position + 1 })
 }
 
 pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
@@ -1909,6 +1918,13 @@ mod tests {
         let mut rows = [("Wheel volume", priority(0)), ("Shortcut", priority(1))];
         rows.sort_by_key(|x| std::cmp::Reverse(x.1));
         assert_eq!(rows[0].0, "Wheel volume");
+    }
+
+    #[test]
+    fn refocus_reaches_the_game_even_when_the_row_keeps_its_place() {
+        assert_eq!(nudge(3, 3), Some(2));
+        assert_eq!(nudge(0, 0), Some(1));
+        assert_eq!(nudge(5, 2), None);
     }
 
     #[test]
@@ -2212,6 +2228,13 @@ mod tests {
                 Dispatch::Post(7, 3, 17)
             );
         }
+        page[3].flags = CHILD | TOP;
+        assert!(unsafe { cr_publish(page.as_ptr(), 4) });
+        refresh_model();
+        assert_eq!(
+            dispatch(screen_lock().as_ref().unwrap(), cats[0], 0, BACK, false),
+            Dispatch::Pass
+        );
         // Verify what the game sees, and the zero-based events returned
         // when the user adjusts a normalized audio or non-unit slider.
         for (min, span, step, at, expected) in [

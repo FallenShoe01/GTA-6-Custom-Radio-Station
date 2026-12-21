@@ -76,7 +76,7 @@ static int direct_settings_flow() {
         }); return shown;
     };
     m.open();
-    T(m.view().title=="Playback & volume" && m.view().active_tab==0 && m.view().tabs.size()==6);
+    T(m.view().title=="Playback & volume" && m.view().active_tab==0 && m.view().tabs.size()==7);
     T(glyph("L1",Face::prompt_ps,tabs_y,.11f) && glyph("R1",Face::prompt_ps,tabs_y,.11f));
     T(glyph("Cross",Face::prompt_ps,footer_y,1) && glyph("Circle",Face::prompt_ps,footer_y,1));
     T(painted("Custom Radio Settings",0,tabs_y));
@@ -564,9 +564,9 @@ static int stock_settings_layout() {
     m.pointer_up(hidden_row.x+.02f,hidden_row.y+.02f,before.page_at+500);
     T(m.view().selected == before.selected && m.view().title == before.title);
     T(fit_text("WWWWWWWWWWWW",10,[](const auto &s){return (float)s.size();})=="WWWWWWW...");
-    T(m.view().active_tab == 0 && m.view().tabs.size() == 6);
+    T(m.view().active_tab == 0 && m.view().tabs.size() == 7);
     const auto tabs=m.view().tabs;
-    T(tab_area(2,tabs).w<tab_area(3,tabs).w && tab_area(6,tabs).x<info_x);
+    T(tab_area(3,tabs).w<tab_area(4,tabs).w && tab_area(7,tabs).x<info_x);
     int centered=0;
     paint(m.view(),[](auto...){},[&](float x,float y,const std::string &text,unsigned c,Face face){
         if(face!=Face::tab || centered>=int(tabs.size()))return;
@@ -574,14 +574,14 @@ static int stock_settings_layout() {
         if(text==short_tab(tabs[centered]) && x==area.x+area.w/2 && y==area.y+area.h/2 &&
            c==(centered ? stock::label_off : stock::label_on))++centered;
     });
-    T(centered==6);
-    for(int i=1;i<=6;++i) {
-        const int slot=i%6;
+    T(centered==7);
+    for(int i=1;i<=7;++i) {
+        const int slot=i%7;
         const auto a=tab_area(slot,tabs);
         m.click(a.x+a.w/2,a.y+a.h/2);
         T(m.view().title==tabs[slot]);
     }
-    std::cout<<"Decoded Settings: six centered content-width tabs with matching mouse targets.\n";
+    std::cout<<"Decoded Settings: seven centered content-width tabs with matching mouse targets.\n";
     auto a = tab_area(1);
     m.hover(a.x + .01f, a.y + .01f);
     T(m.view().title == "Playback & volume");
@@ -681,7 +681,7 @@ static int stock_reference_geometry() {
         switch_ink |= x<.55f && text=="Shuffle" && c==focus_ink;
         heading |= text=="Custom Radio Settings" && face==Face::heading;
     });
-    T(selected && switch_ink && heading && tab_shapes==6 && ops<=fm::surface::draw_capacity);
+    T(selected && switch_ink && heading && tab_shapes==7 && ops<=fm::surface::draw_capacity);
     m.move(-100);
     paint(m.view(),[&](float x,float y,float,float,unsigned c,Shape) {
         pink |= c==accent && x>.34f && y<.38f;
@@ -735,7 +735,7 @@ static int organized_settings_flow() {
     bool spotify_capture_failed = false;
     std::map<std::string, std::string> disk{
         {"level_songs", "1"}, {"wheel_volume", "1"}, {"spotify", "1"}, {"spotify_player", "app"},
-        {"key_next_track", "F4"}, {"pad_next_track", "R1+CROSS"}, {"silence_clone", "0"},
+        {"key_next_track", "F4"}, {"pad_next_track", "R1+CROSS"}, {"spatial_sound", "0"},
         {"outside_range", "63"}, {"unknown", "keep"}
     };
     m.act.audio = [&] { return audio; };
@@ -837,7 +837,7 @@ static int organized_settings_flow() {
                 }
             }
     }
-    T(disk.at("silence_clone") == "0" && disk.at("outside_range") == "63" && disk.at("unknown") == "keep");
+    T(disk.at("spatial_sound") == "0" && disk.at("outside_range") == "63" && disk.at("unknown") == "keep");
     std::cout << "Organized settings: INI-only isolation, stacked categories, conditional audio/source controls, "
                  "and independent keyboard/controller rebinding passed.\n";
     return 0;

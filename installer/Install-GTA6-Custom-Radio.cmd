@@ -627,10 +627,10 @@ function Copy-ModFiles([string]$src, [string]$dir, [string]$profilePath) {
             }
         }
     }
-    # The mod's own data: always the new version.
+    # Earlier versions' song fingerprints: no longer used (Custom is a native station).
     foreach ($f in @('custom-index.lsix', 'dj-index.lsix')) {
-        $s = Join-Path $srcData $f
-        if (Test-Path -LiteralPath $s -PathType Leaf) { Copy-Item -LiteralPath $s -Destination (Join-Path $data $f) -Force }
+        $old = Join-Path $data $f
+        if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }
     }
     foreach ($f in @('README.txt', 'LICENSE.txt', 'LICENSE-NativeUI.txt', 'LICENSE-MinHook.txt', 'SOURCE.txt')) {
         $s = Join-Path $src $f

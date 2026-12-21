@@ -10,7 +10,7 @@
 namespace fm::menu {
 static const std::string youtube_access =
     "Videos and playlists must be public or unlisted. Private links won't play.";
-static const char *groups[] = {"Playback & volume", "Music sources", "World radios", "Wheel & appearance", "Controls"};
+static const char *groups[] = {"Playback & volume", "Music sources", "Stations", "World radios", "Wheel & appearance", "Controls"};
 struct Binding {
     const char *label, *key, *pad;
     Tier tier;
@@ -34,7 +34,8 @@ static constexpr Binding bindings[] = {
     {"Next song (wheel)", "", "pad_wheel_next_track", Tier::advanced},
     {"Previous song (wheel)", "", "pad_wheel_prev_track", Tier::advanced},
 };
-static constexpr int playback_tab=0, sources_tab=1, advanced_tab=5;
+static constexpr int playback_tab=0, sources_tab=1, stations_tab=2, advanced_tab=6;
+static_assert(std::size(stock::tabs)==advanced_tab+1 && std::size(groups)==advanced_tab);
 static constexpr char advanced_title[]="Advanced settings";
 static constexpr char exit_warning[]="Unsaved progress may be lost.";
 static std::string confirmed_game_exit(const Actions& actions) {
@@ -350,6 +351,8 @@ bool Menu::show_field(const Field &f, Tier tier) const {
             && !opened_without_spotify_capture;
     }
     if (f.key == "hide_uninstalled") return get("spotify") == "1" || get("tidal") == "1";
+    // Stations of their own play through the game's speakers, on the wheel.
+    if (f.key == "separate_stations") return get("game_sound") == "1" && upper(get("mode")) == "WHEEL";
     if (f.key == "apple_music_player" || f.key == "apple_music_launch" || f.key == "apple_music_boost") {
         if (get("apple_music") != "1") return false;
         if (f.key == "apple_music_launch") return upper(get("apple_music_player")) != "BROWSER";
