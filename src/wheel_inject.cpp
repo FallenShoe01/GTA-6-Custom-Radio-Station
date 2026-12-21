@@ -41,11 +41,16 @@ constexpr uint32_t O_CHANGE = 0x978, O_CUR = 0xF60;
 constexpr uint32_t ST_SIZE = 0x668;     // PS5 0x670, minus the 8-byte shift seen on PC
 constexpr uint32_t ST_ASSET = 0x360;
 constexpr uint32_t AS_OFF = 0x700, AS_MAX = 0x400;
+// Memory for one copied station: the station at +0, its RadioStationSettings at +AS_OFF, then zeros. The game reads
+// past the settings we copy: tuning a car by the station's hash (the double-tap, a save) read settings+0x904, which
+// was past the end of a 0x1000-byte copy, and crashed the game. One 64 KiB block (what Windows sets aside for any
+// allocation anyway) keeps such reads in zeroed memory of ours.
+constexpr uint32_t kStationBytes = 0x10000;
 constexpr uint32_t ICON_DONOR = 0x914C61B6u;
 constexpr uint32_t kTemplateStationHash = 0xFD094486u;   // joaat("radio_mudclub"), Thrillbilly Mud Club Radio
 
 uintptr_t g_obj = 0;
-uint8_t* g_clone = nullptr;   // 0x1000 bytes: station at +0, asset at +0x700
+uint8_t* g_clone = nullptr;   // kStationBytes: station at +0, asset at +0x700
 bool g_built = false;
 int g_icon_slot = -1;
 uint64_t g_custom_logo_code = 0;
@@ -304,17 +309,17 @@ void ui_record(LogFn L, uint32_t wheel, uint32_t hash, uint64_t own_logo, uint32
     L("wheel: ui table moved to %p with a %08X record (label %08X) %s", g_tab, hash, label, ok ? "ok" : "FAILED");
 }
 
-// A copy of the template station in `dst` (0x1000 bytes, made here), with the station hash `hash`. Custom's (the first)
+// A copy of the template station in `dst` (kStationBytes, made here), with the station hash `hash`. Custom's (the first)
 // also takes the genre; the others have none (only the player tunes to them).
 bool build_station(LogFn L, uintptr_t tpl, uint8_t*& dst, uint32_t hash)
 {
     if (!dst) {
-        dst = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        dst = static_cast<uint8_t*>(VirtualAlloc(nullptr, kStationBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
         if (!dst) { L("wheel: VirtualAlloc failed"); return false; }
     }
     uint8_t* const g_clone = dst;   // (the code below was written for Custom's copy)
     const bool custom = hash == kCustomHash;
-    memset(g_clone, 0, 0x1000);
+    memset(g_clone, 0, kStationBytes);
     if (!rd(tpl, g_clone, ST_SIZE)) { L("wheel: template unreadable"); return false; }
 
     // Rebase pointers that point inside the template onto the clone.
