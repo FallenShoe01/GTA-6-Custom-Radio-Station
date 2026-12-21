@@ -162,7 +162,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     data=kept;data["mode"]="wheel";data["game_sound"]="1";
     p.open(a);p.tab(1);
     REQUIRE(fm::pause_row::publish(p) && has("sources.open") && row("sources.open").section=="LIBRARY");
-    REQUIRE(change("sources.open") && has("src.0") && has("src.2") && !has("sources.open"));
+    REQUIRE(change("sources.open") && has("src.0") && has("src.2") && (row("src.0").flags & NativeRow::child));
     REQUIRE(row("src.0").label=="Local Music" && row("src.0").kind==NativeRow::toggle && row("src.0").current==1);
     REQUIRE(row("src.2").current==0 && row("src.1").section=="YOUR SOURCES" && (row("src.0").flags & NativeRow::focus));
     REQUIRE(change("src.1",0) && switched=="yt:1 off" && row("src.1").current==0 && (row("src.1").flags & NativeRow::focus));
