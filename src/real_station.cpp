@@ -337,6 +337,7 @@ Own g_own[kStations];
 // Ad and news breaks (#106): one station (Custom or one of your own) has the break table (see real_station_break_begin)
 // for a moment. Meanwhile the table and bag upkeep leaves that station alone.
 std::atomic<int> g_break{-1};
+std::atomic<uint64_t> g_break_grace{0};   // until then, track starts are an ad break's skips (not a loop)
 
 uint8_t* make_table(int i, uint64_t entry8)
 {
@@ -637,7 +638,11 @@ uint64_t __fastcall d_track_start(void* player, uint64_t a2, uint64_t a3, uint64
 {
     const int s = station_of_player(static_cast<uint8_t*>(player));
     if (s >= 0) {
-        if (start_burst(s))
+        // An ad break's search skips through the station's items quickly on purpose (and, just after it, the skip back
+        // to your song): not a loop. It counted as one and sent every station back to The Vault's table for the rest
+        // of the session.
+        const bool break_skips = g_break.load() == s || GetTickCount64() < g_break_grace.load();
+        if (!break_skips && start_burst(s))
             back_one_step(g_many.load(std::memory_order_relaxed) ? "20 track starts of the station you're tuned to within 3 s"
                           : s ? "8 track starts of one of your stations within 3 s" : "8 Custom track starts within 3 s");
         if (uint32_t(a2) == kVaultSoundId && g_step.load() < 2) a2 = kIds[s].sound;   // The Vault's track: the station's sound
@@ -879,6 +884,7 @@ bool hook(uintptr_t rva, void* detour, void** orig, const char* name)
 
 bool real_station_break_begin(int i)
 {
+    g_break_grace = GetTickCount64() + 6000;
     if (i < 0 || i >= kStations) return false;
     if (g_step.load() >= 1) return true;   // fallback: the stations have their old tables, with the adverts, already
     Own& w = g_own[i];
@@ -907,6 +913,7 @@ bool real_station_break_begin(int i)
 
 void real_station_break_end()
 {
+    g_break_grace = GetTickCount64() + 6000;   // the skip back to your song comes next
     const int i = g_break.exchange(-1);
     if (i < 0 || i >= kStations) return;
     Own& w = g_own[i];
