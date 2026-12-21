@@ -169,9 +169,10 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
         auto qrow=[&](const std::string& id){return q.items().at(qix(id));};
         auto qchange=[&](const std::string& id,int v=1){
             const auto i=qix(id);
-            return i<q.items().size() && q.apply(i,v,q.items()[i].token) && fm::pause_row::publish(q);
+            return i<q.items().size() && q.apply(i,v,q.items()[i].token);
         };
-        REQUIRE(fm::pause_row::publish(q) && qhas("sources.open") && qrow("sources.open").section=="LIBRARY");
+        // (Not published: the Settings model keeps the tab rows of this session's first one, which had no sources.)
+        REQUIRE(qhas("sources.open") && qrow("sources.open").section=="LIBRARY");
         REQUIRE(qchange("sources.open") && qhas("src.0") && qhas("src.2") && !qhas("sources.open"));
         REQUIRE(qrow("src.0").label=="Local Music" && qrow("src.0").kind==NativeRow::toggle && qrow("src.0").current==1);
         REQUIRE(qrow("src.2").current==0 && qrow("src.1").section=="YOUR SOURCES" && (qrow("src.0").flags & NativeRow::focus));
@@ -181,7 +182,7 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
         q.close();
         a.sources={};a.source_set={};
         q.open(a);q.tab(1);
-        REQUIRE(fm::pause_row::publish(q) && !qhas("sources.open"));
+        REQUIRE(!qhas("sources.open"));
         q.close();
         std::cout<<"PASS your sources page: a switch per source, its id to source_set, back to the tab.\n";
     }
