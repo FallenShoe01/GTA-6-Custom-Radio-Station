@@ -28,6 +28,10 @@ int wheel_station_room();
 // Adds the Custom station to the radio wheel (no-op if it is already there). Logs every step.
 bool wheel_inject(LogFn log);
 bool wheel_custom_on_wheel();
+// Custom kept off the wheel (the plugin locks it; wheel_inject doesn't add it again), and whether it was ever built.
+void wheel_set_custom_hidden(bool hidden);
+bool wheel_custom_hidden();
+bool wheel_custom_built();
 // This station (Custom or one of yours, from wheel_native_station) is on the radio wheel now.
 bool wheel_station_on_wheel(uintptr_t station);
 // 0 = default donor logo, N = use the logo of wheel station N (1-based). Applies on next inject.

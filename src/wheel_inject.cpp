@@ -562,6 +562,13 @@ bool wheel_custom_on_wheel()
     return false;
 }
 
+// Custom off the wheel (Multiple stations, show_custom=0): the plugin takes it off with the game's own lock; while
+// that is wanted, Custom is not added again here.
+std::atomic<bool> g_custom_hidden{false};
+void wheel_set_custom_hidden(bool hidden) { g_custom_hidden = hidden; }
+bool wheel_custom_hidden() { return g_custom_hidden.load(); }
+bool wheel_custom_built() { return g_obj && g_built; }
+
 bool wheel_custom_is_current()
 {
     return g_obj && g_built && (uintptr_t)rq(g_obj + O_CUR) == (uintptr_t)g_clone;
@@ -570,7 +577,7 @@ bool wheel_custom_is_current()
 bool wheel_inject(LogFn L)
 {
     if (!find_object(L)) return false;
-    if (wheel_custom_on_wheel()) { inject_extras(L); return true; }
+    if (wheel_custom_on_wheel() || (g_built && g_custom_hidden.load())) { inject_extras(L); return true; }
 
     const uint32_t count = rd32(g_obj + O_COUNT), wheel = rd32(g_obj + O_WHEEL);
     L("wheel: obj %llx count %u wheel %u", (unsigned long long)g_obj, count, wheel);

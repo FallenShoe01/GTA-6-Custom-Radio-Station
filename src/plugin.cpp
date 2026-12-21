@@ -229,6 +229,7 @@ struct Config {
     bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
     bool game_sound = true;                           // Custom is a native station of the game (real_station.cpp)
     bool separate_stations = false;                   // Every source and stations\ folder its own station
+    bool show_custom = true;                          // Custom on the radio wheel (off: only with Multiple stations)
     int station_limit = fm::kMaxExtraStations;        // at most this many stations of your own on the wheel (lower only)
     float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
@@ -893,6 +894,7 @@ Config parse_config(const std::string& text)
         else if (k == "OUTSIDE_VOLUME") c.outside_volume = bounded_setting("outside_volume", v, c.outside_volume);
         else if (k == "GAME_SOUND") c.game_sound = atoi(v.c_str()) != 0;
         else if (k == "SEPARATE_STATIONS") c.separate_stations = atoi(v.c_str()) != 0;
+        else if (k == "SHOW_CUSTOM") c.show_custom = atoi(v.c_str()) != 0;
         else if (k == "STATION_LIMIT") c.station_limit = std::clamp(atoi(v.c_str()), 0, (int)fm::kMaxExtraStations);
         else if (k == "PLAY_FROM_RADIOS") c.play_from_radios = atoi(v.c_str()) != 0;
         else if (k == "RADIO_RANGE") c.radio_range = bounded_setting("radio_range", v, c.radio_range);
@@ -2741,6 +2743,55 @@ void apply_game_sound()
     if (g_game_sound) apply_world_own();
 }
 
+// The first of your stations on the radio wheel now (its hash; 0: none).
+uint32_t first_own_on_wheel()
+{
+    for (size_t i = 0; i < g_extras.size(); ++i) {
+        const uintptr_t st = fm::wheel_native_station(int(i) + 1);
+        if (st && fm::wheel_station_on_wheel(st)) return g_extras[i].hash;
+    }
+    return 0;
+}
+// Where double-tap D-pad Right tunes: Custom, or with Custom off the wheel your first station (0: nowhere).
+uint32_t double_tap_target()
+{
+    if (!fm::wheel_custom_hidden()) return fm::wheel_custom_on_wheel() ? fm::kCustomHash : 0;
+    return first_own_on_wheel();
+}
+
+// Custom on the radio wheel (Stations tab, show_custom): with Multiple stations running, Custom can leave the wheel
+// while the game runs. The game's own LOCK_RADIO_STATION takes it off (the game rebuilds the wheel about a second
+// later; a car on Custom moves on to another station) and _UNLOCK_RADIO_STATION puts it back. Custom stays built
+// the whole time, so whatever falls back to Custom (a station that went missing, a save) still finds it. Only while
+// one of your stations is on the wheel: the wheel is never left with none of the mod's stations.
+void custom_wheel_tick(const vise::game::NativeInvoker& inv)
+{
+    static bool s_locked = false;
+    static uint64_t s_at = 0;
+    static int s_said = 0;   // (a lock the game doesn't take is tried every 3 s: logged only so often)
+    const bool hide = g_cfg.wheel_mode && !g_extras.empty() && !g_cfg.show_custom &&
+                      (s_locked || first_own_on_wheel() != 0);
+    fm::wheel_set_custom_hidden(hide);
+    fm::world_mix_set_custom_off(&logf, hide);
+    if (!fm::wheel_custom_built()) return;
+    const uint64_t now = GetTickCount64();
+    if (now - s_at < 3000) return;   // (the wheel's rebuild takes about a second)
+    const bool on = fm::wheel_custom_on_wheel();
+    if (hide && on) {
+        const bool ok = inv.invoke_void(N::AUDIO::LOCK_RADIO_STATION, fm::kCustomHash);
+        s_at = now;
+        s_locked = s_locked || ok;
+        if (s_said++ < 12)
+            logf("stations: Custom %s", ok ? "taken off the radio wheel (Custom on the radio wheel: off)" : "could not be taken off the wheel");
+    } else if (!hide && s_locked) {
+        if (on) { s_locked = false; return; }
+        const bool ok = inv.invoke_void(N::AUDIO::_UNLOCK_RADIO_STATION, fm::kCustomHash);
+        s_at = now;
+        if (ok) s_locked = false;
+        if (s_said++ < 12) logf("stations: Custom %s", ok ? "back on the radio wheel" : "could not be put back on the wheel");
+    }
+}
+
 void set_vehicle_radio_volume(const vise::game::NativeInvoker& inv, const vise::NativeHandle& veh, float v)
 {
     if (!veh.valid()) return;
@@ -4032,6 +4083,7 @@ void VISE_CALL on_tick(void*, double dt)
 
     // Radio wheel: add Custom once the name is settled (retries a few times, then gives up). Waits while
     // game sound is still being hooked: the copied station is built differently with and without it.
+    custom_wheel_tick(inv);
     if (g_cfg.wheel_mode && g_text_state == 2 && g_wheel_fails < 5 && g_game_sound_tries == 0) {
         g_wheel_retry -= dt;
         if (g_wheel_retry <= 0.0) {
@@ -4149,31 +4201,53 @@ void VISE_CALL on_tick(void*, double dt)
             }
             // Double-tap D-pad Right (#117): the radio on and on Custom, like the game's double-tap Left turns it on
             // and off. D-pad Right alone (a combo with another button is someone's binding); two presses within
-            // 0.35 s. Not in the first seconds in a car (the radio is still being set up), and only with Custom on
-            // the wheel: tuning a car the game can't put on Custom has crashed it after a load (1.0.0).
+            // 0.35 s. The tune itself waits until it is safe: the game's tune call faulted on a car you were
+            // getting out of and crashed the game a moment later (also seen after a load on 1.0.0). So it runs only
+            // while you sit in the car (not getting in or out), the radio isn't retuning and that has held for
+            // 0.4 s; otherwise it is dropped after 1.5 s. One faulted call turns the double-tap off until the
+            // game restarts.
             {
-                static uint64_t s_tap_ms = 0;
-                static double s_seated = 0.0;
+                static uint64_t s_tap_ms = 0, s_pending_ms = 0;
+                static double s_seated = 0.0, s_pending = -1.0, s_safe = 0.0;
+                static bool s_broken = false;
                 s_seated = same(veh, previous_car_for_tap) ? s_seated + dt : 0.0;
                 previous_car_for_tap = veh;
                 const bool tap = (g_pad_now & XINPUT_GAMEPAD_DPAD_RIGHT) && !(g_pad_prev & XINPUT_GAMEPAD_DPAD_RIGHT) &&
                                  (g_pad_now & ~XINPUT_GAMEPAD_DPAD_RIGHT) == 0;
-                if (tap && g_cfg.double_tap_custom && !g_game_paused) {
+                if (tap && g_cfg.double_tap_custom && !g_game_paused && !s_broken) {
                     const uint64_t now_ms = GetTickCount64();
                     if (s_tap_ms && now_ms - s_tap_ms <= 350) {
                         s_tap_ms = 0;
-                        if (on && h == fm::kCustomHash) {
-                            // Already on Custom: nothing to do.
-                        } else if (s_seated < 2.0 || !fm::wheel_custom_on_wheel()) {
-                            logf("custom-radio: double-tap Right: not now (%s)",
-                                 s_seated < 2.0 ? "just got in" : "Custom isn't on the radio wheel");
-                        } else {
-                            const auto r = inv.try_call<bool>(N::AUDIO::_CHANGE_ENTITY_RADIO_STATION, veh, fm::kCustomHash, true, false);
-                            logf("custom-radio: double-tap Right: radio on Custom (%s)",
-                                 r.has_value() ? (*r ? "ok" : "the game said no") : "call failed");
-                        }
+                        s_pending = 0.0;
+                        s_pending_ms = now_ms;
+                        s_safe = 0.0;
                     } else {
                         s_tap_ms = now_ms;
+                    }
+                }
+                // (counted by the clock: out of the car this code doesn't run, and a tap must not fire in the next car)
+                if (s_pending >= 0.0) s_pending = (GetTickCount64() - s_pending_ms) / 1000.0;
+                if (s_pending >= 0.0) {
+                    const uint32_t target = double_tap_target();
+                    const bool sitting = inv.try_call<bool>(N::PED::IS_PED_SITTING_IN_VEHICLE, ped, veh).value_or(false);
+                    const bool retuning = inv.try_call<bool>(N::AUDIO::IS_RADIO_RETUNING).value_or(true);
+                    s_safe = sitting && !retuning && s_seated >= 2.0 && !g_game_paused ? s_safe + dt : 0.0;
+                    if (on && h_game == target && target) {
+                        s_pending = -1.0;   // already there: nothing to do
+                    } else if (!target) {
+                        logf("custom-radio: double-tap Right: not now (%s)", fm::wheel_custom_hidden()
+                             ? "Custom is hidden and none of your stations is on the wheel" : "Custom isn't on the radio wheel");
+                        s_pending = -1.0;
+                    } else if (s_safe >= 0.4) {
+                        s_pending = -1.0;
+                        const auto r = inv.try_call<bool>(N::AUDIO::_CHANGE_ENTITY_RADIO_STATION, veh, target, true, false);
+                        if (!r.has_value()) s_broken = true;
+                        logf("custom-radio: double-tap Right: radio on %s (%s)", target == fm::kCustomHash ? "Custom" : "your station",
+                             !r.has_value() ? "call failed; double-tap off until the game restarts" : *r ? "ok" : "the game said no");
+                    } else if (s_pending > 1.5) {
+                        logf("custom-radio: double-tap Right: not now (%s)", !sitting ? "not sitting in the car"
+                             : retuning ? "the radio is retuning" : "just got in");
+                        s_pending = -1.0;
                     }
                 }
             }

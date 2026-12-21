@@ -49,6 +49,7 @@ An optional **Exit Game** pause entry requires `exit_game_menu=1` in radio.ini a
 | Key | Where | Default | What it does |
 | --- | --- | --- | --- |
 | `separate_stations` | Stations tab (**Multiple stations**) | `0` | `1` = each folder in `stations` and each source you turned on is a station of its own on the radio wheel, and Custom plays your `music` folder. `0` = Custom holds all your sources and the source button switches between them. Requires game audio. Takes effect the next time the game starts. |
+| `show_custom` | Stations tab (**Custom on the radio wheel**) | `1` | `0` = Custom leaves the radio wheel at once and cars and places stop picking it; `1` puts it back. Only with Multiple stations on and one of your stations on the wheel. Custom then plays only your `music` folder, so those songs aren't heard while it's off. Double-tap D-pad Right goes to your first station instead. |
 
 Each station's own settings (name, volume, shuffle, position, group, world radios) are in its `station.ini`, and a group's in its `group.ini`. Change them on the **Stations** and **Advanced** tabs. See [Stations of your own](README.md#stations-of-your-own).
 

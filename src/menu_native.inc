@@ -612,6 +612,10 @@ void NativePane::station_rows(){
             if(waiting>0)help="Saved, and used the next time the game starts:\n"+info("changes")+"\n\n"+help;
             add(current_tab,top,"st.separate",f->label,help,NativeRow::toggle,menu.setting(*f)=="1",1,can);
         }
+        // Custom on the radio wheel: live, so only while Multiple stations runs.
+        if(const Field* f=field("show_custom"); f && started && menu.setting(*field("separate_stations"))=="1")
+            add(current_tab,top,"st.custom",f->label,std::string(f->description)+"\n\n"+f->note,NativeRow::toggle,
+                menu.setting(*f)!="0",1,menu.loaded);
         struct Line{std::string section,id,label,help;};
         std::vector<Line> shown;
         if(started){
@@ -829,6 +833,13 @@ void NativePane::library_event(const std::string& id,int value){
                 if(menu.failed_inline!=f)menu.message.clear();   // saved: the heading says the rest
             }
             load_library();navigate(Page::library,id);   // the heading changes: a new page
+        }
+        if(id=="st.custom"){
+            if(const Field* f=field("show_custom")){
+                menu.write_inline(*f,value?"1":"0");
+                if(menu.failed_inline!=f)menu.message=value?"Custom is back on the radio wheel.":"Custom is off the radio wheel.";
+            }
+            navigate(page,id);
         }
         if(id=="st.open"){
             if(a.station_open)menu.message=a.station_open(lib.index);

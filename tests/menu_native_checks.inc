@@ -65,6 +65,10 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     auto back=[&]{const auto i=ix(has("list")?"list":"st.separate");return p.command(7,i,p.items()[i].token);};
     REQUIRE(has("entry.0") && row("st.separate").current==1 && row("st.separate").label=="Multiple stations" && row("st.separate").section=="STATIONS");
     REQUIRE((row("st.separate").flags & NativeRow::top) && !back());
+    // Custom on the radio wheel: a live switch under Multiple stations.
+    REQUIRE(has("st.custom") && row("st.custom").current==1 && row("st.custom").label=="Custom on the radio wheel");
+    REQUIRE(change("st.custom",0) && data["show_custom"]=="0" && row("st.custom").current==0);
+    REQUIRE(change("st.custom",1) && data["show_custom"]=="1" && row("st.custom").current==1 && has("entry.0"));
     REQUIRE(change("entry.0") && !(row("list").flags & NativeRow::top) && back() && has("entry.0"));
     p.tab(1);REQUIRE(fm::pause_row::publish(p) && !has("entry.0") && !has("stations.open"));
     p.tab(2);REQUIRE(fm::pause_row::publish(p) && has("entry.0"));
@@ -289,7 +293,7 @@ static int check_native_radio(bool stations_only=false){
         REQUIRE(help.find("Saves automatically.")==std::string::npos);
     }
     REQUIRE(!field("pad_scrub_hold") && ix("pad_scrub_hold")==n.items().size());
-    REQUIRE(expected==100 && hidden==30);
+    REQUIRE(expected==101 && hidden==30);
     REQUIRE(row("game_sound").tab=="PLAYBACK" && row("game_sound").kind==NativeRow::toggle);
     REQUIRE(row("game_sound").enabled && row("game_sound").current==1);
     REQUIRE(row("game_sound").help.find("Restart the game")!=std::string::npos);

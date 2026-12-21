@@ -56,6 +56,7 @@ std::atomic<bool> g_hooks_allowed{false};  // wheel mode with game sound: the mo
 std::atomic<bool> g_hooks_needed{false};   // some station of ours is in mode none / any (the hooks are installed)
 std::atomic<int> g_share{10};
 std::atomic<int> g_car_share{-1}, g_place_share{-1};   // -1: g_share
+std::atomic<bool> g_custom_off{false};   // Custom is off the wheel: never picked (as world_genre=none, for Custom alone)
 
 int share_for(bool place)
 {
@@ -72,6 +73,7 @@ std::atomic<int> g_own_share[kMaxExtraStations + 1];
 
 Mode mode_of(int i)
 {
+    if (i == 0 && g_custom_off.load(std::memory_order_relaxed)) return Mode::none;
     const int m = i >= 1 ? g_own_mode[i].load(std::memory_order_relaxed) : -1;
     return m < 0 ? g_mode.load(std::memory_order_relaxed) : (Mode)m;
 }
@@ -354,6 +356,17 @@ void world_mix_set_own(LogFn L, const std::vector<WorldOwn>& own)
         else if (i && m == Mode::none)
             L("world mix: %s: never picked by cars or places", own[i - 1].name.c_str());
     }
+}
+
+void world_mix_set_custom_off(LogFn L, bool off)
+{
+    if (g_custom_off.load() == off) return;
+    g_custom_off = off;
+    L("world mix: %s", off ? "Custom is off the radio wheel: cars and places don't pick it"
+                           : "Custom is back on the radio wheel: cars and places pick it as before");
+    if (!g_hooks_allowed.load()) return;
+    if (any_hooks_needed() && !install(L)) { g_hooks_needed = false; return; }
+    g_hooks_needed = any_hooks_needed();
 }
 
 void world_mix_set_shares(int cars, int places)

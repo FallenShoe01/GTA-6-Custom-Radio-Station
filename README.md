@@ -152,7 +152,7 @@ The wheel has room for 89 stations of your own (it gets crowded long before that
 
 ### Station settings
 
-With it on, the **Stations** tab lists your extra stations in wheel order, with each station's volume beside its name. A [group](#groups) is one row in its place: select it to see its stations and change them. Stations that are hidden or have no room are listed last. A group's own settings are in the **Advanced** tab, under **Groups**. Custom is always first on the wheel, and its settings stay in the other tabs. The tab also says which saved changes wait for a restart. Select a station to change it:
+With it on, the **Stations** tab lists your extra stations in wheel order, with each station's volume beside its name. A [group](#groups) is one row in its place: select it to see its stations and change them. Stations that are hidden or have no room are listed last. A group's own settings are in the **Advanced** tab, under **Groups**. Custom is first on the wheel, and its settings stay in the other tabs. Don't need it? Switch off **Custom on the radio wheel** at the top of the tab: it leaves the wheel at once (your `music` folder only plays on Custom, so move those songs into a station folder first). The tab also says which saved changes wait for a restart. Select a station to change it:
 
 | Setting | What it does |
 |---|---|
