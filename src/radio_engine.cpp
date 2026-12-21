@@ -823,7 +823,9 @@ void RadioEngine::stop()
 namespace {
 std::atomic<int> g_media_owner{0};
 std::atomic<int> g_media_pin{-1};   // the station tuned in your car, while it plays an app (-1: none)
+std::atomic<int> g_tuned_feed{-1};  // the station tuned in your car (its buffer; -1: none)
 }
+void engine_set_tuned_feed(int feed) { g_tuned_feed = feed; }
 void engine_set_media_owner(int feed) { g_media_owner = feed; }
 void engine_pin_media_owner(int feed)
 {
@@ -1282,7 +1284,7 @@ void RadioEngine::worker()
             // Reserve headers during native playback. Preparing the device
             // never reads PCM, writes, or counts as an active game reader.
             if (!follow && healthy && !parked_out.prepared() && (ignition.pending || (!bridge &&
-                signal_at && game_audio_custom_heard(500))) && step_at>=prepare_after) {
+                signal_at && game_audio_custom_heard(500, feed_))) && step_at>=prepare_after) {
                 if (!parked_out.prepare()) {
                     prepare_after = step_at + 10000;
                     if (ignition.pending) { ignition.finish(); handoff.attempted=true; }
@@ -1292,7 +1294,7 @@ void RadioEngine::worker()
             if (ignition.pending && healthy && parked_out.prepared() && signal_at &&
                 step_at >= signal_at && step_at-signal_at<=500) {
                 unsigned depth=0;
-                if (game_feed_start_cabin(&depth) || (game_audio_custom_heard(100) &&
+                if (game_feed_start_cabin(&depth) || (game_audio_custom_heard(100, feed_) &&
                     game_feed_begin_parked(&depth))) {
                     ignition.finish();
                     if (parked_out.open()) {
@@ -1309,7 +1311,7 @@ void RadioEngine::worker()
             }
             unsigned cursor_age = 0;
             const auto move = handoff.update(step_at, bridge, healthy && !ignition.pending,
-                parked_reading, signal_at, parked_reading && game_audio_custom_heard(80));
+                parked_reading, signal_at, parked_reading && game_audio_custom_heard(80, feed_));
             if (move == SpotifyHandoff::stop || move == SpotifyHandoff::resume) {
                 stop_parked(move == SpotifyHandoff::resume);
             } else if (move == SpotifyHandoff::start) {
@@ -1341,14 +1343,16 @@ void RadioEngine::worker()
                 }
             }
             const bool native = game_source && (!bridge || parked_reading || ignition.pending);
-            const bool probe = native && media == 1;
+            // A station of your own is only watched while it's the one in your car: one you just left plays on for a
+            // moment unheard (its recording isn't read), which isn't the game failing to play it.
+            const bool probe = native && media == 1 && (feed_ == 0 || g_tuned_feed.load() == feed_);
             if (!probe) {
                 capture_watch = {};
             } else if (matched && !capture_watch.failed()) {
                 const auto stamp = GetTickCount64();
                 const bool started = capture_target == 1;
                 const auto signal = started ? spotcap_signal_ms() : 0;
-                const bool read = started && game_audio_custom_heard(500);
+                const bool read = started && game_audio_custom_heard(500, feed_);   // this station's sound, not Custom's
                 // Parked audio intentionally mutes the game's decoder. It is
                 // still a consumer and must not trip the 6 s reader watchdog.
                 capture_watch.update(stamp, sp.desktop_app, sp.playing,

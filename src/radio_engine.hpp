@@ -28,6 +28,8 @@ void engine_set_media_owner(int feed);
 // The station tuned in your car plays an app (its buffer; -1 = none): it keeps the apps while that lasts, even when
 // another station's engine starts playing one.
 void engine_pin_media_owner(int feed);
+// The station tuned in your car (its buffer; -1 = none), for the app recording's watchdog.
+void engine_set_tuned_feed(int feed);
 
 struct Station {
     std::wstring name;   // shown in the log

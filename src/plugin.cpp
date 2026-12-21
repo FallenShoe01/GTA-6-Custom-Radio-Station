@@ -4967,10 +4967,16 @@ void VISE_CALL on_tick(void*, double dt)
     // The station tuned in your car keeps the streaming apps while it plays one of them (Media app, Spotify, ...):
     // switching Custom's source to an app takes them over, and a station you just left can't take them back.
     {
-        int pin = -1;
+        int pin = -1, tuned = -1;
         if (our_live()) {
             fm::RadioEngine& e = cur_engine();
-            if (e.media_source(e.station_index())) pin = g_cur_x >= 0 ? g_cur_x + 1 : 0;
+            tuned = g_cur_x >= 0 ? g_cur_x + 1 : 0;
+            if (e.media_source(e.station_index())) pin = tuned;
+        }
+        static int s_tuned = -2;
+        if (tuned != s_tuned) {
+            s_tuned = tuned;
+            fm::engine_set_tuned_feed(tuned);
         }
         static int s_pin = -2;
         if (pin != s_pin) {
