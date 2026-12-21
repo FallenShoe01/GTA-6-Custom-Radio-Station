@@ -43,6 +43,16 @@ struct Picture {
     bool failed = false;     // can't be used; not tried again
 };
 Picture g_on;                // Custom's logo
+bool g_custom = false;       // Custom's logo comes from VISE (logo_pictures_start)
+// The stations of your own: their pictures (Picture::name points into `name`) and their keys on the wheel.
+struct StationPicture {
+    Picture p;
+    std::string name;
+    uint64_t asset = 0;      // the key the station's place on the wheel asks for (that of the picture's name)
+    bool done = false;       // loaded, or its fallback (Custom's logo) bound
+};
+std::vector<StationPicture> g_stations;
+int g_station_failed = 0;
 Picture g_off;               // the off logo (optional: no source file)
 bool g_has_off = false;
 GameUi g_ui{};
@@ -306,7 +316,37 @@ bool logo_pictures_start(LogFn log, const std::wstring& logo, const std::wstring
     g_bound = 0;
     g_release_tries = 0;
     g_started = true;
+    g_custom = true;
     return true;
+}
+
+std::vector<uint64_t> logo_pictures_stations(LogFn log, const std::vector<std::wstring>& logos)
+{
+    if (log) g_log = log;
+    HMODULE core = GetModuleHandleW(L"vise_core.dll");
+    wchar_t path[MAX_PATH * 2] = {};
+    if (!core || !GetProcAddress(core, "vise_core_get_gameui_api") || !GetModuleFileNameW(core, path, (DWORD)std::size(path)))
+        return {};
+    std::wstring root(path);
+    root = root.substr(0, root.find_last_of(L"\\/"));
+    const std::wstring dir = scripts_folder(root) + L"\\gta6-custom-radio-logo\\";
+    std::vector<uint64_t> keys(logos.size(), 0);
+    g_stations.clear();
+    g_stations.reserve(logos.size());   // Picture::name points into each entry's own string: no moves after this
+    for (size_t i = 1; i < logos.size(); ++i) {
+        if (logos[i].empty() || GetFileAttributesW(logos[i].c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        StationPicture& s = g_stations.emplace_back();
+        s.name = "gta6cr_station_" + std::to_string(i);
+        s.p.source = logos[i];
+        s.p.file = dir + L"station-" + std::to_wstring(i) + L".jpg";
+        s.p.name = s.name.c_str();
+        s.asset = ui_texture_key(s.name);   // what VISE keys the picture by
+        DeleteFileW(s.p.file.c_str());      // made again from the station's logo, which may have changed
+        keys[i] = s.asset;
+    }
+    g_station_failed = 0;
+    if (!g_stations.empty()) g_started = true;
+    return keys;
 }
 
 bool logo_pictures_failed() { return g_started && g_ui_off; }
@@ -323,7 +363,24 @@ void logo_off_tick(double dt, bool off)
         g_ui_wait = 2.0;
         if (!get_ui()) return;
     }
-    show(off);
+    if (g_custom) show(off);
+    // The stations of your own: one picture each (once). One VISE can't take shows Custom's logo instead.
+    for (StationPicture& s : g_stations) {
+        if (s.done) continue;
+        if (load(s.p)) {
+            s.done = true;
+            LOG("logo: %s's logo comes from VISE's pictures", s.name.c_str());
+            continue;
+        }
+        if (!s.p.failed) break;   // not this moment: again next time
+        if (!g_custom || !g_on.key) continue;   // Custom's own picture isn't there (yet) for the fallback
+        const vise_status_t st = g_ui.picture_bind(g_ui.ctx, s.asset, g_on.key);
+        if (st == VISE_ERR_UNAVAILABLE) break;
+        s.done = true;
+        ++g_station_failed;
+        LOG("logo: %s shows Custom's logo (VISE couldn't take its own picture%s)", s.name.c_str(),
+            st == VISE_OK ? "" : ", nor Custom's");
+    }
 }
 
 void logo_off_stop()
@@ -331,6 +388,13 @@ void logo_off_stop()
     if (!g_started) return;
     g_started = false;
     if (!g_ui_ok) return;
+    for (StationPicture& s : g_stations) {
+        if (s.p.failed && s.done) g_ui.picture_bind(g_ui.ctx, s.asset, 0);
+        if (s.p.key && g_ui.picture_release(g_ui.ctx, s.p.key) == VISE_OK) s.p.key = 0;
+        if (!s.p.key) DeleteFileW(s.p.file.c_str());
+    }
+    g_stations.clear();
+    if (!g_custom) return;
     if (g_bound && g_ui.picture_bind(g_ui.ctx, kCustomLogoAsset, 0) == VISE_OK) g_bound = 0;
     for (Picture* p : {&g_on, &g_off}) {
         g_release_tries = 0;

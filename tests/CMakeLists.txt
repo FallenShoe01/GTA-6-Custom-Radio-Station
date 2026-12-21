@@ -21,6 +21,11 @@ target_compile_options(gta6cr_menu_persistence PRIVATE /utf-8)
 target_compile_definitions(gta6cr_menu_persistence PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(gta6cr_menu_persistence PRIVATE user32 gdi32 ole32 windowscodecs)
 
+# The station decisions, played through thousands of made-up sessions.
+add_executable(gta6cr_station_controls station_controls_test.cpp)
+target_compile_features(gta6cr_station_controls PRIVATE cxx_std_20)
+target_compile_options(gta6cr_station_controls PRIVATE /utf-8 /W4)
+
 # The Subsonic client and what it shares with Plex, against a server in the test itself (127.0.0.1 only).
 add_executable(gta6cr_subsonic_tests subsonic_test.cpp ../src/subsonic.cpp ../src/plex.cpp ../src/server_music.cpp)
 target_compile_features(gta6cr_subsonic_tests PRIVATE cxx_std_20)
@@ -43,3 +48,23 @@ if(GTA6CR_VISE_SOURCE)
     target_compile_definitions(gta6cr_vise_pause_contract PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(gta6cr_vise_pause_contract PRIVATE vise::offline_core bcrypt user32)
 endif()
+
+# Pure radio checks use assert(), including in Release. Two fixtures also
+# exercise native wrappers and need the installed VISE SDK headers.
+enable_testing()
+set(GTA6CR_VISE_INCLUDE "" CACHE PATH "VISE SDK include folder for native Spotify tests")
+set(radio_checks parked_volume vehicle_music spotify_capture_watch spotify_dialogue
+    spotify_parked_feed spotify_parked_output spotify_parking_bounds spotify_playback spotify_route)
+if(GTA6CR_VISE_INCLUDE)
+    list(APPEND radio_checks spotify_focus spotify_preview)
+endif()
+foreach(check IN LISTS radio_checks)
+    add_executable(gta6cr_${check} ${check}_test.cpp)
+    target_compile_features(gta6cr_${check} PRIVATE cxx_std_20)
+    target_compile_options(gta6cr_${check} PRIVATE /utf-8 /UNDEBUG)
+    target_compile_definitions(gta6cr_${check} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    if(GTA6CR_VISE_INCLUDE)
+        target_include_directories(gta6cr_${check} PRIVATE "${GTA6CR_VISE_INCLUDE}")
+    endif()
+    add_test(NAME ${check} COMMAND gta6cr_${check})
+endforeach()

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fm {
 
@@ -79,6 +80,13 @@ std::wstring vise_scripts_folder();
 // False when this VISE has no game UI pictures; logo_pictures_failed() turns true when it can't use them later.
 bool logo_pictures_start(LogFn log, const std::wstring& logo, const std::wstring& off);
 bool logo_pictures_failed();
+// The stations of your own (Multiple stations): each one with a logo gets a VISE picture of its own, named
+// gta6cr_station_<n>, and its place on the wheel asks for that picture's key (wheel_set_extra_logo). VISE answers
+// any key it has a picture for, so nothing is added to the game's texture pack and no game reads are hooked.
+// logos[n] is station n's picture file (index 0, Custom, and empty ones: none). Returns the key per station
+// (0: none), or nothing when this VISE has no game UI pictures. A picture VISE can't take (all its picture places in
+// use) shows Custom's logo instead.
+std::vector<uint64_t> logo_pictures_stations(LogFn log, const std::vector<std::wstring>& logos);
 // From the game's script thread, every tick: whether the off picture should show now. Does nothing until VISE's
 // game UI is there; checks 4 times a second.
 void logo_off_tick(double dt, bool off);

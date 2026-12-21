@@ -13,6 +13,7 @@
 // One place asks every frame (game+0x7ABC36, the sound emitter setup); see roll().
 
 #include "world_mix.hpp"
+#include "meta_hook.hpp"
 #include "wheel_inject.hpp"
 #include "wheel_probe.hpp"
 
@@ -52,13 +53,52 @@ ByHashFn g_orig_hash = nullptr;
 
 enum class Mode { genre, none, any };
 std::atomic<Mode> g_mode{Mode::genre};
+std::atomic<bool> g_hooks_allowed{false};  // wheel mode with game sound: the mod may hook the game's pickers
+std::atomic<bool> g_hooks_needed{false};   // some station of ours is in mode none / any (the hooks are installed)
 std::atomic<int> g_share{10};
 std::atomic<int> g_car_share{-1}, g_place_share{-1};   // -1: g_share
+std::atomic<bool> g_custom_off{false};   // Custom is off the wheel: never picked (as world_genre=none, for Custom alone)
 
 int share_for(bool place)
 {
     const int s = (place ? g_place_share : g_car_share).load();
     return s < 0 ? g_share.load() : s;
+}
+
+// The stations of your own (1..g_nown; 0 = Custom, which follows the general setting). Each
+// has a mode (-1 = the general one) and a share (-1 = none of its own). world_share is the total for Custom and every
+// station of yours without a share of its own, split evenly among them; a station's own share is its alone.
+std::atomic<int> g_nown{0};
+std::atomic<int> g_own_mode[kMaxExtraStations + 1];
+std::atomic<int> g_own_share[kMaxExtraStations + 1];
+
+Mode mode_of(int i)
+{
+    if (i == 0 && g_custom_off.load(std::memory_order_relaxed)) return Mode::none;
+    const int m = i >= 1 ? g_own_mode[i].load(std::memory_order_relaxed) : -1;
+    return m < 0 ? g_mode.load(std::memory_order_relaxed) : (Mode)m;
+}
+bool any_hooks_needed()
+{
+    for (int i = 0; i <= g_nown.load(); ++i)
+        if (mode_of(i) != Mode::genre) return true;
+    return false;
+}
+// Each station's chance in 1/100 % (cars or places); 0 for a station that is not in "any" mode.
+void shares_bp(bool place, int* bp, int n)
+{
+    int unset = 0;
+    for (int i = 0; i <= n; ++i)
+        if (mode_of(i) == Mode::any && (i == 0 || g_own_share[i].load(std::memory_order_relaxed) < 0)) ++unset;
+    const int pool = share_for(place) * 100;
+    long sum = 0;
+    for (int i = 0; i <= n; ++i) {
+        const int own = i >= 1 ? g_own_share[i].load(std::memory_order_relaxed) : -1;
+        bp[i] = mode_of(i) != Mode::any ? 0 : own >= 0 ? own * 100 : unset ? pool / unset : 0;
+        sum += bp[i];
+    }
+    if (sum > 10000)   // more than every pick: scaled down so they share all of them
+        for (int i = 0; i <= n; ++i) bp[i] = int(bp[i] * 10000L / sum);
 }
 
 struct Hook {
@@ -80,36 +120,54 @@ uint64_t mix64(uint64_t x)
 
 // Share decision: a fresh roll for each pick, but the same answer while the same asker (calling code,
 // its argument and the station the game chose) keeps asking within 2 seconds: some places ask every frame.
-bool roll(uint64_t key, int share)
+// Returns the station picked (0 = Custom, 1.. = yours) or -1 (the game's own pick stays); bp = each one's chance.
+int roll(uint64_t key, const int* bp, int n)
 {
-    struct Seen { uint64_t key; uint64_t tick; bool custom; };
+    struct Seen { uint64_t key; uint64_t tick; int pick; };
     static Seen s_seen[64] = {};
     static uint64_t s_rng = GetTickCount64() ^ 0x5DEECE66Dull;
     const uint64_t now = GetTickCount64();
     std::lock_guard<std::mutex> lk(g_mu);
     Seen* oldest = &s_seen[0];
     for (Seen& s : s_seen) {
-        if (s.key == key && s.tick && now - s.tick < 2000) { s.tick = now; return s.custom; }
+        if (s.key == key && s.tick && now - s.tick < 2000) { s.tick = now; return s.pick; }
         if (s.tick < oldest->tick) oldest = &s;
     }
     s_rng = mix64(s_rng);
-    *oldest = {key, now, (int)(s_rng % 100) < share};
-    return oldest->custom;
+    const int r = (int)(s_rng % 10000);
+    int pick = -1, acc = 0;
+    for (int i = 0; i <= n && pick < 0; ++i)
+        if (bp[i] > 0 && r < (acc += bp[i])) pick = i;
+    *oldest = {key, now, pick};
+    return pick;
+}
+
+bool ours_left_out(uint64_t st, int n)   // one of the stations the game must not pick by itself (mode none / any)
+{
+    if (!st) return false;
+    for (int i = 0; i <= n; ++i)
+        if (mode_of(i) != Mode::genre && (uint64_t)wheel_native_station(i) == st) return true;
+    return false;
 }
 
 // The mode applied to one pick. again() asks the game once more; who/what identify the asker.
 template <class Again>
 uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what, bool place)
 {
-    const Mode mode = g_mode;
-    if (mode == Mode::genre) return st;
-    const uint64_t custom = (uint64_t)wheel_clone();
-    if (!custom) return st;
-    for (int i = 0; i < 8 && st == custom; ++i) st = again();
-    if (st == custom) st = 0;   // nothing but Custom came up: no station, like an empty pick
-    // Hand the game Custom only while it is really in the station list (it can drop out until re-added).
-    if (mode == Mode::any && st && roll(mix64(who * 31 + mix64(what) + mix64(st)), share_for(place)) && wheel_custom_on_wheel())
-        st = custom;
+    if (!g_hooks_needed.load(std::memory_order_relaxed)) return st;
+    if (!wheel_clone()) return st;
+    const int n = g_nown.load(std::memory_order_relaxed);
+    for (int i = 0; i < 8 && ours_left_out(st, n); ++i) st = again();
+    if (ours_left_out(st, n)) st = 0;   // nothing but ours came up: no station, like an empty pick
+    if (!st) return st;
+    int bp[kMaxExtraStations + 1];
+    shares_bp(place, bp, n);
+    const int pick = roll(mix64(who * 31 + mix64(what) + mix64(st)), bp, n);
+    // Hand the game one of ours only while it is really in the station list (it can drop out until re-added).
+    if (pick >= 0) {
+        const uintptr_t ours = wheel_native_station(pick);
+        if (ours && wheel_station_on_wheel(ours)) st = ours;
+    }
     return st;
 }
 
@@ -121,6 +179,12 @@ uint64_t detour_genre(uint64_t obj, uint64_t genre)
 
 uint64_t detour_list(uint64_t obj, uint64_t list, uint64_t flag)
 {
+    // A list meta_hook.cpp made for one of our stations (tuning a car or radio to it by name): that station, as the
+    // radio wheel would tune it; nothing while it is off the wheel. The game never gets to read the list itself.
+    if (void* s = meta_list_settings(list)) {
+        const uintptr_t st = wheel_station_by_settings(s);
+        return st && wheel_station_on_wheel(st) ? st : 0;
+    }
     const uint64_t st = g_orig_list(obj, list, flag);
     return apply(st, [&] { return g_orig_list(obj, list, flag); }, (uint64_t)_ReturnAddress(), list, true);
 }
@@ -258,15 +322,66 @@ void world_mix_set_policy(LogFn L, const char* world_genre, int share, bool hook
     const Mode mode = (name.empty() || name == "none" || name == "off" || name == "0") ? Mode::none
                     : name == "any" ? Mode::any : Mode::genre;
     g_share = share < 0 ? 0 : share > 100 ? 100 : share;
-    if (!hooks) { g_mode = Mode::genre; return; }
-    if (mode != Mode::genre && !install(L)) { g_mode = Mode::genre; return; }
-    if (g_mode == mode) return;
+    g_hooks_allowed = hooks;
+    if (!hooks) { g_mode = Mode::genre; g_hooks_needed = false; return; }
+    const Mode was = g_mode;
     g_mode = mode;
+    if (any_hooks_needed() && !install(L)) { g_mode = Mode::genre; g_hooks_needed = false; return; }
+    g_hooks_needed = any_hooks_needed();
+    if (was == mode) return;
     if (mode == Mode::none)
         L("world mix: never: a car or place whose pick lands on Custom picks again (world_genre=none)");
     else if (mode == Mode::any)
         L("world mix: any genre: about %d%% of the stations picked for cars and %d%% for places become Custom "
           "(world_genre=any; fixed stations stay)", share_for(false), share_for(true));
+}
+
+void world_mix_set_own(LogFn L, const std::vector<WorldOwn>& own)
+{
+    const int n = (int)(own.size() < (size_t)kMaxExtraStations ? own.size() : (size_t)kMaxExtraStations);
+    for (int i = 1; i <= kMaxExtraStations; ++i) {
+        const bool have = i <= n;
+        std::string name;
+        if (have) for (char ch : own[i - 1].genre) name += (ch >= 'A' && ch <= 'Z') ? char(ch - 'A' + 'a') : ch;
+        const int mode = !have || name.empty() ? -1 : (name == "none" || name == "off" || name == "0") ? (int)Mode::none
+                       : name == "any" ? (int)Mode::any : (int)Mode::genre;
+        g_own_mode[i] = mode;
+        g_own_share[i] = have && own[i - 1].share >= 0 ? (own[i - 1].share > 100 ? 100 : own[i - 1].share) : -1;
+    }
+    g_nown = n;
+    if (!g_hooks_allowed.load()) { g_hooks_needed = false; return; }
+    if (any_hooks_needed() && !install(L)) { g_hooks_needed = false; return; }
+    g_hooks_needed = any_hooks_needed();
+    int bc[kMaxExtraStations + 1], bpl[kMaxExtraStations + 1];
+    shares_bp(false, bc, n);
+    shares_bp(true, bpl, n);
+    for (int i = 0; i <= n; ++i) {
+        const Mode m = mode_of(i);
+        if (m == Mode::any)
+            L("world mix: %s: about %d.%02d%% of the picks for cars and %d.%02d%% for places", i ? own[i - 1].name.c_str() : "Custom",
+              bc[i] / 100, bc[i] % 100, bpl[i] / 100, bpl[i] % 100);
+        else if (i && m == Mode::none)
+            L("world mix: %s: never picked by cars or places", own[i - 1].name.c_str());
+    }
+}
+
+bool world_mix_install_station_lists(LogFn L)
+{
+    // The pickers are hooked as for world_genre none/any; with no station of ours left out they pass every pick on.
+    if (!install(L)) return false;
+    L("world mix: the game's station list picker answers the mod's own station lists (tuning by name)");
+    return true;
+}
+
+void world_mix_set_custom_off(LogFn L, bool off)
+{
+    if (g_custom_off.load() == off) return;
+    g_custom_off = off;
+    L("world mix: %s", off ? "Custom is off the radio wheel: cars and places don't pick it"
+                           : "Custom is back on the radio wheel: cars and places pick it as before");
+    if (!g_hooks_allowed.load()) return;
+    if (any_hooks_needed() && !install(L)) { g_hooks_needed = false; return; }
+    g_hooks_needed = any_hooks_needed();
 }
 
 void world_mix_set_shares(int cars, int places)

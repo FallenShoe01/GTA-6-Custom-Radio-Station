@@ -1,8 +1,8 @@
 # GTA6 Custom Radio
 
-Add your own station to GTA VI's radio wheel. Play local music, YouTube playlists, Plex, Subsonic servers (Navidrome, Gonic) or Spotify. With game audio on, you can hear the music coming from your car, muffled through closed doors and fading as you walk away.
+Add your own stations to GTA VI's radio wheel. Play local music, YouTube playlists, Plex, Subsonic servers (Navidrome, Gonic) or Spotify. With game audio on, you can hear the music coming from your car, muffled through closed doors and fading as you walk away.
 
-Rename the station, change controls and manage music from the pause menu. Add your own [station logo](#station-logo) with a single image file. Tune in from a car or a speaker, or let other drivers and shops pick Custom too. Custom doesn't add in-game DJ breaks or commercials.
+Rename the station, change controls and manage music from the pause menu. Add your own [station logo](#station-logo) with a single image file. Tune in from a car or a speaker, or let other drivers and shops pick Custom too. Want more than one station? Turn on [Multiple stations](#stations-of-your-own) and each folder or source gets its own place on the wheel. Turn on **Ad breaks** and Custom plays the game's own adverts and news between your songs.
 
 **[Download installer](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/Install-GTA6-Custom-Radio.cmd)** · [Download ZIP](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/GTA6-Custom-Radio.zip) · [What's new](.github/release_notes.md) · [All settings](SETTINGS.md)
 
@@ -10,10 +10,13 @@ Rename the station, change controls and manage music from the pause menu. Add yo
 
 For **GTA VI 1.0.2.1 on Windows** with a VISE-compatible runner. Using Frontier? Read the [Frontier setup instructions](#frontier) first.
 
-1. **Close the game.** Run `Install-GTA6-Custom-Radio.cmd`. If you downloaded the ZIP, extract **the whole ZIP outside your game folder** and run the installer inside it.
+1. **Close the game.** Then pick one:
+   - **Just the installer (easiest):** [download `Install-GTA6-Custom-Radio.cmd`](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/Install-GTA6-Custom-Radio.cmd) and double-click it. It can be anywhere, your Downloads folder is fine. It downloads the newest Custom Radio by itself. If Windows asks whether to run it, choose **Run** (or **More info → Run anyway**).
+   - **The ZIP:** [download the ZIP](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest/download/GTA6-Custom-Radio.zip), extract **the whole ZIP outside your game folder**, and run `Install-GTA6-Custom-Radio.cmd` from the folder you extracted. It installs the version in that ZIP.
 2. **Choose [1] Install / Update** and select your runner folder. At the [VISE prompt](#which-vise-option-should-i-pick), choose **1** for a fresh install or **2** to keep a working VISE.
 3. **Add music.** Start the game and open **Pause → Custom Radio Settings → Sources → Local Files → Open Music Folder**. Drop in your songs or [choose another source](#music-sources).
 4. **Tune in.** Get in a car and select **Custom** on the radio wheel. With the wheel open, switch sources with **Page Down** on keyboard, **X** on Xbox or **Square** on PlayStation. For one ready-made layout per device, set a [controls preset](#controls-presets).
+5. **More stations (optional).** In **Custom Radio Settings → Stations**, turn on **Multiple stations** and restart. Each folder in `stations` and each source you turned on becomes a [station of its own](#stations-of-your-own).
 
 ![Custom Radio playing Blinding Lights by The Weeknd, with Now Playing, playback progress and keyboard and controller shortcuts](docs/screenshot.png)
 
@@ -21,6 +24,7 @@ For **GTA VI 1.0.2.1 on Windows** with a VISE-compatible runner. Using Frontier?
 
 ## Listening in the game
 
+- **Back to your station:** in a car, double-tap D-pad Right to go back to the station of yours you were on before (it's remembered after a restart). With Multiple stations, the Stations tab can make it always go to one station.
 - **Cars:** Turn off the radio to silence Custom. To leave the engine and radio running when you get out, double-tap the exit button.
 - **Spotify in standalone wheel mode** (`game_sound=0`): turn on **Spotify on vehicle entry** to start Spotify automatically in every car. To avoid hearing two stations at once, set **Radio to Off in the game's settings**.
 - **Outside playback:** Enable `play_outside_car=1`. Tap Xbox **Y** once to exit normally, or double-tap **Y** within 550 ms as you exit to keep hearing Spotify near the car. The music fades with distance and stops at the configured range. This controls audio only.
@@ -78,6 +82,14 @@ SoundCloud links work like YouTube links: add them the same way (**Sources → Y
 - SoundCloud Go+ tracks may only play a 30-second preview, and some tracks are blocked in some countries. Private links with a secret token aren't supported.
 - Check [SoundCloud's terms](https://soundcloud.com/terms-of-use) before using this feature.
 
+### Live radio
+
+Put HTTP(S) AAC or HLS (`.m3u8`) URLs in `plugins\gta6-custom-radio\streams.txt`, one per line.
+Prefix a URL with `Name=` to name the source. Restart the game after editing, then choose Custom
+and switch sources with Page Down or the source button. Live streams cannot be sought or repeated.
+The existing YouTube tools (yt-dlp, Deno and FFmpeg) must be installed; the mod downloads them
+on first use unless `youtube_auto_download=0`. Check `radio.log` if a stream fails.
+
 ### Spotify
 
 Start a song in Spotify, then select **Spotify** as your source on Custom. You sign in through Spotify, not the mod. The mod uses Windows media controls.
@@ -126,6 +138,56 @@ Choose what to add to Custom:
 **If it doesn't play:** Search `radio.log` for `subsonic:`. If the server is off, the mod tries again every 30 seconds while the game and your other sources keep working. After a wrong username or password it stops until you restart, so your account doesn't get locked. LDAP accounts often can't use tokens. Use an account made on the server itself.
 
 Formats the mod can't play, such as Opus, are converted to MP3 by the server, which needs FFmpeg for that. **Gonic** only converts for apps you've set up: in its web page, add an MP3 transcoding profile for the client `GTA6CustomRadio`.
+
+## Stations of your own
+
+With game audio on, open the **Stations** tab in the Custom Radio settings, turn on **Multiple stations** (or set `separate_stations=1` in `radio.ini`) and restart the game. Custom then plays your `music` folder, and every other source gets a station of its own on the radio wheel:
+
+- **A folder in `stations`** is a station. Put songs and a square `logo.png` in it: that's its logo on the wheel (with VISE 0.4 or newer) and on the Now Playing card. Restart the game after changing a logo.
+- **Spotify, Apple Music, TIDAL, the Media app, each YouTube link, each internet radio stream and each Plex or Subsonic playlist** you turned on become stations too. The mod makes a small folder for each one in `stations`, to keep its number, logo and settings.
+- **Only want some of them?** In **Music sources → Your sources**, switch off the ones you don't want as stations (the apps have their own switches in that tab). They come off Custom right away, and their stations go the next time the game starts.
+
+Turn it off again and everything goes back into Custom. The folders and their settings are kept, but songs that are only in `stations` don't play.
+
+The wheel has room for 89 stations of your own (it gets crowded long before that: groups help). Stations past that are listed on the **Stations** tab as "no room".
+
+### Station settings
+
+With it on, the **Stations** tab lists your extra stations in wheel order, with each station's volume beside its name. A [group](#groups) is one row in its place: select it to see its stations and change them. Stations that are hidden or have no room are listed last. A group's own settings are in the **Advanced** tab, under **Groups**. Custom is first on the wheel, and its settings stay in the other tabs. Don't need it? Switch off **Custom on the radio wheel** at the top of the tab: it leaves the wheel at once (your `music` folder only plays on Custom, so move those songs into a station folder first). The tab also says which saved changes wait for a restart. Select a station to change it:
+
+| Setting | What it does |
+|---|---|
+| Name | The name shown on the wheel. |
+| Shuffle, Volume | The station's own; the volume keys change it while it plays. |
+| Show on the radio wheel | Off keeps the station, its music and settings, but leaves it off the wheel. |
+| Position | Its place among your stations. 1 = right after Custom. |
+| Group | The [group](#groups) it is in. **None** = a station on its own. |
+| World radios | Which cars and places can play it, and how often. **Custom Radio chance** is shared by Custom and the stations without a chance of their own. |
+
+Changes are saved in the station's `station.ini`. On the wheel, hiding, position and group apply the next time the game starts. Everything else applies at once.
+
+### Groups
+
+Many stations make a crowded wheel. A group puts several stations in one place on the wheel, and the **source button** switches between them, as it does on Custom.
+
+From the menu: **Advanced**, **Groups**, **New group...**, then on each station's page (**Stations** tab) choose the group in **Group**, and restart the game. The station folders move into the group's folder at the next start, before the radio loads them.
+
+Or by hand: make a folder in `stations` with an empty file called `group.ini` in it, then move station folders into it:
+
+```
+stations\
+  Rock\
+    group.ini       makes this folder a group
+    logo.png        the group's logo on the wheel (without one: its first station's)
+    Classic\        a station: songs and its own logo.png
+    Metal\
+    Spotify\        a source's station, moved in
+  Lo-fi\            a station of its own, as before
+```
+
+Restart the game: the wheel shows **Rock** with the group's logo. While it plays, the wheel shows which of its stations is on, such as **Metal (2 of 3)**, and the song. The group has a name, a place on the wheel and its world radio settings, kept in `group.ini` and changed in the **Advanced** tab, under **Groups**. Each station inside has its own name, volume and shuffle, and keeps its own logo, shown on the Now Playing card while it plays when the song has no cover. A folder without `group.ini` stays one station, even with its songs in album folders.
+
+To take a station out of a group, set its **Group** to **None** on its page and restart, or move its folder back to `stations` by hand. A group with no stations left is not shown on the wheel.
 
 ## Controls
 
@@ -230,8 +292,8 @@ Open `radio-menu-theme` in the radio folder. Replace `body.ttf` or `heading.ttf`
 
 Close the game. On the **first screen**, choose **[1] Install / Update**. Select the folder containing your runner executable, paste the path or press **B** to browse. You can also drag the folder or executable onto the installer. For Larp, the parent folder works too.
 
-- **Standalone installer:** Downloads the latest public radio release each time you run it.
-- **ZIP:** Installs the radio version you extracted. Keep the installer beside `plugins` and `SOURCE.txt`. Running the installer on its own can fetch a different version.
+- **Just the installer:** download only `Install-GTA6-Custom-Radio.cmd` and run it from anywhere. It downloads the newest Custom Radio each time you run it, so it's also the easiest way to update.
+- **ZIP:** extract the whole ZIP, then run the installer from the folder you extracted. It installs the version in that ZIP.
 
 Neither updates the radio in the background. Updates keep your settings, bindings, music, logo and YouTube links. Coming from 1.6.x? Use the new installer rather than replacing just the ASI so you also get the fonts and icons.
 
@@ -251,7 +313,7 @@ After **1**, setup asks whether to **also install Kerosene**, the mod menu. The 
 
 **Enter** chooses 2 if the installer finds any signs of VISE, even an incomplete installation. Otherwise it chooses 1. If you see **No complete VISE install detected**, choose **1** to install VISE unless your runner provides its own compatible loader.
 
-Custom Radio has been tested with **VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0, 0.9.0 and 0.9.1**. The newest, 0.9.1, is recommended. **Update Custom Radio before VISE, or both together:** Custom Radio 1.9.2 and older can't open their settings on VISE 0.9. If one of these is already working, choose **2** to update just the radio. Other versions may work. If setup reports an incompatible interface, the radio won't load with that version.
+Custom Radio has been tested with **VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0, 0.9.0, 0.9.1 and 0.9.5**. The newest, 0.9.5, is recommended. **Update Custom Radio before VISE, or both together:** Custom Radio 1.9.2 and older can't open their settings on VISE 0.9. If one of these is already working, choose **2** to update just the radio. Other versions may work. If setup reports an incompatible interface, the radio won't load with that version.
 
 <details>
 <summary>Command-line installs</summary>
@@ -308,7 +370,7 @@ Close the game and choose **[2] Uninstall** on the **first** installer screen. A
 
 Install [VISE](https://github.com/letilav0/VISE/releases/latest) first. For a new installation, copy the extracted `plugins` folder next to the runner EXE. Remove any old `gta6-fm.asi` before starting. The new radio won't load alongside it.
 
-To update, replace `gta6-custom-radio.asi` in `plugins` and both `custom-index.lsix` and `dj-index.lsix` in the radio folder. Copy `fonts` and `radio-menu-theme` without overwriting personal files. Keep your own `radio.ini` and `youtube.txt`.
+To update, replace `gta6-custom-radio.asi` in `plugins`. The old `custom-index.lsix` and `dj-index.lsix` in the radio folder are no longer used and can be deleted. Copy `fonts` and `radio-menu-theme` without overwriting personal files. Keep your own `radio.ini` and `youtube.txt`.
 
 To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 
@@ -323,6 +385,12 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 **Can I use a private YouTube playlist?** No. Make it unlisted or public first.
 
 **Can I use my own logo?** Yes. Put `logo.png` next to `radio.ini` and restart.
+
+**How many stations can I have?** 89 of your own, plus Custom. Past that, the extra ones are listed on the **Stations** tab as "no room". Use [groups](#groups) long before that, so the wheel stays easy to read.
+
+**Do many stations slow the game?** No. Only the station you listen to plays music. Each station also keeps a few kilobytes of data and its logo (64 KB) in memory.
+
+**Can I go back to one Custom station?** Yes. Turn **Multiple stations** off and restart. Your sources go back into Custom. The `stations` folders and their settings are kept for next time.
 
 **Will an update delete my music or settings?** No. Use **Install / Update**, not Uninstall.
 
@@ -339,8 +407,11 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 | HUD text is small or in a plain font | Custom Radio 1.9.2 or older with VISE 0.5 or newer. Update Custom Radio. |
 | No Custom station | Get out of the car and back in. Check `wheel:` lines in `radio.log` and look for an old `gta6-fm.asi`. |
 | No sound | Check the selected source, Custom volume and the game's Media volume. For a speaker, also check its own volume. |
+| A station isn't on the wheel | Changes on the **Stations** tab wait for a restart (the tab says which). Check that **Show on the radio wheel** is on and that the station isn't listed as "no room". In `radio.log`, look for `stations:` lines. |
+| A station is silent | Check that its folder has supported songs, or that its source (Spotify, a link, a playlist) works. A folder with no songs stays silent until you add some. Check the station's own **Volume** on its page. |
+| A group change didn't happen | Folders move at the next start. If a folder is open in another program, Windows may refuse the move: close it and restart. `radio.log` says why under `stations:`. |
 | No Local Music source | Put a supported song in the active profile's `music` folder. Wait a few seconds and refresh **Sources → Local Files**. |
-| Two songs playing at once | With game audio, check both `.lsix` files match game version 1.0.2.1. With the mod's own player, check `silence_clone=1`. A brief note at the start is a [known limitation](#known-limitations). |
+| Two songs playing at once | Check `radio.log` for `native radio:` lines (Custom is a station of its own, so the game has nothing else to play on it) and look for an old `gta6-fm.asi`. |
 | Black screen while loading | Close the game, try `custom_text=0` in `radio.ini` and restart. This disables custom station text. |
 | YouTube won't play | Check link visibility and internet access, then look for `youtube:` in the log. Check `youtube_auto_update=1`, restart and retry the link. |
 | Spotify isn't detected | Play a song and check Windows media controls. If `0x80070422` appears in the log, a required service may be disabled. Check Windows' Now Playing Session Manager (`NPSMSvc`). |
@@ -348,7 +419,7 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 | Missing progress bar or legend | In **Appearance**, check **Show progress bar** and **Show radio controls**. Check `enable_overlay` in `vise.ini`. With `enable_overlay=true`, the mod can draw through VISE. If it uses a separate window instead, try borderless or windowed mode. Game-only recordings may miss that window. Check `radio HUD:` in the log. |
 | Wrong buttons or missing icons | Check your bindings, `controls_preset` in `radio.ini` and **Appearance → Controller icons**. Use the full installer to restore missing theme files. |
 | Can't rebind in the menu | A controls preset owns every binding. Set **Controls → Controls preset** to **Custom** and restart. |
-| New settings are missing from `radio.ini` | The mod adds them when it starts. If they're still missing, the installer ran on its own and fetched the public release instead of the build you extracted. Run it from the extracted folder, beside `plugins` and `SOURCE.txt`. |
+| New settings are missing from `radio.ini` | The mod adds them when it starts. If they're still missing, extract the whole ZIP again and run the installer from that folder. |
 | Inputs happen twice | If Larp or Vodka already handles keyboard input, close the game, rename `plugins\vise-mnk.asi` to `vise-mnk.asi.off` and restart. Rename it back to undo. |
 
 ### Reporting a problem
@@ -359,10 +430,9 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 
 ## Known limitations
 
-- The radio indexes target GTA VI **1.0.2.1**. Other game revisions may not work.
+- Custom's native station targets GTA VI **1.0.2.1**. On other game revisions Custom falls back to the mod's own player.
 - [Linux and Proton support](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/issues/33) is incomplete. Spotify needs [a small program running next to the game](package/plugins/gta6-custom-radio/linux-bridge/README.txt). YouTube and switching apps can behave differently.
 - Some players report [brief cuts](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/issues/30) or crackling. We're investigating.
-- You may hear a moment of the original song before Custom takes over. Nearby Back Country radios can lose DJ lines or swap audio with Custom when both play the same recording.
 - Linked music folders support playback but not in-game removal.
 - Some runners need the alternate settings panel instead of the native pause menu.
 - Controller wheel controls need D-pad Left held down. The game's single-press radio wheel option isn't supported for them yet.
@@ -373,7 +443,7 @@ To remove the mod by hand, delete only `plugins\gta6-custom-radio.asi`.
 
 ## Technical notes
 
-VISE loads the plugin without modifying the game's files. Game audio uses the `.lsix` indexes to recognize radio songs and DJ recordings. The indexes contain fingerprints, not audio. The pause menu uses the game's widgets when available. The wheel display uses VISE's drawing callbacks or a separate click-through window.
+VISE loads the plugin without modifying the game's files. With game audio, Custom is a station of the game itself: the plugin gives it its own track, an empty song read from memory, and a decoder that plays your music, so the game places, mixes and fades it like its own stations. The pause menu uses the game's widgets when available. The wheel display uses VISE's drawing callbacks or a separate click-through window.
 
 ## Building from source
 
@@ -385,11 +455,11 @@ cmake -S . -B build -A x64 -DVISE_ROOT=vise-sdk-src
 cmake --build build --config Release
 ```
 
-Output: `build\modules\Release\gta6-custom-radio.asi`. The release build uses the newest VISE SDK (0.9.1, ABI 1.10) but still loads on hosts back to ABI 1.1 (VISE 0.4.0): it checks for the 1.1 table itself and uses newer host functions only when the host has them. CI runs offline pause menu tests against VISE 0.4.0 and 0.6.2. Those tests don't cover future VISE versions.
+Output: `build\modules\Release\gta6-custom-radio.asi`. The release build uses the newest VISE SDK (0.9.5, ABI 1.10) but still loads on hosts back to ABI 1.1 (VISE 0.4.0): it checks for the 1.1 table itself and uses newer host functions only when the host has them. CI runs offline pause menu tests against VISE 0.4.0 and 0.6.2. Those tests don't cover future VISE versions.
 
 For a Windows release with the optional Soloist worker, run `.\soloist\Build.ps1` from the repository root in PowerShell. This compiles and self-tests the worker with the system .NET Framework compiler. Copy `soloist\out\Soloist.Native.exe` next to `radio.ini` on Vodka. The release packaging workflow performs this step automatically.
 
-See the [license](#license), the [MinHook license](third_party/minhook/LICENSE.txt) and the [release data generators](tools/README.md).
+See the [license](#license) and the [MinHook license](third_party/minhook/LICENSE.txt).
 
 </details>
 
@@ -397,7 +467,7 @@ See the [license](#license), the [MinHook license](third_party/minhook/LICENSE.t
 
 GTA6 Custom Radio's code is free software under the **GNU General Public License v3.0 or later** ([LICENSE](LICENSE)). You can use it, change it and share it, including your own versions and add-ons, as long as what you share stays under the same license, comes with its source code and keeps the credits.
 
-The license covers the mod's own code only, not GTA VI or anything that comes from the game: its music, sounds, station and song data, names, logos, and data files made from the game (such as the song fingerprint indexes and the lists of the game's commercials and news). Those belong to Rockstar Games and Take-Two Interactive.
+The license covers the mod's own code only, not GTA VI or anything that comes from the game: its music, sounds, station and song data, names, logos, and data made from the game (such as the list of the game's commercials and news). Those belong to Rockstar Games and Take-Two Interactive.
 
 Included components keep their own licenses: MinHook (BSD 2-clause), dr_mp3, dr_flac, dr_wav and stb_vorbis (public domain or MIT) and the VISE SDK (MIT).
 

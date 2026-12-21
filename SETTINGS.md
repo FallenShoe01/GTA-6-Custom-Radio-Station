@@ -19,19 +19,40 @@ Own-player settings apply only when the mod plays audio itself. When game audio 
 | `game_radio_volume` | Settings | `100` | Scales the built-in stations separately from Custom Radio. 100% leaves their level unchanged. The game's Media slider still applies, and the stock-volume adjustment needs its hook. |
 | `shuffle` | Settings | `1` | Shuffles local, YouTube, Plex and Subsonic tracks. When Spotify is selected, the mod also asks its player to change shuffle. |
 | `remember_position` | Settings | `0` | After a restart, Custom starts on the song you were on, where you left it (music folder, YouTube / SoundCloud links, Plex, Subsonic). Kept in `state.ini`. |
+| `double_tap_custom` | Controls tab (**Double-tap Right**) | `1` | In a vehicle, double-tap D-pad Right to turn the radio on and go back to your previous station: the one of yours (Custom or one of your own) you were on before this one, or from a game station the last of yours you were on. Remembered after a restart. One tap stays the turn signal. |
+| `ad_breaks` | Settings | `0` | Chance (0–100 %) of a break after a song: one of the game's real adverts or a news bulletin, at random. On the station in your car, Custom or one of your own (Multiple stations), with any source, while it plays through the game's sound (`game_sound=1`); your music, Spotify and other apps wait for it. 100 % = a break after every song. |
 | `repeat_count` | Settings | `1` | How many more times the song plays when you repeat it (hold `pad_wheel_hold_repeat`: R3 by default, X / Square with a controller preset; or press `key_repeat`, `[` with the keyboard preset). `0` repeats it until you repeat again or change the song. Works on local music, YouTube, Plex, and Spotify / Apple Music / TIDAL (the mod takes the app back to the start of the song just before it ends). |
 | `radio_clock` | Settings | `1` | Keeps track libraries moving while tuned away or out of range. It does not advance Spotify or live streams, or run while paused. |
 | `pause_when_unfocused` | Settings | `0` | Pauses Custom when you switch to another app. The radio settings window still counts as part of the game. |
 | `level_songs` | Settings | `1` | Evens out local, YouTube, Plex and Subsonic track loudness. Uses ReplayGain when present; otherwise the mod measures loudness in the background. Starts with the next track. |
 | `mode` | INI only | `wheel` | Choose Custom on the wheel, by shortcut, or when Radio Off is selected. `wheel` adds a station to the wheel; `hotkey` requires assigning a toggle shortcut first; `radio_off` plays Custom when you select Radio Off. |
-| `game_sound` | INI only | `1` | Uses the game's speakers and effects instead of the mod's own player. Requires wheel mode, the shipped audio index, and a working hook. |
+| `game_sound` | INI only | `1` | Custom is a station of the game itself (its speakers and effects) instead of the mod's own player. Requires wheel mode and game version 1.0.2.1; otherwise the mod's own player is used. |
 | `music_boost` | Advanced | `6` | Adds gain to Custom music played through the game. The slider runs from -12 to +18 dB (40% = 0 dB, 60% = +6 dB). The engine limits loud peaks. Opening Settings does not rewrite an older out-of-range INI value. |
 | `level_target` | Advanced | `-12` | Sets the loudness for leveled songs. A higher number is louder. The slider runs from -20 to -10 LUFS (80% = -12 LUFS). For example, -10 is louder than -16. Starts with the next track. |
 | `level_mode` | Advanced | `track` | Level songs individually, or keep their differences on tagged albums. Album mode uses album ReplayGain when present and otherwise falls back to track leveling. Starts with the next track. |
-| `silence_clone` | INI only | `1` | Removes stock songs from the copied station in own-player mode. |
-| `long_show` | INI only | `1` | With game sound, Custom's hidden track is The Vault's 83-minute show instead of songs that change every few minutes, so your music rarely has to move to a new stream. `0` uses songs, as before. |
 | `mute_game_radio` | INI only | `1` | Mutes the built-in station while Custom is selected in a car using the fallback player. Has no effect with working game audio or in Radio Off mode. |
 | `media_slider` | INI only | `1` | Internal mixer channel for the Media slider. Minus one disables the hook. Leave at the default unless troubleshooting; the built-in stations volume adjustment needs this hook. |
+
+## Spotify in cars
+
+With Spotify desktop in wheel mode, open **Playback & volume**. For a powered radio only, enable **Use game audio**, tune to Custom and turn on **Follow car radio power**. With Follow off the player can switch to Direct when the car's radio shuts off.
+
+* **Keep Spotify near parked car** lets you leave music playing outside. Double-tap Y or Triangle as you get out. Disable **Require two taps to keep music** for a single tap. Turn off **Keep Spotify near parked car** to stop on exit.
+* Adjust **Parked car range** (35 m by default), **Parked car volume** and **Closed-door volume cut**. **Parked radio timer** counts up to 3600 seconds after exit. Zero disables the timer. Walking out of range stops playback earlier, pausing freezes the countdown and re-entering cancels it.
+* **Spotify on vehicle entry** is off by default. **Remember pause between cars** keeps a manual pause. **Volume by car** remembers the level for a vehicle during the session.
+* Set the volume retained during dialogue, calls and cutscenes, then adjust the fade, hold and recovery times. Conversation signals can include nearby voices. These settings cannot identify the intended listener with certainty.
+
+An optional **Exit Game** pause entry requires `exit_game_menu=1` in radio.ini and a restart. It asks for confirmation. Leave the key unset to keep the standard pause menu.
+
+## Stations
+
+| Key | Where | Default | What it does |
+| --- | --- | --- | --- |
+| `separate_stations` | Stations tab (**Multiple stations**) | `0` | `1` = each folder in `stations` and each source you turned on is a station of its own on the radio wheel, and Custom plays your `music` folder. `0` = Custom holds all your sources and the source button switches between them. Requires game audio. Takes effect the next time the game starts. |
+| `show_custom` | Stations tab (**Custom on the radio wheel**) | `1` | `0` = Custom leaves the radio wheel at once and cars and places stop picking it; `1` puts it back. Only with Multiple stations on and one of your stations on the wheel. Custom then plays only your `music` folder, so those songs aren't heard while it's off. Double-tap D-pad Right goes to your first station instead. |
+| `double_tap_station` | Stations tab (**Double-tap Right goes to**) | `previous` | With Multiple stations on: `previous` = your previous station, or always one of your stations on the wheel (chosen from the tab). A station that isn't on the wheel falls back to your previous station. |
+
+Each station's own settings (name, volume, shuffle, position, group, world radios) are in its `station.ini`, and a group's in its `group.ini`. Change them on the **Stations** and **Advanced** tabs. See [Stations of your own](README.md#stations-of-your-own).
 
 ## World radios
 
@@ -41,8 +62,8 @@ Own-player settings apply only when the mod plays audio itself. When game audio 
 | `world_share` | Settings | `10` | Chance an eligible world radio picks Custom in Any taste mode. This is a percentage of eligible picks, not a percentage of all nearby vehicles. Affects the next time a car or location chooses a station, not radios already playing. |
 | `car_share` / `place_share` | radio.ini only | Unset | With Any taste: separate chances (0-100) for cars and for places (shops, bars, clubs). Unset = `world_share`. |
 | `play_outside_car` | INI only | `1` | Keeps Custom audible after you exit the car in own-player mode. The car radio must stay on and tuned to Custom. |
-| `outside_range` | INI only | `35` | Controls how far Custom carries from your car in own-player mode. Range: 5-100 m. |
-| `outside_volume` | INI only | `0.7` | Sets the level just outside your car in own-player mode. |
+| `outside_range` | Settings | `35` | Controls how far music carries from your parked car. Range: 5-100 m. |
+| `outside_volume` | Settings | `0.7` | Sets the level just outside your car before distance and door adjustments. |
 | `car_muffle` | INI only | `0.5` | Controls how muffled your car radio sounds outside in own-player mode. |
 | `play_from_radios` | INI only | `1` | Plays from nearby speakers tuned to Custom in own-player mode. |
 | `radio_range` | INI only | `15` | Controls how far Custom carries from speakers in own-player mode. Range: 5-100 m. |
@@ -54,7 +75,8 @@ Own-player settings apply only when the mod plays audio itself. When game audio 
 | Key | Where | Default | What it does |
 | --- | --- | --- | --- |
 | `station_name` | Settings | `Custom` | Changes the name of Custom on the radio wheel. Requires the mod's custom station text. Reopen the radio wheel to see the new name. |
-| `custom_text` | INI only | `1` | Gives Custom its own name and song text on the radio wheel. |
+| `custom_text` | INI only | `1` | Gives Custom its own name and song text on the radio wheel. `0` never touches the game's text, for translation mods that hook it too. |
+| `logo_hook` | INI only | `0` | Only for a VISE that can't show pictures on the wheel: `1` puts your logo in through the game's file reads, the way 1.9.1 did. That can freeze loading on newer runners (Larp City 1.3.1, vodka 1.8). |
 | `station_icon` | INI only | `-1` | Fallback game icon: -1 uses the hidden Thrillbilly slot, 0 the legacy icon and 1-22 a numbered station. The default CUSTOM artwork uses the hidden slot. |
 | `custom_logo` | INI only | `logo.png` | Your image in the radio folder takes priority. With no `logo.png`, the default and legacy slot use the CUSTOM image embedded in the plugin. Leave this setting empty for a game icon only. A `logo-off.png` (the logo's name with `-off`) beside it shows while Custom isn't the station that plays (VISE 0.4+). Loaded at startup. |
 | `song_lines` | Settings | `1` | Shows the song title and artist under the station name on the wheel. Requires custom station text. Reopen the wheel to see the change. |
@@ -207,4 +229,6 @@ If the game is set to open the radio wheel with a single **press** of D-pad Left
 | `apple_music_boost` | Advanced | `0` | Adds gain to Apple Music audio captured and played through the game. Uses desktop app capture and adds gain on top of automatic leveling. The slider runs from -12 to +18 dB (40% = 0 dB). The web player is unaffected. Opening Settings does not rewrite an older out-of-range INI value. |
 | `tidal` | Settings | `1` | Adds TIDAL to Custom Radio's sources. The desktop app plays through the game like Spotify does (no web player). Changes the source list when saved. |
 | `tidal_launch` | Advanced | `1` | Starts the closed TIDAL desktop app when you request playback. Used the next time you select TIDAL. |
+| Your sources | Music sources tab (**Your sources**) | all on | A switch for each of Custom's sources: the music folder, each link, each internet radio stream and each Plex or Subsonic playlist. Off: it isn't one of Custom's sources, and with Multiple stations it doesn't get a station of its own (from the next start). Saved in `sources-off.txt` by the sources' ids. The apps keep their own switches. |
+| `media_app` | Settings | `0` | A **Media app** source: whatever app or browser tab Windows lists as playing (for example [untitled] at untitled.stream, YouTube Music or Deezer in a browser, a music player) is recorded and played through the game, and steered with Windows' media controls like Spotify. A Store app that doesn't name its program plays directly instead. |
 | `hide_uninstalled` | Settings | `1` | Hides streaming sources whose app is not installed on this PC (Spotify and TIDAL are checked; Apple Music is not). 0 = show every source you enabled. |

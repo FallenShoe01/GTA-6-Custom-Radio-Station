@@ -149,7 +149,31 @@ static int check_default_logo(const fs::path& png) {
     return 0;
 }
 #include "menu_blockers_checks.inc"
+static int check_exit_request() {
+    REQUIRE(!parse_config("volume=70\n").exit_game_menu);
+    REQUIRE(!parse_config("exit_game_menu=garbage\n").exit_game_menu);
+    REQUIRE(parse_config("exit_game_menu=1\n").exit_game_menu);
+    REQUIRE(!request_game_window_close(nullptr));
+    // The test owns the hidden window. Inspect the posted command without
+    // dispatching it or interacting with any visible application.
+    HWND window=CreateWindowExW(0,L"STATIC",L"Test only",WS_POPUP,
+        0,0,10,10,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    REQUIRE(window);
+    HWND child=CreateWindowExW(0,L"STATIC",L"",WS_CHILD,0,0,1,1,window,nullptr,GetModuleHandleW(nullptr),nullptr);
+    REQUIRE(child && !request_game_window_close(child));
+    MSG msg{};
+    REQUIRE(!PeekMessageW(&msg,window,WM_SYSCOMMAND,WM_SYSCOMMAND,PM_REMOVE));
+    REQUIRE(request_game_window_close(window));
+    REQUIRE(PeekMessageW(&msg,window,WM_SYSCOMMAND,WM_SYSCOMMAND,PM_REMOVE));
+    REQUIRE(msg.hwnd==window && msg.wParam==SC_CLOSE);
+    REQUIRE(!PeekMessageW(&msg,window,WM_SYSCOMMAND,WM_SYSCOMMAND,PM_REMOVE));
+    DestroyWindow(window);
+    REQUIRE(!request_game_window_close(window));
+    std::puts("PASS opt-in, invalid window rejection and normal close command on hidden test window");
+    return 0;
+}
 int wmain(int argc, wchar_t **argv) {
+    if(argc==2 && std::wstring(argv[1])==L"--check-exit")return check_exit_request();
     // Unbuffered, so a crash still shows the last check that passed.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::cout << std::unitbuf;
@@ -158,6 +182,7 @@ int wmain(int argc, wchar_t **argv) {
     if(argc==3 && std::wstring(argv[1])==L"--check-volume")return check_volume_saves(argv[2]);
     if((argc==2 && std::wstring(argv[1])==L"--check-native") ||
        (argc==3 && std::wstring(argv[1])==L"--check-pause"))return check_native_radio();
+    if(argc==2 && std::wstring(argv[1])==L"--check-stations")return check_native_radio(true);
     if(argc==2 && std::wstring(argv[1])==L"--check-focus")return check_menu_focus_lifecycle();
     if(argc==3 && std::wstring(argv[1])==L"--mock-desktop")return mock_desktop_client(argv[2]);
     REQUIRE(argc >= 2);
@@ -169,9 +194,23 @@ int wmain(int argc, wchar_t **argv) {
         put(ini, "mode=wheel\n");
         const auto defaults = load_config(ini.wstring());
         REQUIRE(!defaults.spotify_auto_car && !defaults.spotify_keep_pause && defaults.spotify_exit_y);
-        put(ini, "spotify_auto_car=1\nspotify_keep_pause=1\nspotify_exit_y=0\n");
+        REQUIRE(defaults.spotify_dialogue_volume == 25);
+        REQUIRE(defaults.outside_range == 35.f && defaults.outside_volume == 0.7f);
+        put(ini, "outside_range=25\noutside_volume=0.7\n");
+        const auto parked = load_config(ini.wstring());
+        REQUIRE(parked.outside_range == 25.f && parked.outside_volume == 0.7f);
+        put(ini, "spotify_dialogue_volume=65\n");
+        REQUIRE(load_config(ini.wstring()).spotify_dialogue_volume == 65);
+        put(ini, "spotify_dialogue_volume=115\n");
+        REQUIRE(load_config(ini.wstring()).spotify_dialogue_volume == 100);
+        put(ini, "spotify_dialogue_volume=-5\n");
+        REQUIRE(load_config(ini.wstring()).spotify_dialogue_volume == 0);
+        std::cout << "Spotify dialogue default, slider load and clamps passed.\n";
+        REQUIRE(!defaults.spotify_follow_game_radio);
+        put(ini, "spotify_auto_car=1\nspotify_keep_pause=1\nspotify_exit_y=0\nspotify_follow_game_radio=1\n");
         const auto changed = load_config(ini.wstring());
         REQUIRE(changed.spotify_auto_car && changed.spotify_keep_pause && !changed.spotify_exit_y);
+        REQUIRE(changed.spotify_follow_game_radio);
         fs::remove(ini);
     }
     {
@@ -202,7 +241,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     g_dir = g_data_dir = root.wstring();
     g_state_path = (root / L"state.ini").wstring();
-    const std::string hidden = "mode=wheel\r\nsilence_clone=0 ; user override\r\n"
+    const std::string hidden = "mode=wheel\r\nspatial_sound=0 ; user override\r\n"
                                "outside_volume=0.42\r\nplay_from_radios=0\r\nforeign=yes\r\n";
     put(root / L"radio.ini", "; preserve\r\nvolume=35\r\nkey_menu=F7\r\npad_menu=CREATE+R3\r\n" + hidden);
     const std::string a = "https://youtu.be/a", b = "https://youtu.be/b", c = "https://youtu.be/c";
@@ -353,7 +392,7 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(upgrade_config.volume == 73 && upgrade_config.now_playing == 2);
     auto oldProfile = load_config((root / L"radio.ini").wstring());
     REQUIRE(!fm::menu::field("key_menu") && !fm::menu::field("pad_menu"));
-    REQUIRE(oldProfile.wheel_mode && !oldProfile.silence_clone && !oldProfile.play_from_radios &&
+    REQUIRE(oldProfile.wheel_mode && !oldProfile.spatial_sound && !oldProfile.play_from_radios &&
             oldProfile.outside_volume > 0.419f && oldProfile.outside_volume < 0.421f);
     REQUIRE(check_menu_capture() == 0);
     REQUIRE(check_desktop_input() == 0);
@@ -569,15 +608,15 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(!save_option(*fm::menu::field("volume"), "35", "90").empty());
     REQUIRE(g_engine.volume() == 64);
     REQUIRE(!save_option(*fm::menu::field("mode"), "wheel", "hotkey").empty());
-    REQUIRE(!save_option(*fm::menu::field("silence_clone"), "0", "1").empty());
+    REQUIRE(!save_option(*fm::menu::field("spatial_sound"), "0", "1").empty());
     REQUIRE(get(root / L"radio.ini").find(hidden) != std::string::npos);
     REQUIRE(g_cfg.wheel_mode);
     REQUIRE(save_option(*fm::menu::field("now_playing"), "1", "2").empty());
     REQUIRE(g_cfg.now_playing == 2 &&
             fm::menu::values(get(root / L"radio.ini")).at("now_playing") == "2");
-    g_np_card_ms = g_np_skip_ms = g_np_radio_ms = g_np_src_ms = 123;
+    g_np.card_ms = g_np.skip_ms = g_np.radio_ms = g_np.src_ms = 123;
     REQUIRE(save_option(*fm::menu::field("now_playing"), "2", "0").empty());
-    REQUIRE(g_cfg.now_playing == 0 && !(g_np_card_ms || g_np_skip_ms || g_np_radio_ms || g_np_src_ms));
+    REQUIRE(g_cfg.now_playing == 0 && !(g_np.card_ms || g_np.skip_ms || g_np.radio_ms || g_np.src_ms));
     // An old INI may still contain obsolete keys. They are inert and ordinary
     // option edits must not rewrite unrelated entries on disk.
     REQUIRE(get(root / L"radio.ini").find("key_menu=F7\r\npad_menu=CREATE+R3")!=std::string::npos);
@@ -587,6 +626,106 @@ int wmain(int argc, wchar_t **argv) {
     REQUIRE(save_option(*fm::menu::field("song_lines"),"1","0").empty() && !g_cfg.song_lines);
     REQUIRE(save_option(*fm::menu::field("world_share"),"10","22").empty() && g_cfg.world_share==22);
     REQUIRE(save_option(*fm::menu::field("world_genre"),"any","none").empty() && g_cfg.world_genre=="none");
+    {   // A station in a group keeps its own name, shuffle and volume; the group keeps its place.
+        const auto dir=root/"stations"/"Group", inner=dir/"One";
+        fs::create_directories(inner);
+        put(dir/"group.ini","[station]\r\nid=7\r\nvolume=40\r\n");
+        put(inner/"station.ini","[station]\r\nid=3\r\n");
+        ExtraStation g;
+        g.name="Group";g.dir=dir.wstring();g.is_group=true;g.volume=40;
+        ExtraStation::Member one,two;
+        one.name="One";one.dir=inner.wstring();two.name="Two";two.dir=(dir/"Two").wstring();
+        g.members={one,two};
+        g_extras.push_back(g);
+        REQUIRE(menu_stations().size()==3 && menu_stations()[1].kind==4 && station_refs().size()==3);
+        REQUIRE(menu_station_get(0).at("is_group")=="1" && menu_station_get(1).at("group")=="Group");
+        REQUIRE(menu_station_get(1).at("volume")=="40");   // the group's, until it has its own
+        REQUIRE(menu_stations()[0].name=="Group" && menu_stations()[0].volume==-1);
+        // The list shows a station's volume only when it has something to play.
+        REQUIRE(menu_stations()[1].volume==-1);
+        g_extras[0].members[0].source=0;
+        REQUIRE(menu_stations()[1].volume==40);
+        g_extras[0].members[0].volume=55;
+        REQUIRE(menu_stations()[1].volume==55);
+        g_extras[0].members[0].volume=-1;g_extras[0].members[0].source=-1;
+        REQUIRE(menu_station_set(1,"volume","55").empty() && menu_station_get(1).at("volume")=="55" && menu_station_get(2).at("volume")=="40");
+        menu_station_set(1,"shuffle","0");
+        REQUIRE(menu_station_set(1,"name","Two").find("already called")!=std::string::npos);
+        REQUIRE(menu_station_set(1,"name","Uno").starts_with("Saved") && menu_stations()[1].name=="Uno");
+        const auto saved=fm::menu::values(get(inner/"station.ini"));
+        REQUIRE(saved.at("volume")=="55" && saved.at("shuffle")=="0" && saved.at("name")=="Uno" && saved.at("id")=="3");
+        REQUIRE(fm::menu::values(get(dir/"group.ini")).at("volume")=="40");
+        REQUIRE(menu_station_set(1,"on_wheel","0").find("group")!=std::string::npos);
+        REQUIRE(menu_station_get(1).at("group_at")=="Group" && menu_station_get(1).at("group_to").empty());
+        g_extras.clear();
+    }
+    {   // Groups from the menu: a new group's folder, a station's move asked for, and the move at the next start.
+        const auto st=root/"stations";
+        REQUIRE(menu_group_new("Rock").starts_with("Made") && fs::exists(st/"Rock"/"group.ini"));
+        REQUIRE(menu_group_new("Rock").find("already")!=std::string::npos && menu_group_new("a/b").find("Group names can't contain")!=std::string::npos);
+        REQUIRE(menu_group_new(" ").find("Enter a group name")!=std::string::npos);
+        const auto groups=menu_groups();
+        REQUIRE(std::count_if(groups.begin(),groups.end(),[](auto& g){return g.first=="Rock" && g.second=="Rock";})==1);
+        fs::create_directories(st/"Solo");
+        put(st/"Solo"/"station.ini","[station]\r\nid=11\r\n");
+        ExtraStation solo;
+        solo.name="Solo";solo.dir=(st/"Solo").wstring();
+        g_extras.push_back(solo);
+        REQUIRE(menu_station_get(0).at("group_to").empty());
+        REQUIRE(menu_station_set(0,"group","Rock").find("moves to the group Rock")!=std::string::npos);
+        REQUIRE(fm::menu::values(get(st/"Solo"/"station.ini")).at("move_to_group")=="Rock" && menu_station_get(0).at("group_to")=="Rock");
+        REQUIRE(menu_station_set(0,"group","").starts_with("No change") && !fm::menu::values(get(st/"Solo"/"station.ini")).count("move_to_group"));
+        REQUIRE(menu_station_set(0,"group","Gone").find("gone")!=std::string::npos);
+        menu_station_set(0,"group","Rock");
+        g_extras.clear();
+        // At the next start: in, then out again.
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Rock"/"Solo"/"station.ini") && !fs::exists(st/"Solo"));
+        REQUIRE(!fm::menu::values(get(st/"Rock"/"Solo"/"station.ini")).count("move_to_group"));
+        WritePrivateProfileStringW(L"station",L"move_to_group",L"-",(st/"Rock"/"Solo"/"station.ini").wstring().c_str());
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Solo"/"station.ini") && !fs::exists(st/"Rock"/"Solo"));
+        // Into a group that is gone, or onto a folder with the same name: it stays, and says why.
+        g_rename_notes.clear();
+        WritePrivateProfileStringW(L"station",L"move_to_group",L"Gone",(st/"Solo"/"station.ini").wstring().c_str());
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Solo") && g_rename_notes.size()==1 && !fm::menu::values(get(st/"Solo"/"station.ini")).count("move_to_group"));
+        fs::create_directories(st/"Rock"/"Solo");
+        WritePrivateProfileStringW(L"station",L"move_to_group",L"Rock",(st/"Solo"/"station.ini").wstring().c_str());
+        move_group_folders(st.wstring());
+        REQUIRE(fs::exists(st/"Solo"/"station.ini") && g_rename_notes.size()==2 && fm::menu::values(get(st/"Solo"/"station.ini")).count("move_to_group"));
+        g_rename_notes.clear();
+        fs::remove_all(st/"Solo");fs::remove_all(st/"Rock");
+    }
+    {   // A new group sorted before an older one must not take the older group's number (it took Retro's 7 once).
+        const auto base=root/"idtest";
+        const auto st=base/"stations";
+        fs::create_directories(st/"Aaa"/"New one");
+        fs::create_directories(st/"Retro"/"Old one");
+        put(st/"Aaa"/"group.ini","[station]\r\nname=Aaa\r\n");
+        put(st/"Retro"/"group.ini","[station]\r\nname=Retro\r\nid=7\r\n");
+        put(st/"Retro"/"Old one"/"station.ini","[station]\r\nid=2\r\n");
+        put(st/"Aaa"/"New one"/"station.ini","[station]\r\nname=New one\r\n");
+        find_extra_stations(base.wstring(),{});
+        REQUIRE(fm::menu::values(get(st/"Retro"/"group.ini")).at("id")=="7");
+        const auto a=fm::menu::values(get(st/"Aaa"/"group.ini")).at("id");
+        const auto m=fm::menu::values(get(st/"Aaa"/"New one"/"station.ini")).at("id");
+        REQUIRE(a!="7" && a!="2" && m!="7" && m!="2" && a!=m);
+        find_extra_stations(base.wstring(),{});   // and they stay put the next time
+        REQUIRE(fm::menu::values(get(st/"Retro"/"group.ini")).at("id")=="7" && fm::menu::values(get(st/"Aaa"/"group.ini")).at("id")==a);
+        g_extras.clear();g_hidden.clear();g_start_wheel.clear();
+        fs::remove_all(base);
+    }
+    {   // The Stations tab says when the switch waits for a restart, and no longer once it is put back.
+        const bool wheel=g_cfg.wheel_mode,sound=g_cfg.game_sound;
+        g_cfg.wheel_mode=g_cfg.game_sound=true;
+        const auto& multiple=*fm::menu::field("separate_stations");
+        REQUIRE(!g_started_separate && menu_stations_info().at("pending")=="0");
+        REQUIRE(save_option(multiple,"0","1").empty() && menu_stations_info().at("pending")=="1");
+        REQUIRE(menu_stations_info().at("changes").find("Multiple stations turns on")!=std::string::npos);
+        REQUIRE(save_option(multiple,"1","0").empty() && menu_stations_info().at("pending")=="0");
+        g_cfg.wheel_mode=wheel;g_cfg.game_sound=sound;
+    }
     REQUIRE(!save_option(*fm::menu::field("custom_logo"),"logo.png","next.png").empty() && g_cfg.custom_logo=="logo.png");
     auto saved = get(root / L"radio.ini");
     HANDLE lock =

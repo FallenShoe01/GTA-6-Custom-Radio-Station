@@ -5,7 +5,7 @@ Play your own station in GTA VI. Use local music, YouTube playlists, Plex,
 Subsonic servers (Navidrome, Gonic) or Spotify in a car or at a speaker.
 
 Rename your station and change controls in the pause menu. Use your own logo.
-Custom doesn't add in-game DJ breaks or commercials.
+Turn on Ad breaks and Custom plays the game's own adverts and news between songs.
 
 QUICK START
 -----------
@@ -14,8 +14,9 @@ For GTA VI 1.0.2.1 on Windows with a VISE-compatible runner. Using Frontier? Rea
 the Frontier setup instructions first.
 
 1. Close the game. Extract the whole ZIP outside your game and runner folders.
-   Keep plugins and SOURCE.txt next to Install-GTA6-Custom-Radio.cmd. Run that
-   file from the extracted folder.
+   Run Install-GTA6-Custom-Radio.cmd from the folder you extracted.
+   (No ZIP needed next time: Install-GTA6-Custom-Radio.cmd on its own, run from
+   anywhere, downloads the newest Custom Radio by itself.)
 2. Choose [1] Install / Update and select your runner folder. At the VISE prompt,
    choose 1 for a fresh install or 2 to keep a working VISE.
 3. Add music. Start the game and open Pause > Custom Radio Settings > Sources >
@@ -108,6 +109,18 @@ YouTube Links > Add copied link) or put them in youtube.txt. A track, a set
 Reading a big set the first time can take a while. Go+ tracks may only play a
 30-second preview, and private links with a secret token aren't supported. See
 https://soundcloud.com/terms-of-use
+
+Live radio streams
+~~~~~~~~~~~~~~~~~~
+
+Add one live HTTP(S) stream per line to plugins\gta6-custom-radio\streams.txt.
+Use Name=https://... to give it a name. AAC and HLS (.m3u8) streams are supported.
+Restart the game after editing, then choose Custom and switch sources with Page Down
+or the source button. Live streams cannot be sought or repeated.
+
+Live streams use the same tools as YouTube: the first use downloads yt-dlp, Deno
+and FFmpeg (about 150 MB) unless youtube_auto_download=0. With downloads disabled,
+put all three tools in plugins\gta6-custom-radio\tools. Check radio.log for errors.
 
 Spotify
 ~~~~~~~
@@ -396,10 +409,11 @@ folder containing your runner executable, paste the path or press B to browse. Y
 can also drag the folder or executable onto the installer. For Larp, the parent
 folder works too.
 
-- Standalone installer: Downloads the latest public radio release each time you
-  run it.
-- ZIP: Installs the radio version you extracted. Keep the installer beside plugins
-  and SOURCE.txt. Running the installer on its own can fetch a different version.
+- Just the installer: download only Install-GTA6-Custom-Radio.cmd and run it from
+  anywhere. It downloads the newest Custom Radio each time you run it, so it's
+  also the easiest way to update.
+- ZIP: extract the whole ZIP, then run the installer from the folder you
+  extracted. It installs the version in that ZIP.
 
 Neither updates the radio in the background. Updates keep your settings, bindings,
 music, logo and YouTube links. Coming from 1.6.x? Use the new installer rather
@@ -439,8 +453,8 @@ detected, choose 1 to install VISE unless your runner provides its own compatibl
 loader.
 
 Custom Radio has been tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0,
-0.9.0 and 0.9.1. The newest, 0.9.1, is recommended. Update Custom Radio before
-VISE, or both together: Custom Radio 1.9.2 and older can't open their settings on
+0.9.0, 0.9.1 and 0.9.5. The newest, 0.9.5, is recommended. Update Custom Radio
+before VISE, or both together: Custom Radio 1.9.2 and older can't open their settings on
 VISE 0.9. If one of these is already working, choose 2 to update just the radio. Other versions may work. If setup
 reports an incompatible interface, the radio won't load with that version.
 
@@ -515,9 +529,9 @@ Install VISE first (https://github.com/letilav0/VISE/releases/latest). For a new
 installation, copy the extracted plugins folder next to the runner EXE. Remove any
 old gta6-fm.asi before starting. The new radio won't load alongside it.
 
-To update, replace gta6-custom-radio.asi in plugins and both custom-index.lsix and
-dj-index.lsix in the radio folder. Copy fonts and radio-menu-theme without
-overwriting personal files. Keep your own radio.ini and youtube.txt.
+To update, replace gta6-custom-radio.asi in plugins. The old custom-index.lsix and
+dj-index.lsix in the radio folder are no longer used and can be deleted. Copy fonts
+and radio-menu-theme without overwriting personal files. Keep your own radio.ini and youtube.txt.
 
 To remove the mod by hand, delete only plugins\gta6-custom-radio.asi.
 
@@ -578,9 +592,8 @@ No Local Music source
   and refresh Sources > Local Files.
 
 Two songs playing at once
-  With game audio, check both .lsix files match game version 1.0.2.1. With the
-  mod's own player, check silence_clone=1. A brief note at the start is a known
-  limitation.
+  Check radio.log for "native radio:" lines (Custom is a station of its own, so
+  the game has nothing else to play on it) and look for an old gta6-fm.asi.
 
 Black screen while loading
   Close the game, try custom_text=0 in radio.ini and restart. This disables custom
@@ -613,9 +626,8 @@ Can't rebind in the menu
   Custom and restart.
 
 New settings are missing from radio.ini
-  The mod adds them when it starts. If they're still missing, the installer ran
-  on its own and fetched the public release instead of the build you extracted.
-  Run it from the extracted folder, beside plugins and SOURCE.txt.
+  The mod adds them when it starts. If they're still missing, extract the whole
+  ZIP again and run the installer from that folder.
 
 Inputs happen twice
   If Larp or Vodka already handles keyboard input, close the game, rename
@@ -637,14 +649,12 @@ details. Never post tokens, plex.txt or subsonic.ini.
 KNOWN LIMITATIONS
 -----------------
 
-- The radio indexes target GTA VI 1.0.2.1. Other game revisions may not work.
+- Custom's native station targets GTA VI 1.0.2.1. On other game revisions Custom
+  falls back to the mod's own player.
 - Linux and Proton support is incomplete. Spotify needs a small program running next
   to the game: see plugins\gta6-custom-radio\linux-bridge\README.txt. YouTube and
   switching apps can behave differently.
 - Some players report brief cuts or crackling. We're investigating.
-- You may hear a moment of the original song before Custom takes over. Nearby Back
-  Country radios can lose DJ lines or swap audio with Custom when both play the
-  same recording.
 - Linked music folders support playback but not in-game removal.
 - Some runners need the alternate settings panel instead of the native pause menu.
 - Controller wheel controls need D-pad Left held down. The game's single-press

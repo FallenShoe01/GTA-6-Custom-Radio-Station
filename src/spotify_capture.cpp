@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "spotify_capture.hpp"
+#include "capture_rate.hpp"
 #include "apple_music.hpp"
 #include "spotify.hpp"
 
@@ -20,6 +21,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -34,22 +36,31 @@ LogFn g_log = nullptr;
 constexpr double kTargetRms = 0.16;   // a normal music level (about -16 dB)
 std::atomic<bool> g_run{false}, g_on{false};
 std::atomic<int> g_target{1};
-std::atomic<bool> g_ok[4]{{false}, {false}, {false}, {false}};
-std::atomic<bool> g_failed[4]{{false}, {false}, {false}, {false}};
+std::atomic<bool> g_ok[5]{{false}, {false}, {false}, {false}, {false}};
+std::atomic<bool> g_failed[5]{{false}, {false}, {false}, {false}, {false}};
+// Target 4 (any media app, #113): the program recorded, as the controller found it. Capture thread only.
+std::wstring g_media_exe;
 std::atomic<float> g_gain{1.0f};
+std::atomic<std::uint64_t> g_signal_ms{0};
+// Serializes route switches with the last push to the game. A late COM
+// activation or a packet from the previous source must never restart a feed.
+std::mutex g_route_mu;
+std::uint64_t g_epoch = 0;
+std::atomic<int> g_cap_feed{0};   // The station buffer the recording goes into
 std::atomic<float> g_boost{1.0f};         // Spotify extra loudness on top of automatic level (1 = none)
 std::atomic<float> g_apple_boost{1.0f};   // Apple Music extra loudness on top of automatic level (1 = none)
 std::thread g_thread;
 
-// 1 = Spotify, 2 = Apple Music, 3 = TIDAL.
-int clamp_target(int t) { return t == 2 || t == 3 ? t : 1; }
-const char* target_tag(int t) { return t == 2 ? "apple" : t == 3 ? "tidal" : "spotify"; }
-const char* target_name(int t) { return t == 2 ? "Apple Music" : t == 3 ? "TIDAL" : "Spotify"; }
+// 1 = Spotify, 2 = Apple Music, 3 = TIDAL, 4 = any media app (#113).
+int clamp_target(int t) { return t >= 2 && t <= 4 ? t : 1; }
+const char* target_tag(int t) { return t == 2 ? "apple" : t == 3 ? "tidal" : t == 4 ? "media" : "spotify"; }
+const char* target_name(int t) { return t == 2 ? "Apple Music" : t == 3 ? "TIDAL" : t == 4 ? "the media app" : "Spotify"; }
 
 bool is_target_exe(int target, const wchar_t* exe)
 {
     if (!exe) return false;
     if (target == 2) return apple_is_capture_exe(exe);
+    if (target == 4) return !g_media_exe.empty() && !_wcsicmp(exe, g_media_exe.c_str());
     // TIDAL.exe is the app; its sound plays in the child TIDALPlayer.exe (inside the same tree).
     if (target == 3) return !_wcsicmp(exe, L"TIDAL.exe") || !_wcsicmp(exe, L"TIDALPlayer.exe");
     return !_wcsicmp(exe, L"Spotify.exe") || !_wcsicmp(exe, L"spotifast.exe");   // Spotifast plays in itself (#65)
@@ -257,6 +268,7 @@ void run_linux_bridge()
     uint64_t read = 0;
     uint32_t beat = s->beat;
     ULONGLONG beat_at = 0;
+    std::uint64_t epoch = 0;
     bool on = false, told = false;
     while (g_run.load()) {
         Sleep(5);
@@ -265,6 +277,10 @@ void run_linux_bridge()
         const bool here = s->magic == kBridgeMagic && s->frames == kBridgeFrames && beat_at && now - beat_at < kBridgeStaleMs;
         g_ok[1] = here;
         if (!g_on.load() || !here) { on = false; continue; }
+        {
+            std::lock_guard<std::mutex> lock(g_route_mu);
+            if (epoch != g_epoch) { epoch = g_epoch; on = false; }
+        }
         const uint64_t end = s->written;
         MemoryBarrier();
         // Start with the newest sound; the same after falling too far behind to trust the ring.
@@ -275,7 +291,13 @@ void run_linux_bridge()
             const size_t n = std::min({(size_t)(end - read), (size_t)kBridgeFrames - at, in.size() / 2});
             memcpy(in.data(), s->ring + at * 2, n * 2 * sizeof(float));
             level.apply(in.data(), n, pcm.data());
-            game_feed_push(pcm.data(), n, 48000, g_gain.load());
+            {
+                std::lock_guard<std::mutex> lock(g_route_mu);
+                if (!g_on.load() || epoch != g_epoch) break;
+                game_feed_push(pcm.data(), n, 48000, g_gain.load(), g_cap_feed.load());
+                if (std::any_of(pcm.data(), pcm.data() + 2*n, [](int16_t v) { return v != 0; }))
+                    g_signal_ms = now;
+            }
             read += n;
         }
     }
@@ -289,18 +311,32 @@ void run()
     ComPtr<IAudioCaptureClient> cap;
     DWORD pid = 0;
     int cur_target = 0;
+    std::uint64_t epoch = 0;
+    ULONGLONG next_signal_log = 0;
+    SpotifyCaptureScale scale;
+    SpotifyResumeLevel spotify_level;
     ULONGLONG retry_at = 0, vol_at = 0;
     float vol = -1.f;
-    bool told_fail[4]{}, told_ok[4]{}, told_lost = false, told_loud = false;
+    bool told_fail[5]{}, told_ok[5]{}, told_lost = false, told_loud = false;
     ULONGLONG lost_since = 0, loud_since = 0;
     std::vector<int16_t> pcm;
     double lvl_ms = -1.0;   // recent loudness (mean square), -1 = not measured yet
     double agc = 4.0;       // gain towards a normal music level (starts at +12 dB)
+    CaptureRate cap_rate;   // the rate the recording really arrives at (#118)
+    LARGE_INTEGER qpf{};
+    QueryPerformanceFrequency(&qpf);
     auto close = [&] {
+        cap_rate.gap();
         if (client) client->Stop();
         cap.Reset();
         client.Reset();
         pid = 0;
+    };
+    auto failed = [&] {
+        std::lock_guard<std::mutex> lock(g_route_mu);
+        if (epoch != g_epoch) return;
+        g_ok[cur_target] = false;
+        g_failed[cur_target] = true;
     };
     HWND game = nullptr;
     ULONGLONG window_at = 0;
@@ -323,10 +359,29 @@ void run()
             Sleep(50);
             continue;
         }
-        const int target = clamp_target(g_target.load());
-        if (target != cur_target) {
+        int target;
+        std::uint64_t requested_epoch;
+        {
+            std::lock_guard<std::mutex> lock(g_route_mu);
+            if (!g_on.load()) continue;
+            requested_epoch = g_epoch;
+            target = clamp_target(g_target.load());
+        }
+        // Any media app: another program can take over (a browser, then a music player): record that one.
+        const std::wstring want_exe = target == 4 ? spotify_state().exe : std::wstring();
+        if (target == 4 && want_exe != g_media_exe) {
             close();
+            g_media_exe = want_exe;
+            told_ok[4] = told_fail[4] = false;
+            retry_at = 0;
+        }
+        if (target == 4 && g_media_exe.empty()) { Sleep(50); continue; }   // nothing to record (yet)
+        if (target != cur_target || epoch != requested_epoch) {
+            close();
+            epoch = requested_epoch;
+            if (target == 1) spotify_level.begin(cur_target == 1);
             cur_target = target;
+            scale = {};
             retry_at = 0;
             vol_at = 0;
             vol = -1.f;
@@ -345,15 +400,19 @@ void run()
             if (!pid) { Sleep(50); continue; }
             HRESULT why = S_OK;
             client = open_capture(pid, &why);
-            if (client && SUCCEEDED(client->GetService(IID_PPV_ARGS(&cap))) && SUCCEEDED(client->Start())) {
-                g_ok[target] = true;
-                g_failed[target] = false;
+            if (client && SUCCEEDED(why = client->GetService(IID_PPV_ARGS(&cap))) && SUCCEEDED(why = client->Start())) {
+                {
+                    std::lock_guard<std::mutex> lock(g_route_mu);
+                    if (epoch != g_epoch) continue;
+                    g_ok[target] = true;
+                    g_failed[target] = false;
+                }
                 if (!told_ok[target] && g_log) {
-                    g_log("%s: %s's sound goes through the game (recorded from the app)", target_tag(target), target_name(target));
+                    g_log("%s: opened %s process loopback, waiting for audio", target_tag(target), target_name(target));
                     told_ok[target] = true;
                 }
             } else {
-                if (!g_ok[target].load()) g_failed[target] = true;
+                failed();
                 if (!told_fail[target] && g_log) {
                     g_log("%s: can't record %s's sound (%08lx); it plays directly instead", target_tag(target), target_name(target), (unsigned long)why);
                     told_fail[target] = true;
@@ -402,39 +461,73 @@ void run()
         }
         Sleep(10);
         UINT32 pkt = 0;
-        while (SUCCEEDED(cap->GetNextPacketSize(&pkt)) && pkt) {
+        while (g_run.load() && g_on.load()) {
+            if (FAILED(cap->GetNextPacketSize(&pkt))) { failed(); close(); break; }
+            if (!pkt) break;
             BYTE* data = nullptr;
             UINT32 frames = 0;
             DWORD flags = 0;
             HRESULT hr = cap->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
-            if (FAILED(hr)) { close(); break; }
+            if (FAILED(hr)) { failed(); close(); break; }
+            bool signal = false;
             pcm.assign((size_t)frames * 2, 0);
-            if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && vol > 0.f && vol <= 0.02f && frames) {
+            if (data && !(flags & AUDCLNT_BUFFERFLAGS_SILENT) && vol > 0.f && vol <= 0.02f && frames) {
                 // Automatic level: Spotify's own volume slider and its loudness evening-out make it much
                 // quieter than music files. Its level is measured over the last few seconds and brought
                 // to a normal music level, slowly (no pumping), between -6 and +24 dB.
                 const float* f = reinterpret_cast<const float*>(data);
                 double sum = 0;
-                for (size_t i = 0; i < pcm.size(); ++i) sum += (double)f[i] * f[i];
-                const double ms = sum / (double)pcm.size() / ((double)vol * vol);   // as Spotify plays it
-                if (ms > 1e-6) {                                                     // not a quiet gap
+                float peak = 0.f;
+                for (size_t i = 0; i < pcm.size(); ++i) {
+                    if (!std::isfinite(f[i])) continue;
+                    sum += (double)f[i] * f[i];
+                    peak = (std::max)(peak, std::fabs(f[i]));
+                }
+                const float divisor = target == 1 ? scale.divisor(vol, peak, frames) : vol;
+                const double ms = sum / (double)pcm.size() / ((double)divisor * divisor);
+                signal = std::isfinite(ms) && ms > 1e-10;
+                if (target == 1) {
+                    spotify_level.observe(ms, frames, divisor != 1.f, kTargetRms);
+                    agc = spotify_level.gain;
+                } else if (signal && ms > 1e-6) {                                           // not a quiet gap
                     const double a = std::min(1.0, frames / (48000.0 * 4.0));
                     lvl_ms = lvl_ms < 0 ? ms : lvl_ms + (ms - lvl_ms) * a;
                     const double want = std::clamp(kTargetRms / std::sqrt(lvl_ms), 0.5, 16.0);
                     agc += (want - agc) * std::min(1.0, frames / (48000.0 * 1.5));
                 }
                 const float boost = target == 2 ? g_apple_boost.load() : g_boost.load();
-                const float k = (float)agc * boost / vol;
+                // During uncertain mixer transitions, never boost normal-level input.
+                const float k = divisor == 1.f ? (std::min)(1.f, (float)agc * boost)
+                                               : (float)agc * boost / divisor;
+                float fade = 1.f;
                 for (size_t i = 0; i < pcm.size(); ++i) {
+                    if (target == 1 && (i & 1) == 0) fade = spotify_level.next(signal);
                     // Soft limiter: unchanged up to 0.8, then eased towards full scale (no harsh clipping).
-                    float x = f[i] * k;
+                    float x = std::isfinite(f[i]) ? f[i] * k : 0.0f;
                     const float a = std::fabs(x);
                     if (a > 0.8f) x = std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), x);
-                    pcm[i] = (int16_t)std::lround(x * 32767.f);
+                    pcm[i] = (int16_t)std::lround(x * fade * 32767.f);
                 }
             }
-            cap->ReleaseBuffer(frames);
-            if (frames) game_feed_push(pcm.data(), frames, 48000, g_gain.load());
+            if (FAILED(cap->ReleaseBuffer(frames))) { failed(); close(); break; }
+            if (frames) {
+                const auto stamp = GetTickCount64();
+                LARGE_INTEGER qpc{};
+                QueryPerformanceCounter(&qpc);
+                if (cap_rate.add(frames, (double)qpc.QuadPart / (double)qpf.QuadPart) && g_log)
+                    g_log("%s: %s's sound arrives at %u Hz, not the 48 kHz asked for; it's played at its own rate now "
+                          "(it played too fast and cut out before)", target_tag(target), target_name(target), cap_rate.rate);
+                {
+                    std::lock_guard<std::mutex> lock(g_route_mu);
+                    if (!g_on.load() || epoch != g_epoch) break;
+                    game_feed_push(pcm.data(), frames, cap_rate.rate, g_gain.load(), g_cap_feed.load());
+                    if (target == 1 && signal) g_signal_ms = stamp;
+                }
+                if (target == 1 && signal && stamp >= next_signal_log && g_log) {
+                    g_log("spotify: native PCM signal -> game feed (%u Hz stereo)", cap_rate.rate);
+                    next_signal_log = stamp + 30000;
+                }
+            }
         }
         if (client && pkt == 0) {
             // Spotify closed? Its process is gone: start over.
@@ -465,15 +558,29 @@ void spotcap_stop()
 {
     if (!g_run.exchange(false)) return;
     if (g_thread.joinable()) g_thread.join();
+    spotcap_set(false, 0.f);
 }
+
+void spotcap_set_feed(int feed) { g_cap_feed = feed; }
 
 void spotcap_set(bool on, float gain, int target)
 {
-    if (on) g_target = clamp_target(target);
-    g_on = on;
+    std::lock_guard<std::mutex> lock(g_route_mu);
+    target = clamp_target(target);
+    if (on != g_on.load() || (on && target != g_target.load())) {
+        ++g_epoch;
+        g_signal_ms = 0;
+        if (on) {
+            g_ok[target] = false;
+            g_failed[target] = false;
+        }
+    }
+    if (on) g_target = target;
     g_gain = gain;
+    g_on = on;
 }
 
+std::uint64_t spotcap_signal_ms() { return g_signal_ms.load(); }
 bool spotcap_ok(int target) { return g_ok[clamp_target(target)].load(); }
 void spotcap_set_boost_db(float db) { g_boost = std::pow(10.0f, std::clamp(db, -12.0f, 18.0f) / 20.0f); }
 void spotcap_set_apple_boost_db(float db) { g_apple_boost = std::pow(10.0f, std::clamp(db, -12.0f, 18.0f) / 20.0f); }

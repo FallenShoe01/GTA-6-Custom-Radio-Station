@@ -44,7 +44,7 @@ static int check_tab_navigation_and_reset() {
     const auto a=fm::menu::row_area(0);
     for(auto kind:{PointerDown,PointerUp}) route({kind,0,int((a.x+.01f)*100000),int((a.y+.01f)*100000)});
     REQUIRE(folders==0 && writes==2 && g_menu.view().selected==0);
-    route({Key,VK_TAB});REQUIRE(g_menu.view().title=="World radios");
+    route({Key,VK_TAB});REQUIRE(g_menu.view().title=="Stations");
     route({Key,VK_TAB,0,0,false,false,true});REQUIRE(g_menu.view().title=="Music sources");
     route({Key,'S'});REQUIRE(g_menu.view().selected==1 && !g_menu.transitioning(GetTickCount64()));
     route({Key,VK_RETURN});REQUIRE(g_menu.view().title=="Music sources"); // stale batch still cannot activate
@@ -139,7 +139,7 @@ static int check_desktop_input(){
     key(VK_DOWN);REQUIRE(g_menu.view().selected==0); // arrow navigation was replaced
     letter('S','s');REQUIRE(g_menu.view().selected==1);
     letter('W','w');REQUIRE(g_menu.view().selected==0);
-    key(VK_TAB);key(VK_TAB);key(VK_TAB);
+    key(VK_TAB);key(VK_TAB);key(VK_TAB);key(VK_TAB);
     REQUIRE(g_menu.view().title=="Wheel & appearance");
     key(VK_RETURN);REQUIRE(g_menu.keyboard_text_entry());
     letter('W','w');letter('A','a');letter('S','s');letter('D','d');

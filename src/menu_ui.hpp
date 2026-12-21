@@ -9,6 +9,18 @@ struct SettingEdit {
     const Field* field;
     std::string before, after;
 };
+// One line of the Your sources page (Music sources tab): a music source of Custom's, on or off. Off: not on Custom
+// (and, with Multiple stations, no station of its own from the next start).
+struct SourceRow {
+    std::string id, label, help;
+    bool on = true;
+};
+// One line of the Stations page. kind: 0 = a note, 1 = on the wheel, 2 = hidden, 3 = no room, 4 = in the group above it.
+struct StationRow {
+    std::string details, name;
+    int kind = 0;
+    int volume = -1;   // 0-100; -1 = none of its own to show
+};
 struct Actions {
     std::function<std::string(const std::vector<SettingEdit>&)> save_batch;
     std::function<bool(std::map<std::string, std::string> &)> load;
@@ -17,11 +29,31 @@ struct Actions {
     std::function<std::vector<std::pair<std::string,std::string>>()> local_files; // relative path, file name
     std::function<LocalMove(const std::string&)> prepare_local_move;
     std::function<std::vector<std::pair<std::string, std::string>>()> links; // URL, label
+    std::function<std::vector<StationRow>()> stations;                         // the Stations page, in wheel order
+    // For the whole page: used, room (places on the wheel), started (1 = Separate stations was on at the start),
+    // pending (how many changes wait for a restart) and changes (one per line).
+    std::function<std::map<std::string, std::string>()> stations_info;
+    std::function<std::string(int)> station_open;                              // opens a station's folder
+    std::function<std::string()> stations_folder;                              // opens the stations folder
+    // A station's settings by its line in the Stations tab: name, folder, shuffle, volume, local,
+    // has_engine; empty = none to change. Setting one returns the message to show.
+    std::function<std::map<std::string, std::string>(int)> station_get;
+    std::function<std::string(int, const std::string &, const std::string &)> station_set;
+    // Groups: the group folders in stations\ (folder, name), and making a new one by its name (returns the message).
+    std::function<std::vector<std::pair<std::string, std::string>>()> groups;
+    // Where double-tap D-pad Right can go: your stations on the wheel now, as {hash (hex), name}.
+    std::function<std::vector<std::pair<std::string, std::string>>()> tap_targets;
+    std::function<std::string(const std::string &)> group_new;
+    // Your sources: every music source, and turning one on or off (returns the message to show).
+    std::function<std::vector<SourceRow>()> sources;
+    std::function<std::string(const std::string &, bool)> source_set;
     std::function<std::string(const std::string &)> remove, link_status, retry;
     std::function<AudioPath()> audio;
     std::function<bool()> spotify_capture_failed, apple_capture_failed, xbox_prompts;
     // A pad binding's button names. xbox: 1 = Xbox names, 0 = PlayStation, -1 = the controller in use.
     std::function<std::string(const std::string &, int xbox)> pad_label;
+    // Only called after explicit confirmation. Empty means the request was accepted.
+    std::function<std::string()> request_exit_game;
 };
 enum class Footer { rows, reset, inline_reset, minus, plus };
 constexpr bool on_stepper(Footer f) { return f == Footer::minus || f == Footer::plus; }
@@ -205,7 +237,7 @@ struct Menu {
     };
     Rows rows() const;
     void refresh_local_files();
-    static constexpr int local_list = 10, local_confirm = 11;
+    static constexpr int local_list = 10, local_confirm = 11, exit_confirm = 12;
     std::vector<Row> local_rows;
     std::string local_path;
     LocalMove local_move;

@@ -1,4 +1,4 @@
-// Streaming sources that can be turned on and off live: Spotify (media 1), Apple Music (2), TIDAL (3).
+// Streaming sources that can be turned on and off live: Spotify (media 1), Apple Music (2), TIDAL (3), Media app (4).
 struct StreamingSource {
     const char *key;      // radio.ini key
     const char *label;    // shown to the player
@@ -10,6 +10,7 @@ static const StreamingSource kStreamingSources[] = {
     {"spotify", "Spotify", "spotify", L"Spotify", 1},
     {"apple_music", "Apple Music", "apple", L"Apple Music", 2},
     {"tidal", "TIDAL", "tidal", L"TIDAL", 3},
+    {"media_app", "Media app", "media", L"Media app", 4},
 };
 static const StreamingSource *streaming_source(const std::string &key) {
     for (const auto &s : kStreamingSources)
@@ -17,10 +18,10 @@ static const StreamingSource *streaming_source(const std::string &key) {
     return nullptr;
 }
 static int &streaming_station(int media) {
-    return media == 2 ? g_apple_station : media == 3 ? g_tidal_station : g_spotify_station;
+    return media == 2 ? g_apple_station : media == 3 ? g_tidal_station : media == 4 ? g_media_station : g_spotify_station;
 }
 static bool streaming_enabled(int media) {
-    return media == 2 ? g_cfg.apple_music : media == 3 ? g_cfg.tidal : g_cfg.spotify;
+    return media == 2 ? g_cfg.apple_music : media == 3 ? g_cfg.tidal : media == 4 ? g_cfg.media_app : g_cfg.spotify;
 }
 
 static std::string preflight_spotify_option(const std::string &key, const std::string &value) {
@@ -28,7 +29,7 @@ static std::string preflight_spotify_option(const std::string &key, const std::s
     if (!src) return {};
     const int station = streaming_station(src->media);
     // Apple Music is not checked: its Store app keeps no install marker the mod can read.
-    if (value == "1" && src->media != 2 && g_cfg.hide_uninstalled && !fm::streaming_app_installed(src->media))
+    if (value == "1" && src->media != 2 && src->media != 4 && g_cfg.hide_uninstalled && !fm::streaming_app_installed(src->media))
         return std::string(src->label) + " is not installed, so its source stays hidden.";
     int other_missing = 0;   // the other streaming sources' reserved slots, not yet in use
     for (const auto &s : kStreamingSources)
@@ -69,12 +70,12 @@ static void apply_spotify_option(const std::string &key) {
     if (station >= 0) source_ids[station] = src->id;
     g_engine.set_station_off(station, !enabled);
     fm::spotify_set_available(g_cfg.spotify, g_cfg.apple_music, g_cfg.tidal);
+    fm::spotify_set_media_app(g_cfg.media_app);
     if (old != g_engine.station_index()) {
         remember_source();
         g_source_ms = GetTickCount64();
         if (g_cfg.now_playing && !g_user_paused) {
-            g_np_src_ms = g_source_ms;
-            g_np_src_seq = g_engine.now_playing_seq();
+            g_np.source_switched(-1, g_engine.now_playing_seq(), g_source_ms);
         }
     }
 }

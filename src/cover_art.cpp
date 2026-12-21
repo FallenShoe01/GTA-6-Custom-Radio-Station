@@ -165,6 +165,7 @@ bool CoverArt::load(const Request& r, std::shared_ptr<const CoverImage>& out)
                     if (shell_picture(r.file, bytes)) ok = decode_memory(f.Get(), bytes, out);
                 }
             }
+            if (!ok && !r.fallback.empty()) ok = decode_file(f.Get(), r.fallback, out);   // the station's own logo
         }
     }
     if (SUCCEEDED(co)) CoUninitialize();
@@ -214,7 +215,7 @@ void CoverArt::worker()
 
 std::shared_ptr<const CoverImage> CoverArt::tick(const std::string& key, const std::wstring& file,
                                                  const std::shared_ptr<const std::vector<uint8_t>>& art,
-                                                 const std::string& what)
+                                                 const std::string& what, const std::wstring& fallback)
 {
     if (key.empty()) return {};
     std::shared_ptr<const CoverImage> img;
@@ -222,7 +223,7 @@ std::shared_ptr<const CoverImage> CoverArt::tick(const std::string& key, const s
         std::lock_guard<std::mutex> lk(mu_);
         if (key != want_key_) {
             want_key_ = key;
-            want_ = Request{key, file, art, what};
+            want_ = Request{key, file, art, what, fallback};
             image_.reset();
             done_key_.clear();
             pending_ = true;

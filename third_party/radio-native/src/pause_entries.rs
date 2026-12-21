@@ -628,7 +628,37 @@ const MAP_WIDGET: u32 = 0x05E8_64AF; // PREFAB_List_Item_Map
 const HASH_MAP_LABEL: u32 = 0x8860_E613; // PM_INDX_MAP
 const SETTINGS_WIDGET: u32 = 0xFAD7_56AB; // PREFAB_List_Item_Settings
 const RADIO_WIDGET: u32 = 0xEA37_8B46; // PREFAB_List_Item_Custom_Radio
+const EXIT_WIDGET: u32 = 0x331E_E236; // PREFAB_List_Item_Exit_Game
 const NAME_OFFSET: usize = 0x134;
+
+// Only claim the Exit caption after our own registration succeeded. A similarly
+// named entry belonging to a different plugin must keep its identity.
+static EXIT_REGISTERED: AtomicBool = AtomicBool::new(false);
+static RETURN_TO_EXIT: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hosted {
+    Radio,
+    Exit,
+}
+
+impl Hosted {
+    fn widget(self) -> u32 {
+        match self {
+            Self::Radio => RADIO_WIDGET,
+            Self::Exit => EXIT_WIDGET,
+        }
+    }
+    fn caption(text: &std::ffi::CStr, exit_registered: bool) -> Option<Self> {
+        if text == c"Custom Radio Settings" {
+            Some(Self::Radio)
+        } else if exit_registered && text == c"Exit Game" {
+            Some(Self::Exit)
+        } else {
+            None
+        }
+    }
+}
 
 fn separate_name(stock: u32, radio: u32, taken: bool) -> bool {
     stock == SETTINGS_WIDGET && stock == radio && !taken
@@ -636,15 +666,18 @@ fn separate_name(stock: u32, radio: u32, taken: bool) -> bool {
 
 /// VISE assigns labels dynamically. Resolve the actual registered caption,
 /// not the first plugin row or a guessed ordinal. Never keep the borrowed text.
-unsafe fn is_host_radio(base: usize, label: u32) -> bool {
+unsafe fn host_row(base: usize, label: u32, exit_registered: bool) -> Option<Hosted> {
     if !vise_pause_label(label) {
-        return false;
+        return None;
     }
     type Lookup = unsafe extern "system" fn(*mut c_void, u32, u32) -> *const c_char;
     let lookup: Lookup = unsafe { std::mem::transmute(base + RVA_TEXT_LOOKUP) };
     let mut table = 0xFFFF_FFFE_A5B6_7FD4u64; // any text dictionary
     let value = unsafe { lookup(std::ptr::from_mut(&mut table).cast(), label, 0) };
-    !value.is_null() && unsafe { std::ffi::CStr::from_ptr(value) } == c"Custom Radio Settings"
+    if value.is_null() {
+        return None;
+    }
+    Hosted::caption(unsafe { std::ffi::CStr::from_ptr(value) }, exit_registered)
 }
 
 fn take_return(at: &AtomicU64, now: u64) -> bool {
@@ -687,14 +720,122 @@ fn distinct_key(stock: u64, radio: u64) -> bool {
     radio != 0 && stock != radio && radio as u32 == stock as u32
 }
 
-// Only the identified radio sibling can change. Names and keys owned by
+#[unsafe(no_mangle)]
+pub extern "C" fn cr_exit_sidebar_supported() -> bool {
+    let base = IMAGE_BASE.load(Ordering::Acquire);
+    base != 0
+        && official()
+        && crate::READY.load(Ordering::Acquire)
+        && ORIG_PAGE_HOST_ENTER.load(Ordering::Acquire) != 0
+        && unsafe { navigation_supported(base) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cr_set_exit_sidebar(registered: bool) {
+    RETURN_TO_EXIT.store(false, Ordering::Release);
+    EXIT_REGISTERED.store(registered, Ordering::Release);
+}
+
+// VISE 0.7.1 caches the focused plugin row. A stock Map focus-gain does
+// not by itself clear that cache. Check the live landing page on Accept.
+// Keep only values here, never a pointer to a previous pause screen.
+#[derive(Clone, Copy)]
+struct FocusRow {
+    owner: Option<Hosted>,
+    name: u32,
+    label: u32,
+    key: u64,
+    focused: Option<bool>,
+}
+
+fn verified_focus(rows: &[FocusRow], requested: Hosted) -> bool {
+    let mut selected = rows.iter().filter(|r| r.focused == Some(true));
+    let Some(row) = selected.next() else {
+        return false;
+    };
+    if selected.next().is_some() || row.owner != Some(requested) || row.name != requested.widget() {
+        return false;
+    }
+    let Some(stock) = rows.iter().find(|r| {
+        r.name == SETTINGS_WIDGET && r.label == HASH_SETTINGS_LABEL
+    }) else {
+        return false;
+    };
+    // Require the stock Map and Settings focus signals, and an unambiguous
+    // navigation identity. Do not resolve the target by sibling position.
+    stock.focused == Some(false)
+        && rows.iter().any(|r| stock_map(r.name, r.label) && r.focused == Some(false))
+        && distinct_key(stock.key, row.key)
+        && rows.iter().filter(|r| {
+            r.owner == Some(requested) || r.name == row.name || r.key == row.key
+        }).count() == 1
+}
+
+// Called synchronously on the UI thread from VISE's selection callback.
+unsafe fn landing_focus(base: usize, requested: Hosted) -> bool {
+    let view = unsafe { lookup_live_pause_view(base) };
+    if view.is_null() {
+        return false;
+    }
+    let panel = unsafe { find_sidebar_stack_panel(base, view, 0) };
+    if panel.is_null() {
+        return false;
+    }
+    let Some((count, children)) = (unsafe { container_children(base, panel) }) else {
+        return false;
+    };
+    let mut rows = Vec::with_capacity(count as usize);
+    for i in 0..count as usize {
+        let child = unsafe { *children.add(i) };
+        if child.is_null() || unsafe { *(child as *const usize) } != base + VT_SIDEBAR_BUTTON {
+            continue;
+        }
+        if unsafe { *((child as usize + 0x70) as *const *mut c_void) } != panel {
+            return false;
+        }
+        let text = unsafe { find_button_uitext(base, child, 0) };
+        let label = if text.is_null() { 0 } else { unsafe { *((text as usize + 0x198) as *const u32) } };
+        let (_, focus) = unsafe { button_behaviours(base, child) };
+        rows.push(FocusRow {
+            owner: unsafe { host_row(base, label, true) },
+            name: unsafe { *((child as usize + NAME_OFFSET) as *const u32) },
+            label,
+            key: unsafe { *((child as usize + KEY_OFFSET) as *const u64) },
+            focused: (focus != 0).then(|| unsafe { *((focus + 0x40) as *const u8) != 0 }),
+        });
+    }
+    verified_focus(&rows, requested)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cr_sidebar_can_select(exit_row: bool) -> bool {
+    if !EXIT_REGISTERED.load(Ordering::Acquire) {
+        return !exit_row;
+    }
+    let target = if exit_row { Hosted::Exit } else { Hosted::Radio };
+    if !cr_exit_sidebar_supported()
+        || !unsafe { landing_focus(IMAGE_BASE.load(Ordering::Acquire), target) }
+    {
+        // Let VISE pass the original action through unchanged. A previously
+        // queued request must not capture the next stock Settings screen.
+        crate::native_screen::request(crate::native_screen::SCREEN_NONE);
+        cr_cancel_sidebar_return();
+        crate::log(&format!("sidebar: ignored stale or ambiguous {target:?} selection"));
+        return false;
+    }
+    RETURN_TO_EXIT.store(exit_row, Ordering::Release);
+    true
+}
+
+// Only the identified plugin sibling can change. Names and keys owned by
 // another provider, or by a newer host that already separates them, are not ours.
-unsafe fn radio_identity(
+unsafe fn hosted_identity(
     base: usize,
     panel: *mut c_void,
     stock: *mut c_void,
     radio: *mut c_void,
-    taken: bool,
+    target: Hosted,
+    name_count: usize,
 ) -> bool {
     let name = |p: *mut c_void| (p as usize + NAME_OFFSET) as *mut u32;
     let key = |p: *mut c_void| unsafe { *((p as usize + KEY_OFFSET) as *const u64) };
@@ -706,10 +847,10 @@ unsafe fn radio_identity(
     let stock_key = key(stock);
     let old_key = key(radio);
     let old_name = unsafe { *name(radio) };
-    if old_name == RADIO_WIDGET {
-        return distinct_key(stock_key, old_key);
+    if old_name == target.widget() {
+        return name_count == 1 && distinct_key(stock_key, old_key);
     }
-    if !separate_name(unsafe { *name(stock) }, old_name, taken)
+    if !separate_name(unsafe { *name(stock) }, old_name, name_count != 0)
         || (old_key != 0 && old_key != stock_key)
     {
         crate::log("sidebar: preserved host-assigned row identity");
@@ -719,7 +860,7 @@ unsafe fn radio_identity(
     type Rekey = unsafe extern "system" fn(*mut c_void);
     let refresh: Rekey = unsafe { std::mem::transmute(base + RVA_REKEY) };
     unsafe {
-        *name(radio) = RADIO_WIDGET;
+        *name(radio) = target.widget();
         refresh(radio);
     }
     let new_key = key(radio);
@@ -729,24 +870,24 @@ unsafe fn radio_identity(
             *name(radio) = old_name;
             *((radio as usize + KEY_OFFSET) as *mut u64) = old_key;
         }
-        crate::log("sidebar: radio key not distinct; restored original row identity");
+        crate::log("sidebar: navigation key not distinct; restored original row identity");
         return false;
     }
     crate::log(&format!(
-        "sidebar: native navigation key Settings={stock_key:016X} Radio={new_key:016X}"
+        "sidebar: native navigation key Settings={stock_key:016X} {target:?}={new_key:016X}"
     ));
     true
 }
 
 #[derive(PartialEq, Eq, Debug)]
 enum SavedRow {
-    Radio,
+    Requested,
     Default,
     Other,
 }
-fn saved_row(last: Option<u32>) -> SavedRow {
+fn saved_row(last: Option<u32>, target: Hosted) -> SavedRow {
     match last {
-        Some(RADIO_WIDGET) => SavedRow::Radio,
+        Some(id) if id == target.widget() => SavedRow::Requested,
         None | Some(MAP_WIDGET | SETTINGS_WIDGET) => SavedRow::Default,
         _ => SavedRow::Other,
     }
@@ -755,7 +896,12 @@ fn saved_row(last: Option<u32>) -> SavedRow {
 // The game re-enters its navigation group AFTER the Settings exit callback.
 // Remember the real child for that restore, not a second visual highlight.
 // No borrowed panel, behavior or path is retained for the next frame.
-unsafe fn remember_radio(base: usize, panel: *mut c_void, radio: *mut c_void) -> bool {
+unsafe fn remember_row(
+    base: usize,
+    panel: *mut c_void,
+    radio: *mut c_void,
+    target: Hosted,
+) -> bool {
     let mut behaviors = Vec::new();
     unsafe { collect_own_behaviours(panel, &mut behaviors) };
     let mut nav = behaviors
@@ -776,8 +922,8 @@ unsafe fn remember_radio(base: usize, panel: *mut c_void, radio: *mut c_void) ->
         return false;
     }
     let last = count.checked_sub(1).map(|i| unsafe { *ids.add(i) });
-    match saved_row(last) {
-        SavedRow::Radio => crate::log("sidebar: Back kept native radio path"),
+    match saved_row(last, target) {
+        SavedRow::Requested => crate::log("sidebar: Back kept the selected navigation path"),
         SavedRow::Other => crate::log("sidebar: Back preserved another navigation target"),
         SavedRow::Default => {
             type Remember = unsafe extern "system" fn(*mut c_void, *mut c_void, i32, i32);
@@ -792,9 +938,9 @@ unsafe fn remember_radio(base: usize, panel: *mut c_void, radio: *mut c_void) ->
                 );
             }
             let n = unsafe { *((path + 8) as *const usize) };
-            let ok = (1..=48).contains(&n) && unsafe { *ids.add(n - 1) } == RADIO_WIDGET;
+            let ok = (1..=48).contains(&n) && unsafe { *ids.add(n - 1) } == target.widget();
             crate::log(&format!(
-                "sidebar: Back remembered native radio path={ok} previous={last:?}"
+                "sidebar: Back remembered native {target:?} path={ok} previous={last:?}"
             ));
             return ok;
         }
@@ -862,6 +1008,12 @@ pub extern "C" fn cr_sidebar_failed() -> bool {
 unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
     let hosted = official();
     let returning = hosted && RETURN_FOCUS.load(Ordering::Acquire) != 0;
+    let exit_registered = hosted && EXIT_REGISTERED.load(Ordering::Acquire);
+    let target = if exit_registered && RETURN_TO_EXIT.load(Ordering::Acquire) {
+        Hosted::Exit
+    } else {
+        Hosted::Radio
+    };
     let view = unsafe { lookup_live_pause_view(base) };
     if view.is_null() {
         return sidebar_fail(1);
@@ -875,8 +1027,9 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
     };
     let mut settings: Option<(u32, *mut c_void, *mut c_void)> = None;
     let mut button = std::ptr::null_mut::<c_void>();
+    let mut exit_button = std::ptr::null_mut::<c_void>();
     let mut last_provider = None;
-    let mut name_taken = false;
+    let (mut radio_names, mut exit_names) = (0usize, 0usize);
     let mut other_focused = false;
     let mut map_focused = false;
     for i in 0..count as usize {
@@ -885,8 +1038,9 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
             continue;
         }
         if hosted {
-            name_taken |=
-                unsafe { *((child as usize + NAME_OFFSET) as *const u32) } == RADIO_WIDGET;
+            let name = unsafe { *((child as usize + NAME_OFFSET) as *const u32) };
+            radio_names += usize::from(name == RADIO_WIDGET);
+            exit_names += usize::from(name == EXIT_WIDGET);
         }
         let text = unsafe { find_button_uitext(base, child, 0) };
         if text.is_null() {
@@ -898,12 +1052,18 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
             continue;
         }
         if hosted {
-            if unsafe { is_host_radio(base, label) } {
-                if !button.is_null() {
+            let row = unsafe { host_row(base, label, exit_registered) };
+            if let Some(kind) = row {
+                let slot = match kind {
+                    Hosted::Radio => &mut button,
+                    Hosted::Exit => &mut exit_button,
+                };
+                if !slot.is_null() {
                     return sidebar_fail(4);
                 }
-                button = child;
-            } else if returning {
+                *slot = child;
+            }
+            if returning && row != Some(target) {
                 let (_, focus) = unsafe { button_behaviours(base, child) };
                 if focus != 0 && unsafe { *((focus + 0x40) as *const u8) } != 0 {
                     let id = unsafe { *((child as usize + NAME_OFFSET) as *const u32) };
@@ -934,7 +1094,21 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
         if button.is_null() || button == settings_btn {
             return sidebar_fail(6);
         }
-        if !unsafe { radio_identity(base, stack_panel, settings_btn, button, name_taken) } {
+        let radio_ok = unsafe {
+            hosted_identity(base, stack_panel, settings_btn, button, Hosted::Radio, radio_names)
+        };
+        let exit_ok = exit_registered
+            && !exit_button.is_null()
+            && exit_button != button
+            && exit_button != settings_btn
+            && unsafe {
+                hosted_identity(base, stack_panel, settings_btn, exit_button, Hosted::Exit, exit_names)
+            };
+        let (selected, identified) = match target {
+            Hosted::Radio => (button, radio_ok),
+            Hosted::Exit => (exit_button, exit_ok),
+        };
+        if !identified {
             cr_cancel_sidebar_return();
             return true;
         }
@@ -951,7 +1125,7 @@ unsafe fn bind_sidebar(base: usize, after_exit: bool) -> bool {
             cr_cancel_sidebar_return();
             return true;
         }
-        if !unsafe { remember_radio(base, stack_panel, button) } {
+        if !unsafe { remember_row(base, stack_panel, selected, target) } {
             return sidebar_fail(7);
         }
         let _ = RETURN_FOCUS.compare_exchange(stamp, 0, Ordering::AcqRel, Ordering::Acquire);
@@ -1170,6 +1344,8 @@ pub(crate) fn official() -> bool {
 
 pub fn install(base: usize, have_dictionary: bool, use_api: bool) {
     OFFICIAL.store(use_api, Ordering::Release);
+    EXIT_REGISTERED.store(false, Ordering::Release);
+    RETURN_TO_EXIT.store(false, Ordering::Release);
     RETURN_FOCUS.store(0, Ordering::Release);
     FROM_SIDEBAR.store(false, Ordering::Release);
     VIA_VISE.store(false, Ordering::Release);
@@ -1450,11 +1626,60 @@ pub(crate) mod tests {
         assert!(!distinct_key(stock, 0));
         assert!(!distinct_key(stock, radio + 1));
         assert!(distinct_key(stock, radio));
-        assert_eq!(saved_row(Some(RADIO_WIDGET)), SavedRow::Radio);
-        assert_eq!(saved_row(Some(MAP_WIDGET)), SavedRow::Default);
-        assert_eq!(saved_row(Some(SETTINGS_WIDGET)), SavedRow::Default);
-        assert_eq!(saved_row(None), SavedRow::Default);
-        assert_eq!(saved_row(Some(0x4c41_5251)), SavedRow::Other);
+        for target in [Hosted::Radio, Hosted::Exit] {
+            assert_eq!(saved_row(Some(target.widget()), target), SavedRow::Requested);
+            assert_eq!(saved_row(Some(MAP_WIDGET), target), SavedRow::Default);
+            assert_eq!(saved_row(Some(SETTINGS_WIDGET), target), SavedRow::Default);
+            assert_eq!(saved_row(None, target), SavedRow::Default);
+            assert_eq!(saved_row(Some(0x4c41_5251), target), SavedRow::Other);
+        }
+        assert_eq!(saved_row(Some(RADIO_WIDGET), Hosted::Exit), SavedRow::Other);
+        assert_eq!(saved_row(Some(EXIT_WIDGET), Hosted::Radio), SavedRow::Other);
+    }
+    #[test]
+    fn only_owned_rows_are_reconciled() {
+        assert_eq!(Hosted::caption(c"Exit Game", false), None);
+        assert_eq!(Hosted::caption(c"Exit Game", true), Some(Hosted::Exit));
+        assert_eq!(Hosted::caption(c"Custom Radio Settings", true), Some(Hosted::Radio));
+        assert_eq!(Hosted::caption(c"Exit Game Settings", true), None);
+        assert_ne!(Hosted::Exit.widget(), Hosted::Radio.widget());
+        assert_ne!(Hosted::Exit.widget(), SETTINGS_WIDGET);
+    }
+    #[test]
+    fn stale_plugin_focus_cannot_redirect_map_or_settings() {
+        let button = |owner, name, label, id: u64| FocusRow {
+            owner, name, label, key: (id << 32) | 42, focused: Some(false),
+        };
+        let mut rows = [
+            button(None, MAP_WIDGET, HASH_MAP_LABEL, 1),
+            button(None, SETTINGS_WIDGET, HASH_SETTINGS_LABEL, 2),
+            button(Some(Hosted::Radio), RADIO_WIDGET, 13, 3),
+            button(Some(Hosted::Exit), EXIT_WIDGET, 17, 4),
+        ];
+        for (i, target) in [(2, Hosted::Radio), (3, Hosted::Exit)] {
+            assert!(!verified_focus(&rows, target));
+            rows[i].focused = Some(true);
+            assert!(verified_focus(&rows, target));
+            for other in 0..rows.len() {
+                if other == i { continue; }
+                rows[other].focused = Some(true);
+                assert!(!verified_focus(&rows, target)); // two highlights, never guess
+                rows[i].focused = Some(false);
+                assert!(!verified_focus(&rows, target)); // old VISE focus after moving
+                rows[other].focused = Some(false);
+                rows[i].focused = Some(true);
+            }
+            let mut duplicate = rows;
+            duplicate[i].key = rows[1].key;
+            assert!(!verified_focus(&duplicate, target));
+            duplicate = rows;
+            duplicate[i].name = SETTINGS_WIDGET;
+            assert!(!verified_focus(&duplicate, target));
+            duplicate = rows;
+            duplicate[0].focused = None;
+            assert!(!verified_focus(&duplicate, target));
+            rows[i].focused = Some(false);
+        }
     }
     #[test]
     fn pending_focus_is_consumed_once_and_expires() {

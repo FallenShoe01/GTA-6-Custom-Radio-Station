@@ -21,11 +21,25 @@ namespace fm {
 
 using LogFn = void (*)(const char* fmt, ...);
 
+// The streaming apps (Spotify, Apple Music, TIDAL) and their recording are steered by
+// one engine at a time: the one feeding this buffer (0 = Custom's, the default). An engine with an app source takes
+// over when it starts playing. -1 = none yet.
+void engine_set_media_owner(int feed);
+// The station tuned in your car plays an app (its buffer; -1 = none): it keeps the apps while that lasts, even when
+// another station's engine starts playing one.
+void engine_pin_media_owner(int feed);
+// The station tuned in your car (its buffer; -1 = none), for the app recording's watchdog.
+void engine_set_tuned_feed(int feed);
+
 struct Station {
     std::wstring name;   // shown in the log
     std::string  url;    // empty = local music station
     bool youtube = false;   // url is a YouTube / YouTube Music link (songs come from set_tracks)
     int  media = 0;         // 1 = Spotify, 2 = Apple Music, 3 = TIDAL: an app / web player steered through Windows' media controls
+    bool live_ffmpeg = false; // direct internet radio decoded by ffmpeg
+    // A local source with songs of its own (a station folder in a group); null = the
+    // engine's local files (start's local_files, set_files).
+    std::shared_ptr<const std::vector<std::wstring>> files;
 };
 
 struct NowPlaying {
@@ -39,6 +53,10 @@ struct NowPlaying {
 
 class RadioEngine {
 public:
+    RadioEngine() {
+        for (auto& v : src_volume_) v = -1;
+        for (auto& v : src_shuffle_) v = -1;
+    }
     void start(LogFn log, std::vector<Station> stations, std::vector<std::wstring> local_files,
                bool shuffle, int volume, int start_station);
     void stop();
@@ -59,9 +77,28 @@ public:
     void next_track();                // local music: next file; stream: next station
     void prev_track();                // local music: previous file (restart if >3 s in); stream: previous station
     void change_volume(int delta);
+    void set_volume(int v);           // of the sources without a volume of their own
+    // A group of stations: each source has its own volume and shuffle (-1 = the ones all sources share).
+    void set_source_volume(int i, int v);
+    void set_source_shuffle(int i, int on);
     void set_gain(float g) { gain_ = g; }
+    void set_spotify_dialogue_gain(float g) { spotify_dialogue_gain_ = g; }
+    void set_spotify_car_offset(int steps) { spotify_car_offset_ = steps; }
+    // The car can be on a stock station, or already powered down. In those cases
+    // use the buffered speaker if possible, otherwise play Spotify directly.
+    void set_spotify_direct(bool direct) { spotify_direct_ = direct; }
+    void set_spotify_follow_power(bool v) { spotify_follow_power_ = v; }
+    void set_spotify_speaker(float outside, bool seated, float cabin) {
+        spotify_outside_=outside;
+        spotify_cabin_=cabin;
+        spotify_seated_=seated;
+    }
+    void set_spotify_native_selected(bool here) { spotify_native_selected_ = here; }
+    bool spotify_fallback() const { return spotify_fallback_.load(); }
     // true: the music goes to the game's sound engine (game_audio.cpp) and this engine's own output is silent.
-    void set_game_feed(bool on) { game_feed_ = on; }   // extra 0..1 factor (e.g. distance to the car), smoothed
+    void set_game_feed(bool on) { game_feed_ = on; }
+    // Which native station's buffer this engine feeds (0 = Custom's). Before start.
+    void set_feed(int f) { feed_ = f; }   // extra 0..1 factor (e.g. distance to the car), smoothed
     // Where the sound comes from, for playback heard from outside (see spatial_dsp.hpp); smoothed.
     void set_spatial(const SpatialParams& p) { std::lock_guard<std::mutex> lk(spatial_mx_); spatial_ = p; }
     void seek_by(int ms);             // scrub the current song (local files); negative = back
@@ -96,14 +133,22 @@ public:
         return true;
     }
 
-    int          volume() const { return volume_.load(); }
+    int          volume() const { return source_volume(station_.load()); }   // of the source playing
+    int          source_volume(int i) const {
+        const int own = i >= 0 && i < kMaxStations ? src_volume_[i].load() : -1;
+        return own < 0 ? volume_.load() : own;
+    }
+    bool         source_shuffle(int i) const {
+        const int own = i >= 0 && i < kMaxStations ? src_shuffle_[i].load() : -1;
+        return own < 0 ? shuffle_.load() : own != 0;
+    }
     int          station_index() const { return station_.load(); }
     bool         media_source(int i) const { return is_spotify(i); }   // Spotify, Apple Music or TIDAL
     size_t       station_count() const { return (size_t)count(); }
     // Adds a music source while running (any thread; e.g. a YouTube link added in game). Returns its
     // index, or -1 when the list is full (kMaxStations).
     int          add_station(Station s);
-    static constexpr int kMaxLibraryStations=64, kMaxStations=kMaxLibraryStations+3; // Spotify, Apple Music and TIDAL each have a slot
+    static constexpr int kMaxLibraryStations=64, kMaxStations=kMaxLibraryStations+4; // Spotify, Apple Music, TIDAL and Media app each have a slot
     std::wstring station_name(int i) const;
     // Takes a source off Custom (or puts it back), e.g. a link removed from youtube.txt while the game
     // runs. Its place stays (indices don't move); switching sources skips it. Taking off the source that
@@ -153,8 +198,18 @@ private:
     std::atomic<int> requested_media_{-1};
     std::atomic<bool> playing_{false};
     std::atomic<int>  volume_{90};
+    std::atomic<int>  src_volume_[kMaxStations];    // -1 = the shared one
+    std::atomic<int>  src_shuffle_[kMaxStations];
     std::atomic<float> gain_{1.0f};
+    std::atomic<float> spotify_dialogue_gain_{1.0f};
+    std::atomic<int> spotify_car_offset_{0};
+    std::atomic<bool> spotify_direct_{false}, spotify_fallback_{false};
+    std::atomic<bool> spotify_native_selected_{false};
+    std::atomic<float> spotify_outside_{0.f}, spotify_cabin_{0.f};
+    std::atomic<bool> spotify_seated_{false};
+    std::atomic<bool> spotify_follow_power_{false};
     std::atomic<bool> game_feed_{false};
+    int feed_ = 0;
     mutable std::mutex spatial_mx_;
     SpatialParams spatial_{};
     SpatialParams spatial() const { std::lock_guard<std::mutex> lk(spatial_mx_); return spatial_; }

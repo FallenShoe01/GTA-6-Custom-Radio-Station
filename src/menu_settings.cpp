@@ -174,6 +174,28 @@ std::string edited(const std::string &s, const std::string &key, const std::stri
     }
     return o;
 }
+std::string stream_url(const std::string &line) {
+    std::string l = line;
+    if (l.rfind("\xef\xbb\xbf", 0) == 0)
+        l.erase(0, 3);
+    auto k = l.find_first_not_of(" \t");
+    if (k == l.npos || l[k] == '#' || l[k] == ';')
+        return {};
+    auto h = l.find("http", k);
+    if (h == l.npos)
+        return {};
+    auto url = l.substr(h);
+    while (!url.empty() && (url.back() == ' ' || url.back() == '\t' || url.back() == '\r'))
+        url.pop_back();
+    auto slash = url.find("://");
+    if (slash == url.npos || !oneof(url.substr(0, slash), "https|http"))
+        return {};
+    auto a = slash + 3, b = url.find_first_of("/?#", a);
+    if (a == url.size() || b == a || url.find_first_of("\\\"'<>| \t\r\n") != url.npos ||
+        std::any_of(url.begin(), url.end(), [](unsigned char c) { return c < 32; }))
+        return {};
+    return url;
+}
 std::string link_url(const std::string &line) {
     std::string l = line;
     if (l.rfind("\xef\xbb\xbf", 0) == 0)

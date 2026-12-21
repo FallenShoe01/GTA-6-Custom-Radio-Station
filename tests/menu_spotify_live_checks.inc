@@ -15,6 +15,56 @@ static int check_spotify_live(const fs::path &root) {
     auto save = [](const char *key, const char *old, const char *next) {
         return save_option(*fm::menu::field(key), old, next);
     };
+    {
+        // A route toggle is stored now, while live settings keep the current audio route.
+        const auto ini=(root/L"radio.ini").wstring();
+        REQUIRE(g_cfg.game_sound && save("game_sound","1","0").empty());
+        REQUIRE(g_cfg.game_sound && !load_config(ini).game_sound);
+        REQUIRE(save("spotify_dialogue_volume","25","51").empty());
+        REQUIRE(g_cfg.game_sound && g_cfg.spotify_dialogue_volume==51 && !load_config(ini).game_sound);
+        REQUIRE(save("spotify_dialogue_volume","51","25").empty());
+        REQUIRE(save("game_sound","0","1").empty() && load_config(ini).game_sound);
+    }
+    {
+        REQUIRE(g_cfg.outside_range==35.f && g_cfg.outside_volume==0.7f);
+        REQUIRE(save("outside_range","35","19").empty());
+        REQUIRE(save("outside_volume","0.7","0.52").empty());
+        REQUIRE(g_cfg.outside_range==19.f && g_cfg.outside_volume==0.52f);
+        const auto saved=load_config((root/L"radio.ini").wstring());
+        REQUIRE(saved.outside_range==19.f && saved.outside_volume==0.52f);
+        REQUIRE(save("outside_range","19","35").empty());
+        REQUIRE(save("outside_volume","0.52","0.7").empty());
+        REQUIRE(g_cfg.outside_range==35.f && g_cfg.outside_volume==0.7f);
+    }
+    REQUIRE(g_cfg.spotify_dialogue_volume==25);
+    REQUIRE(save("spotify_dialogue_volume","25","45").empty());
+    REQUIRE(g_cfg.spotify_dialogue_volume==45 && g_cfg.spotify && g_user_paused);
+    REQUIRE(load_config((root/L"radio.ini").wstring()).spotify_dialogue_volume==45);
+    REQUIRE(save("spotify_dialogue_volume","45","25").empty());
+    {
+        const auto verify=[&](const auto &cfg,bool changed){
+            return cfg.spotify_call_volume==(changed?45:15) && cfg.spotify_cutscene_volume==(changed?35:20) &&
+                   cfg.spotify_fade_ms==(changed?180:120) && cfg.spotify_hold_ms==(changed?500:600) &&
+                   cfg.spotify_recovery_ms==(changed?1200:900) && cfg.spotify_car_memory==!changed &&
+                   cfg.spotify_follow_game_radio==changed &&
+                   cfg.spotify_double_tap==!changed && cfg.spotify_door_muffle==(changed?65:35);
+        };
+        REQUIRE(verify(g_cfg,false));
+        REQUIRE(g_cfg.spotify_parked_seconds==0);
+        REQUIRE(save("spotify_parked_seconds","0","60").empty() && g_cfg.spotify_parked_seconds==60);
+        REQUIRE(load_config((root/L"radio.ini").wstring()).spotify_parked_seconds==60);
+        REQUIRE(save("spotify_parked_seconds","60","0").empty() && g_cfg.spotify_parked_seconds==0);
+        struct Option {const char *key,*value;};
+        const Option edits[]={{"spotify_call_volume","45"},{"spotify_cutscene_volume","35"},{"spotify_fade_ms","180"},
+                              {"spotify_hold_ms","500"},{"spotify_recovery_ms","1200"},{"spotify_car_memory","0"},
+                              {"spotify_follow_game_radio","1"},{"spotify_double_tap","0"},{"spotify_door_muffle","65"}};
+        for(const auto &edit:edits)REQUIRE(save(edit.key,fm::menu::field(edit.key)->def.c_str(),edit.value).empty());
+        REQUIRE(verify(g_cfg,true) && g_cfg.spotify && g_user_paused);
+        REQUIRE(verify(load_config((root/L"radio.ini").wstring()),true));
+        for(const auto &edit:edits)REQUIRE(save(edit.key,edit.value,fm::menu::field(edit.key)->def.c_str()).empty());
+        REQUIRE(verify(g_cfg,false) && g_cfg.spotify && g_user_paused);
+    }
+    std::cout << "PASS Spotify dialogue live change and persistence.\n";
     REQUIRE(save("spotify","1","0").empty());
     REQUIRE(!g_cfg.spotify && g_engine.visible_count()==1 && g_engine.station_off(0));
     REQUIRE(g_has_local && g_engine.station_count()==2 && g_engine.station_index()==1);

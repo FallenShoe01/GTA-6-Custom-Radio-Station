@@ -15,14 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Build with the newest VISE release (v0.9.1, ABI 1.10). The plugin still runs on older VISE:
+      # Build with the newest VISE release (v0.9.5, ABI 1.10). The plugin still runs on older VISE:
       # it checks for the ABI 1.1 table itself and uses newer host functions only when they are there.
-      - name: Get VISE SDK (v0.9.1)
+      - name: Get VISE SDK (v0.9.5)
         uses: actions/checkout@v4
         with:
           repository: letilav0/VISE
           # Pin the release commit, not the development branch.
-          ref: 9fea479fcf67e9f4b1d04b67640e50acb59873b8
+          ref: 5f08670876891d680828b344b8e0f765ee5199f9
           persist-credentials: false
           path: vise-sdk-src
 
@@ -70,6 +70,7 @@ jobs:
           cmake -S . -B build/mod -A x64
           -DCMAKE_PREFIX_PATH="${{ github.workspace }}/sdk-install"
           -DVISE_ROOT="${{ github.workspace }}/vise-sdk-src"
+          -DGTA6CR_DEV_BUILD=${{ github.ref == 'refs/heads/main' && 'OFF' || 'ON' }}
 
       - name: Build
         run: cmake --build build/mod --config Release --parallel 4
@@ -88,6 +89,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/tests/Release/gta6cr_switch_raster.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/tests/Release/gta6cr_station_controls.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/check_log.py --self-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/tests/Release/gta6cr_menu_persistence.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -105,6 +110,8 @@ jobs:
           build/mod/Release/gta6cr_menu_integration.exe --check-logo src/custom-default.png
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/mod/Release/gta6cr_menu_integration.exe --check-native
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/mod/Release/gta6cr_menu_integration.exe --check-stations
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/mod/Release/gta6cr_menu_integration.exe --check-blockers "$env:RUNNER_TEMP/blockers-$([guid]::NewGuid())"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -200,7 +207,6 @@ jobs:
 
           Run "/install `"$root`""
           $must = 'xinput1_4.dll','vise_core.dll','vise-bundle.json','vise.ini','plugins\gta6-custom-radio.asi',
-                  'plugins\gta6-custom-radio\custom-index.lsix','plugins\gta6-custom-radio\dj-index.lsix',
                   'plugins\gta6-custom-radio\radio.ini','plugins\gta6-custom-radio\youtube.txt',
                   'plugins\gta6-custom-radio\README.txt','plugins\gta6-custom-radio\.installed-version',
                   'plugins\gta6-custom-radio\fonts\Barlow-SemiBold.ttf','plugins\gta6-custom-radio\fonts\BarlowCondensed-Bold.ttf',

@@ -1,0 +1,4 @@
+# Live radio streams. Restart the game after editing.
+# One stream per line, optionally named as Name=https://...
+BBC 1Xtra=https://as-hls-ww-live.akamaized.net/pool_92079267/live/ww/bbc_1xtra/bbc_1xtra.isml/bbc_1xtra-audio=320000.norewind.m3u8
+KISSTORY=https://stream-kiss.hellorayo.co.uk/kisstory.aac?direct=true&aw_0_1st.skey=1602676850&rp_source=1&aw_0_1st.bauer_listenerid=undefined

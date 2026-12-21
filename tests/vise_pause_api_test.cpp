@@ -27,12 +27,12 @@ vise_status_t VISE_CALL init(const vise_host_api_v1* h,vise_plugin_info_v1* info
     return vise::fill_info(info,"radio-test","1","test");
 }
 vise_status_t add(void*,std::string_view label,uint32_t* id) noexcept{
-    if(label!="Custom Radio Settings")return VISE_ERR_INVALID_ARG;
+    if(label!="Custom Radio Settings" && label!="Exit Game")return VISE_ERR_INVALID_ARG;
     *id=100+add_count++;
     return VISE_OK;
 }
 vise_status_t remove(void*,uint32_t id) noexcept{
-    if(id!=100u)return VISE_ERR_NOT_FOUND;
+    if(id<100u || id>102u)return VISE_ERR_NOT_FOUND;
     ++remove_count;
     return VISE_OK;
 }
@@ -77,7 +77,10 @@ int main(){
     std::puts("PASS API capability, version, size and optional slots; one radio row");
 
     vise_pause_command_v1 cmd{sizeof(cmd),VISE_PAUSE_CMD_UNKNOWN,0,nullptr,&edit};
-    REQUIRE(!core.dispatch_pause_select_row(99u) && !requests);
+    // A row that isn't ours never opens our page. (What VISE answers for it changed in 0.9.5: unowned rows are
+    // "handled" there, so only the request count is checked.)
+    (void)core.dispatch_pause_select_row(99u);
+    REQUIRE(!requests);
     REQUIRE(!core.dispatch_pause_select_row(100u) && requests==1); // launch Settings once
     REQUIRE(!core.dispatch_pause_command(cmd) && !routed && !active);
     busy=true;
@@ -110,7 +113,24 @@ int main(){
     page.stop();
     page.stop();
     REQUIRE(!active && remove_count==1 && !core.pause_entry_count());
-    REQUIRE(!core.dispatch_pause_select_row(100u) && requests==4);
+    (void)core.dispatch_pause_select_row(100u);   // removed: never opens our page (VISE 0.9.5 calls it "handled")
+    REQUIRE(requests==4);
+    PausePage secondary;
+    REQUIRE(page.supported(api) && page.defer(request,input));
+    REQUIRE(secondary.supported(api) && secondary.defer(request,input));
+    REQUIRE(page.register_on_tick()==PausePage::Result::added);
+    REQUIRE(secondary.register_on_tick(true)==PausePage::Result::added);
+    REQUIRE(core.pause_entry_count()==2u && add_count==3);
+    REQUIRE(!core.dispatch_pause_select_row(102u) && requests==5);
+    REQUIRE(secondary.activate() && active==102u);
+    REQUIRE(core.dispatch_pause_command(cmd) && routed==4);
+    REQUIRE(secondary.finish() && restored==102u);
+    REQUIRE(!core.dispatch_pause_select_row(101u) && requests==6);
+    REQUIRE(page.activate() && active==101u);
+    REQUIRE(page.finish() && restored==101u);
+    secondary.stop();page.stop();
+    REQUIRE(!core.pause_entry_count() && remove_count==3);
+    std::puts("PASS independent Exit Game and radio rows, navigation, focus and teardown");
     // A backend refusal must not cause an attempt on every tick.
     REQUIRE(page.supported(api) && page.defer(request,input));
     core.set_pause_menu_backend(nullptr);

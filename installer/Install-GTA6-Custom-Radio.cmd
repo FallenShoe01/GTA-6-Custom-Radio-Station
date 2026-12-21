@@ -336,9 +336,9 @@ function Select-ViseMode($state, [switch]$SkipVise) {
     if (!$state.Complete) {
         Write-Warn 'No complete VISE install detected. Without a compatible loader the radio will not load.'
     } elseif (!$state.Version) {
-        Write-Warn 'VISE version unknown. It may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0, 0.9.0 and 0.9.1.'
-    } elseif ($state.Version -notin '0.4.0','0.5.0','0.5.2','0.6.2','0.7.1','0.8.0','0.9.0','0.9.1') {
-        Write-Warn "VISE $($state.Version) may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0, 0.9.0 and 0.9.1."
+        Write-Warn 'VISE version unknown. It may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0, 0.9.0, 0.9.1 and 0.9.5.'
+    } elseif ($state.Version -notin '0.4.0','0.5.0','0.5.2','0.6.2','0.7.1','0.8.0','0.9.0','0.9.1','0.9.5') {
+        Write-Warn "VISE $($state.Version) may not work with this build. Tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0, 0.9.0, 0.9.1 and 0.9.5."
     } else {
         Write-Info "Detected VISE $($state.Version)."
     }
@@ -627,10 +627,10 @@ function Copy-ModFiles([string]$src, [string]$dir, [string]$profilePath) {
             }
         }
     }
-    # The mod's own data: always the new version.
+    # Earlier versions' song fingerprints: no longer used (Custom is a native station).
     foreach ($f in @('custom-index.lsix', 'dj-index.lsix')) {
-        $s = Join-Path $srcData $f
-        if (Test-Path -LiteralPath $s -PathType Leaf) { Copy-Item -LiteralPath $s -Destination (Join-Path $data $f) -Force }
+        $old = Join-Path $data $f
+        if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }
     }
     foreach ($f in @('README.txt', 'LICENSE.txt', 'LICENSE-NativeUI.txt', 'LICENSE-MinHook.txt', 'SOURCE.txt')) {
         $s = Join-Path $src $f

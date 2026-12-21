@@ -155,7 +155,7 @@ try {
     if (Get-ChildItem -LiteralPath $package -Recurse -Filter 'radio-menu-window.exe') { throw 'Obsolete window helper in ZIP' }
     Copy-ModFiles $package $target
     $files = @('LICENSE-NativeUI.txt','LICENSE-MinHook.txt','SOURCE.txt','README.txt')
-    foreach ($f in $files + @('radio.ini','youtube.txt','custom-index.lsix','dj-index.lsix','..\gta6-custom-radio.asi')) {
+    foreach ($f in $files + @('radio.ini','youtube.txt','..\gta6-custom-radio.asi')) {
         if (!(Get-Item -LiteralPath (Join-Path $data $f)).Length) { throw "Missing or empty: $f" }
     }
     foreach ($license in @('LICENSE-NativeUI.txt','LICENSE-MinHook.txt')) {

@@ -59,7 +59,8 @@ void write_silence(const fs::path& path) {
 }
 struct Fixture {
     fm::RadioEngine engine;
-    explicit Fixture(const std::vector<std::wstring>& files) {
+    explicit Fixture(const std::vector<std::wstring>& files, const std::wstring& resume = {}) {
+        if (!resume.empty()) engine.set_resume(0, resume, 4.0);
         engine.start(silent, {{L"Local",""}, {L"Offline Spotify","",false,1},
                               {L"Offline playlist","fixture",true}}, files, false, 0, 0);
         engine.set_radio_clock(true);
@@ -87,6 +88,26 @@ struct Fixture {
     }
 };
 #define CHECK(expr) do { if (!(expr)) { std::cerr << " FAIL line " << __LINE__ << ": " #expr << '\n'; return false; } } while (0)
+bool resume_in_order(const std::vector<std::wstring>& files, bool remote) {
+    Fixture f(files, remote ? L"" : files[1]);
+    if (remote) {
+        f.engine.set_resume(2, L"plex-b", 4.0);
+        f.engine.set_tracks(2, {{"plex-a","A","",12}, {"plex-b","B","",12}, {"plex-c","C","",12}});
+        f.engine.prev_station();
+    }
+    CHECK(f.hear("B", 3.9));
+    f.engine.next_track(); CHECK(f.hear("C"));
+    f.engine.next_track(); CHECK(f.hear("A"));
+    f.engine.next_track(); CHECK(f.hear("B"));
+    return true;
+}
+bool unreadable_resume(std::vector<std::wstring> files) {
+    files.back() += L".missing";
+    Fixture f(files, files.back());
+    CHECK(f.hear("A"));
+    CHECK(f.engine.now_playing().pos_s < 3.0);
+    return true;
+}
 bool refresh(const std::vector<std::wstring>& files, bool ready) {
     Fixture f(files);
     CHECK(f.hear("A", 0.1));
@@ -189,7 +210,64 @@ bool detour(const std::vector<std::wstring>& files, bool pause, bool cross_end) 
     return true;
 }
 }
+// A group: each source has its own volume, or the one all share.
+static bool check_source_settings() {
+    fm::RadioEngine e;
+    e.start(silent, {{L"One", ""}, {L"Two", ""}, {L"Three", ""}}, {}, true, 60, 0);
+    e.set_source_volume(0, 80);
+    e.set_source_volume(1, 20);
+    e.set_source_shuffle(1, 0);
+    bool ok = e.volume() == 80 && e.source_shuffle(0) && !e.source_shuffle(1);
+    e.next_station();
+    ok = ok && e.volume() == 20;
+    e.set_source_volume(1, 25);
+    e.set_volume(50);
+    ok = ok && e.volume() == 25 && e.source_volume(0) == 80;
+    e.next_station();
+    ok = ok && e.volume() == 50;
+    e.set_shuffle(false);
+    ok = ok && !e.source_shuffle(0) && !e.source_shuffle(2);
+    e.stop();
+    return ok;
+}
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 5 && std::wstring(argv[1]) == L"--live") {
+        fm::YtConfig cfg;
+        cfg.dir = argv[2];
+        cfg.auto_download = false;
+        cfg.auto_update = false;
+        fm::yt_start(silent, cfg, {}, [](int, std::vector<fm::YtTrack>) {});
+        const auto tools_deadline = std::chrono::steady_clock::now() + 10s;
+        while (!fm::yt_tools_ready() && std::chrono::steady_clock::now() < tools_deadline) Sleep(20);
+        if (!fm::yt_tools_ready()) {
+            std::cerr << "Live test tools are unavailable.\n";
+            fm::yt_stop();
+            return 1;
+        }
+        fm::Station a{L"AAC", fm::narrow(argv[3])};
+        fm::Station b{L"HLS", fm::narrow(argv[4])};
+        a.live_ffmpeg = b.live_ffmpeg = true;
+        fm::RadioEngine engine;
+        engine.start(silent, {a, b}, {}, false, 0, 0);
+        engine.set_playing(true);
+        auto hear_live = [&](const char* title) {
+            const auto deadline = std::chrono::steady_clock::now() + 45s;
+            while (std::chrono::steady_clock::now() < deadline) {
+                engine.heartbeat();
+                auto np = engine.now_playing();
+                if (np.title == title && np.pos_s > 0.3 && np.len_s == 0) return true;
+                Sleep(20);
+            }
+            return false;
+        };
+        const bool aac = hear_live("AAC");
+        engine.next_station();
+        const bool hls = hear_live("HLS");
+        engine.stop();
+        fm::yt_stop();
+        std::cout << "AAC: " << (aac ? "PASS" : "FAIL") << "\nHLS: " << (hls ? "PASS" : "FAIL") << '\n';
+        return aac && hls ? 0 : 1;
+    }
     if (argc != 2 || !fs::create_directories(argv[1])) {
         std::cerr << "Supply a fresh fixture directory.\n"; return 2;
     }
@@ -209,6 +287,9 @@ int wmain(int argc, wchar_t** argv) {
     auto run = [&](const char* name, bool pass) {
         std::cout << ' ' << name << (pass ? ": PASS\n" : ": FAIL\n"); failures += !pass;
     };
+    run("resume in order, local", resume_in_order(files, false));
+    run("resume in order, server", resume_in_order(files, true));
+    run("unreadable last song on resume wraps to first", unreadable_resume(files));
     run("unrelated playlist ready", refresh(files, true));
     run("unrelated playlist empty", refresh(files, false));
     run("removed current", remove_current(files, added, 0));
@@ -222,6 +303,7 @@ int wmain(int argc, wchar_t** argv) {
     run("Subsonic songs that can't be had", server_trouble(files));
     run("clock Off, Spotify detour holds position and order", clock_off(files, true));
     run("clock Off, library detour holds position and order", clock_off(files, false));
+    run("a group: volume and shuffle for each source", check_source_settings());
     fm::fixture_plex.stop();
     fm::fixture_subsonic.stop();
     return failures ? 1 : 0;
