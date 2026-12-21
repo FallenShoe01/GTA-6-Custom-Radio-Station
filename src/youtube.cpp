@@ -132,32 +132,55 @@ HANDLE start_hidden(const std::wstring& cmd, HANDLE in, HANDLE out, HANDLE err, 
     return pi.hProcess;
 }
 
-// Starts cmd hidden with stdout on a pipe; returns the process and the pipe's read end.
-bool spawn(const std::wstring& cmd, HANDLE& proc, HANDLE& out_read)
+// Starts cmd hidden with stdout on a pipe; returns the process and the pipe's read end. With err_read,
+// stderr goes to a second pipe (yt-dlp prints why it failed there); without it, stderr is dropped.
+bool spawn(const std::wstring& cmd, HANDLE& proc, HANDLE& out_read, HANDLE* err_read = nullptr)
 {
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    HANDLE rd = nullptr, wr = nullptr;
+    HANDLE rd = nullptr, wr = nullptr, erd = nullptr, ewr = nullptr;
     if (!CreatePipe(&rd, &wr, &sa, 1 << 20)) return false;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    HANDLE nul = open_nul();
-    const HANDLE p = start_hidden(cmd, nullptr, wr, nul);
+    if (err_read && CreatePipe(&erd, &ewr, &sa, 1 << 16)) SetHandleInformation(erd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = ewr ? nullptr : open_nul();
+    const HANDLE p = start_hidden(cmd, nullptr, wr, ewr ? ewr : nul);
     CloseHandle(wr);
+    if (ewr) CloseHandle(ewr);
     if (nul) CloseHandle(nul);
-    if (!p) { CloseHandle(rd); return false; }
+    if (!p) {
+        CloseHandle(rd);
+        if (erd) CloseHandle(erd);
+        return false;
+    }
     proc = p;
     out_read = rd;
+    if (err_read) *err_read = erd;
     return true;
 }
 
 // Runs cmd and returns its stdout (and exit code). Gives up after timeout_ms.
-bool run(const std::wstring& cmd, std::string& out, DWORD timeout_ms, DWORD* code = nullptr)
+// Reads what is waiting on a pipe into s; false once the writer has closed it.
+bool drain(HANDLE h, std::string& s, char* buf, DWORD size)
 {
-    HANDLE proc, rd;
+    DWORD avail = 0, n = 0;
+    while (PeekNamedPipe(h, nullptr, 0, nullptr, &avail, nullptr)) {
+        if (!avail) return true;
+        if (!ReadFile(h, buf, std::min(avail, size), &n, nullptr) || !n) return false;
+        if (s.size() < (1u << 20)) s.append(buf, n);   // keep the error text small
+    }
+    return false;
+}
+
+// With err, stderr is collected there too (see ytdlp_reason).
+bool run(const std::wstring& cmd, std::string& out, DWORD timeout_ms, DWORD* code = nullptr, std::string* err = nullptr)
+{
+    HANDLE proc, rd, erd = nullptr;
     out.clear();
-    if (!spawn(cmd, proc, rd)) return false;
+    if (err) err->clear();
+    if (!spawn(cmd, proc, rd, err ? &erd : nullptr)) return false;
     const ULONGLONG t0 = GetTickCount64();
     char buf[65536];
     for (;;) {
+        if (erd && !drain(erd, *err, buf, sizeof buf)) { CloseHandle(erd); erd = nullptr; }
         DWORD avail = 0;
         if (!PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr)) break;   // writer closed
         if (avail) {
@@ -172,6 +195,7 @@ bool run(const std::wstring& cmd, std::string& out, DWORD timeout_ms, DWORD* cod
             while (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail &&
                    ReadFile(rd, buf, std::min<DWORD>(avail, sizeof buf), &n, nullptr) && n)
                 out.append(buf, n);
+            if (erd) drain(erd, *err, buf, sizeof buf);
             break;
         }
         if (GetTickCount64() - t0 > timeout_ms || g_quit) { TerminateProcess(proc, 1); break; }
@@ -180,9 +204,35 @@ bool run(const std::wstring& cmd, std::string& out, DWORD timeout_ms, DWORD* cod
     WaitForSingleObject(proc, 2000);
     GetExitCodeProcess(proc, &c);
     if (code) *code = c;
+    if (erd) {
+        drain(erd, *err, buf, sizeof buf);
+        CloseHandle(erd);
+    }
     CloseHandle(rd);
     CloseHandle(proc);
     return true;
+}
+
+// Why yt-dlp failed, for the log: its last "ERROR:" line (else its last line), one line, at most 200 characters.
+std::string ytdlp_reason(const std::string& err)
+{
+    std::string last, last_error;
+    size_t i = 0;
+    while (i < err.size()) {
+        size_t e = err.find('\n', i);
+        if (e == std::string::npos) e = err.size();
+        std::string line = err.substr(i, e - i);
+        i = e + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        last = line;
+        if (line.rfind("ERROR:", 0) == 0) last_error = line;
+    }
+    std::string r = last_error.empty() ? last : last_error;
+    for (char& c : r)
+        if ((unsigned char)c < 0x20) c = ' ';
+    if (r.size() > 200) r = r.substr(0, 197) + "...";
+    return r;
 }
 
 // YouTube's titles in the language of Windows: without it YouTube answers in English and shows a translated
@@ -340,9 +390,12 @@ bool ensure_tools()
         ok &= fetch_from_zip(L"https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
                              L"ffmpeg.exe", "ffmpeg");
     if (ok && had_ytdlp && g_cfg.auto_update) {
-        std::string out;
-        run(q(g_tools + L"\\yt-dlp.exe") + L" -U", out, 120000);
+        std::string out, err;
+        DWORD code = 0;
+        run(q(g_tools + L"\\yt-dlp.exe") + L" -U", out, 120000, &code, &err);
         if (out.find("Updated yt-dlp") != std::string::npos) L("youtube: yt-dlp updated");
+        else if (code != 0)
+            L("youtube: yt-dlp couldn't update itself (exit code %lu): %s", (unsigned long)code, ytdlp_reason(err).c_str());
     }
     return ok;
 }
@@ -398,10 +451,16 @@ std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, b
     std::string json;
     DWORD code = 1;
     // full: every song's own page too (slow). A SoundCloud set lists only track numbers without it.
-    run(ytdlp_cmd((full ? L"-i -J " : L"--flat-playlist -J ") + q(widen(url))), json, full ? 900000 : 180000, &code);
+    std::string err;
+    run(ytdlp_cmd((full ? L"-i -J " : L"--flat-playlist -J ") + q(widen(url))), json, full ? 900000 : 180000, &code, &err);
     Json root;
     JsonParser ps{json.data(), json.data() + json.size()};
-    if (json.empty() || !ps.value(root) || root.kind != Json::Obj) return out;
+    if (json.empty() || !ps.value(root) || root.kind != Json::Obj) {
+        if (!g_quit)
+            L("youtube: yt-dlp couldn't read %s (exit code %lu): %s", url.c_str(), (unsigned long)code,
+              ytdlp_reason(err).c_str());
+        return out;
+    }
     if (name) *name = root.s("title");
     bool untitled = false;
     if (const Json* entries = root.get("entries"); entries && entries->kind == Json::Arr) {
@@ -578,20 +637,20 @@ void cacher()
         struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_mu); g_downloading.clear(); } } done;
         std::wstring have;
         if (yt_cached(id, have)) continue;
-        std::string out;
+        std::string out, err;
         DWORD code = 1;
         const auto t0 = GetTickCount64();
         run(ytdlp_cmd(L"-f bestaudio/best --no-playlist --no-mtime -o " + q(g_cache + L"\\" + widen(id) + L".%(ext)s") + L" " +
                       q(widen(yt_page_url(id)))),
-            out, 600000, &code);
+            out, 600000, &code, &err);
         const double secs = (GetTickCount64() - t0) / 1000.0;
         if (yt_cached(id, have)) {
             L("youtube: saved %s%s in %.1f s (%.1f MiB)", id.c_str(), preload ? " (preload)" : "", secs,
               file_size(have) / 1048576.0);
             prune_cache();
         } else {
-            L("youtube: couldn't save %s%s (yt-dlp exit code %lu after %.1f s)", id.c_str(), preload ? " (preload)" : "",
-              (unsigned long)code, secs);
+            L("youtube: couldn't save %s%s (yt-dlp exit code %lu after %.1f s): %s", id.c_str(),
+              preload ? " (preload)" : "", (unsigned long)code, secs, ytdlp_reason(err).c_str());
             if (preload) {   // skip it, or the preload would retry it forever
                 std::lock_guard<std::mutex> lk(g_mu);
                 g_pre.failed.insert(id);   // and after the next song change too
