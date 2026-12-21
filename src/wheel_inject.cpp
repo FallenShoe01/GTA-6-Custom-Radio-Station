@@ -538,6 +538,22 @@ void wheel_set_silence(bool on) { g_silence = on; }
 void wheel_set_carrier(uint32_t station_hash) { g_carrier = station_hash; }
 void wheel_set_label(uint32_t label) { g_label = label; }
 
+uintptr_t wheel_template_station() { return g_tpl; }
+std::vector<std::pair<uintptr_t, uint32_t>> wheel_game_stations()
+{
+    std::vector<std::pair<uintptr_t, uint32_t>> out;
+    if (!g_obj) return out;
+    const uint32_t n = rd32(g_obj + O_COUNT);
+    for (uint32_t k = 0; k < n && k < 256; ++k) {
+        const uintptr_t s = (uintptr_t)rq(g_obj + O_LIST + 8ull * k);
+        if (!s || s == (uintptr_t)g_clone) continue;
+        bool ours = false;
+        for (int i = 1; i <= g_xn && !ours; ++i) ours = s == (uintptr_t)g_xst[i];
+        if (!ours) out.push_back({s, station_hash(s)});
+    }
+    return out;
+}
+
 uintptr_t wheel_station_by_settings(void* settings)
 {
     if (!settings) return 0;

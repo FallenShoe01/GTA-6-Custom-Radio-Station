@@ -406,6 +406,32 @@ void table_tick()
 // Custom's own table (the game may clear and free it), and kept for the next break.
 uint8_t* g_break_tbl[kStations] = {};    // per station: kept for its next break
 uint32_t g_break_nodes[kStations] = {};
+// The categories with items in a track table (buckets ob, oc of them), the show's left out. Only reads.
+int count_categories(uint64_t ob, uint32_t oc)
+{
+    if (!ob || !oc || oc > 1024) return 0;
+    int n = 0;
+    for (uint32_t k = 0; k < oc; ++k) {
+        int guard = 0;
+        for (uint64_t nd = rq(ob + 8ull * k); nd && guard++ < 64; nd = rq(nd + 0x10)) {
+            uint8_t node[kListNode] = {};
+            if (!rd(reinterpret_cast<void*>(uintptr_t(nd)), node, kListNode)) break;
+            uint32_t key = 0, cnt = 0, cap = 0;
+            uint64_t ov = 0;
+            memcpy(&key, node, 4);
+            memcpy(&ov, node + 8, 8);
+            uint8_t val[kListValue] = {};
+            if (key == kCategory || !ov || !rd(reinterpret_cast<void*>(uintptr_t(ov)), val, kListValue)) continue;
+            memcpy(&cnt, val, 4); memcpy(&cap, val + 4, 4);
+            if (cnt && cnt <= cap && cap <= 4096) ++n;
+        }
+    }
+    return n;
+}
+// Where a break's adverts and news come from: the station's old table (the long show's) has none of them, so the game
+// station whose track table has the most categories with items (a music station: adverts, news, the DJ's lines);
+// the station the copies were made from first when it has some, as the shared bag a break uses is its.
+uint32_t g_break_from = 0;   // that station's name hash, for the log
 uint8_t* make_break_table(const Own& w, int i, uint32_t& nodes, int& categories)
 {
     nodes = 0;
@@ -414,6 +440,18 @@ uint8_t* make_break_table(const Own& w, int i, uint32_t& nodes, int& categories)
     uint32_t oc = 0;
     memcpy(&ob, w.table_orig, 8);
     memcpy(&oc, w.table_orig + 8, 4);
+    g_break_from = 0;
+    if (count_categories(ob, oc) == 0) {
+        int best = 0;
+        for (const auto& [st, hash] : wheel_game_stations()) {
+            const uint64_t tb = rq(uint64_t(st) + 0x3B8);
+            uint32_t tc = 0;
+            rd(reinterpret_cast<void*>(st + 0x3C0), &tc, 4);
+            int n = count_categories(tb, tc);
+            if (n && st == wheel_template_station()) n += 1000;
+            if (n > best) { best = n; ob = tb; oc = tc; g_break_from = hash; }
+        }
+    }
     if (!ob || !oc || oc > 1024) return nullptr;
     uint8_t* b = game_alloc(8 * kBuckets);
     uint8_t* n1 = game_alloc(kListNode);
@@ -854,8 +892,8 @@ bool real_station_break_begin(int i)
         int categories = 0;
         g_break_tbl[i] = make_break_table(w, i, g_break_nodes[i], categories);
         if (!g_break_tbl[i]) { g_log("native radio: break: couldn't make station %d's break table", i); return false; }
-        g_log("native radio: break: station %d's table with %d other categories of The Vault's (%u entries)", i,
-              categories, g_break_nodes[i]);
+        g_log("native radio: break: station %d's table with %d categories of station %08X's (%u entries)", i,
+              categories, g_break_from, g_break_nodes[i]);
         if (!categories) { g_break_tbl[i] = nullptr; return false; }
     }
     g_break = i;

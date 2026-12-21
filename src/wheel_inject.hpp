@@ -1,5 +1,8 @@
 #pragma once
 
+#include <utility>
+#include <vector>
+
 #include "radio_engine.hpp"
 
 #include <cstdint>
@@ -67,5 +70,9 @@ void* wheel_extra_settings(int i);
 void* wheel_custom_settings();
 // The station (Custom or one of yours) whose settings these are (0: none of ours).
 uintptr_t wheel_station_by_settings(void* settings);
+// The game's own stations (not the mod's) in its station list: {station, name hash}.
+std::vector<std::pair<uintptr_t, uint32_t>> wheel_game_stations();
+// The game station the mod's stations were copied from (their shuffle bag is its).
+uintptr_t wheel_template_station();
 
 } // namespace fm
