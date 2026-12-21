@@ -3584,6 +3584,7 @@ void remember_position(bool now)
 }
 
 std::wstring g_logo_file;          // Custom's logo picture (empty: the bundled CUSTOM artwork)
+std::vector<std::wstring> g_station_logo_files;   // the stations of your own: their logo files ([0]: Custom, unused)
 bool g_logo_hook = false;          // the plugin's own DirectStorage logo hook is running
 
 // The plugin's own logo hook, for VISE versions that can't show pictures on the wheel.
@@ -5539,6 +5540,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             fm::song_hook_set_own_stations(own);
         }
         fm::text_hook_set_station_names(std::move(names));
+        g_station_logo_files = logos;   // VISE's pictures for them (below, with Custom's logo)
         fm::custom_logo_set_station_logos(std::move(logos));
     }
     if (g_cfg.wheel_mode) collect_absent_stations(dir);   // (also with the switch or game sound off)
@@ -5607,18 +5609,24 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                      "station's logo. logo_hook=1 in radio.ini puts yours in the old way, which can freeze loading on "
                      "newer runners");
             }
-            // The stations of your own (#128) get their logos only through the plugin's hook (VISE's pictures can only
-            // replace a picture the game has, and their wheel slots are new). That hook can freeze loading (#119), so
-            // it runs for them only with logo_hook=1 too.
-            if (!g_extras.empty() && !g_logo_hook) {
-                if (g_cfg.logo_hook) {
-                    logf("logo: your stations' logos come from the plugin's own hook (logo_hook=1)");
-                    start_logo_hook();
-                } else {
-                    logf("logo: your stations show a game station's logo; logo_hook=1 in radio.ini shows their own "
-                         "(it can freeze loading on newer runners)");
-                }
-            }
+        }
+    }
+    // The stations of your own (#128): each logo is a VISE picture of its own, and the station's place on the wheel
+    // asks for that picture's key, which VISE answers. Nothing is added to the game's texture pack and no game reads
+    // are hooked (the plugin's own hook, which can freeze loading on newer runners, #101 #119, only with logo_hook=1).
+    if (g_cfg.wheel_mode && !g_extras.empty() && !g_logo_hook) {
+        if (g_cfg.logo_hook) {
+            logf("logo: your stations' logos come from the plugin's own hook (logo_hook=1)");
+            start_logo_hook();
+        } else {
+            const std::vector<uint64_t> keys = fm::logo_pictures_stations(&logf, g_station_logo_files);
+            int own = 0;
+            for (size_t i = 1; i < keys.size(); ++i)
+                if (keys[i]) { fm::wheel_set_extra_logo(int(i), keys[i]); ++own; }
+            if (keys.empty())
+                logf("logo: this VISE can't show pictures on the wheel (VISE 0.4 or later can): your stations show Custom's logo");
+            else if (own)
+                logf("logo: %d station(s) of yours get their own logo from VISE's pictures", own);
         }
     }
 
