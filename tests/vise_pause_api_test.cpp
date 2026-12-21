@@ -77,7 +77,10 @@ int main(){
     std::puts("PASS API capability, version, size and optional slots; one radio row");
 
     vise_pause_command_v1 cmd{sizeof(cmd),VISE_PAUSE_CMD_UNKNOWN,0,nullptr,&edit};
-    REQUIRE(!core.dispatch_pause_select_row(99u) && !requests);
+    // A row that isn't ours never opens our page. (What VISE answers for it changed in 0.9.5: unowned rows are
+    // "handled" there, so only the request count is checked.)
+    (void)core.dispatch_pause_select_row(99u);
+    REQUIRE(!requests);
     REQUIRE(!core.dispatch_pause_select_row(100u) && requests==1); // launch Settings once
     REQUIRE(!core.dispatch_pause_command(cmd) && !routed && !active);
     busy=true;
