@@ -715,5 +715,14 @@ https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/main/SETTINGS.md
 https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/main/docs/pause-row.md
 https://github.com/kunaiss/GTA-6-Custom-Radio-Station/issues
 
+LICENSE
+-------
+The mod's code is free software under the GNU General Public License v3.0 or later
+(LICENSE.txt). You can use, change and share it, as long as what you share stays under the
+same license, comes with its source code and keeps the credits. The license covers the
+mod's code only, not GTA VI or anything that comes from the game (music, sounds, station
+and song data, names, logos, and data files made from the game). Those belong to Rockstar
+Games and Take-Two Interactive.
+
 See SOURCE.txt for the matching source. See LICENSE-NativeUI.txt and
 LICENSE-MinHook.txt for the included components.

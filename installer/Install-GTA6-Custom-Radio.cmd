@@ -632,7 +632,7 @@ function Copy-ModFiles([string]$src, [string]$dir, [string]$profilePath) {
         $s = Join-Path $srcData $f
         if (Test-Path -LiteralPath $s -PathType Leaf) { Copy-Item -LiteralPath $s -Destination (Join-Path $data $f) -Force }
     }
-    foreach ($f in @('README.txt', 'LICENSE-NativeUI.txt', 'LICENSE-MinHook.txt', 'SOURCE.txt')) {
+    foreach ($f in @('README.txt', 'LICENSE.txt', 'LICENSE-NativeUI.txt', 'LICENSE-MinHook.txt', 'SOURCE.txt')) {
         $s = Join-Path $src $f
         if (Test-Path -LiteralPath $s -PathType Leaf) { Copy-Item -LiteralPath $s -Destination (Join-Path $data $f) -Force }
     }
