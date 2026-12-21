@@ -334,9 +334,9 @@ struct Own {
     std::atomic<bool> busy{false};
 };
 Own g_own[kStations];
-// Ad and news breaks (#106): Custom has the break table (see real_station_break_begin) for a moment. Meanwhile the table
-// and bag upkeep leaves Custom alone.
-std::atomic<bool> g_break{false};
+// Ad and news breaks (#106): one station (Custom or one of your own) has the break table (see real_station_break_begin)
+// for a moment. Meanwhile the table and bag upkeep leaves that station alone.
+std::atomic<int> g_break{-1};
 
 uint8_t* make_table(int i, uint64_t entry8)
 {
@@ -360,7 +360,7 @@ uint8_t* make_table(int i, uint64_t entry8)
 
 void table_tick_one(int i)
 {
-    if (i == 0 && g_break.load()) return;
+    if (g_break.load() == i) return;
     Own& w = g_own[i];
     const uintptr_t c = wheel_native_station(i);
     if (!c) return;
@@ -404,9 +404,9 @@ void table_tick()
 // voices are not Custom's song, so the game plays them itself. As soon as an advert or the news is on, Custom gets its
 // own table back, so what follows is your music again. Made with the game's allocator in the game's sizes like
 // Custom's own table (the game may clear and free it), and kept for the next break.
-uint8_t* g_break_tbl = nullptr;
-uint32_t g_break_nodes = 0;
-uint8_t* make_break_table(const Own& w, uint32_t& nodes, int& categories)
+uint8_t* g_break_tbl[kStations] = {};    // per station: kept for its next break
+uint32_t g_break_nodes[kStations] = {};
+uint8_t* make_break_table(const Own& w, int i, uint32_t& nodes, int& categories)
 {
     nodes = 0;
     categories = 0;
@@ -421,7 +421,7 @@ uint8_t* make_break_table(const Own& w, uint32_t& nodes, int& categories)
     uint8_t* e1 = game_alloc(0x10);
     if (!b || !n1 || !v1 || !e1) return nullptr;
     memset(b, 0, 8 * kBuckets); memset(n1, 0, kListNode); memset(v1, 0, kListValue); memset(e1, 0, 0x10);
-    p64(e1, u(rec(0) + kPartShow)); p64(e1 + 8, w.entry8);       // Custom's own show, as in its own table
+    p64(e1, u(rec(i) + kPartShow)); p64(e1 + 8, w.entry8);       // the station's own show, as in its own table
     p32(v1, 1); p32(v1 + 4, 1); p64(v1 + 8, u(e1));
     p32(n1, kCategory); p64(n1 + 8, u(v1));
     p64(b + 8 * (kCategory % kBuckets), u(n1));
@@ -485,7 +485,7 @@ using BagCheckFn = void*(__fastcall*)(void* station, uint8_t* track);
 BagCheckFn o_bag_check = nullptr;
 void own_bag(int i, uint8_t* cs)
 {
-    if (i == 0 && g_break.load()) return;   // an ad break has the shared bag on Custom for a moment
+    if (g_break.load() == i) return;   // an ad break has the shared bag on this station for a moment
     Own& w = g_own[i];
     uint64_t& shared = w.shared;
     std::atomic<bool>& busy = w.busy;
@@ -839,26 +839,28 @@ bool hook(uintptr_t rva, void* detour, void** orig, const char* name)
 
 } // namespace
 
-bool real_station_break_begin()
+bool real_station_break_begin(int i)
 {
-    if (g_step.load() >= 1) return true;   // fallback: Custom has its old table, with the adverts, already
-    Own& w = g_own[0];
-    const uintptr_t c = wheel_native_station(0);
-    if (!c || !w.table_orig_set || !w.table.load() || g_break.load()) return false;
+    if (i < 0 || i >= kStations) return false;
+    if (g_step.load() >= 1) return true;   // fallback: the stations have their old tables, with the adverts, already
+    Own& w = g_own[i];
+    const uintptr_t c = wheel_native_station(i);
+    if (!c || !w.table_orig_set || !w.table.load() || g_break.load() >= 0) return false;
     uint8_t* cs = reinterpret_cast<uint8_t*>(c);
     uint64_t cur = 0;
     memcpy(&cur, cs + 0x3B8, 8);
-    if (cur != w.table.load()) return false;   // the game is just giving Custom a new table
-    if (!g_break_tbl) {
+    if (cur != w.table.load()) return false;   // the game is just giving the station a new table
+    if (!g_break_tbl[i]) {
         int categories = 0;
-        g_break_tbl = make_break_table(w, g_break_nodes, categories);
-        if (!g_break_tbl) { g_log("native radio: break: couldn't make the break table"); return false; }
-        g_log("native radio: break: table with %d other categories of The Vault's (%u entries)", categories, g_break_nodes);
-        if (!categories) { g_break_tbl = nullptr; return false; }
+        g_break_tbl[i] = make_break_table(w, i, g_break_nodes[i], categories);
+        if (!g_break_tbl[i]) { g_log("native radio: break: couldn't make station %d's break table", i); return false; }
+        g_log("native radio: break: station %d's table with %d other categories of The Vault's (%u entries)", i,
+              categories, g_break_nodes[i]);
+        if (!categories) { g_break_tbl[i] = nullptr; return false; }
     }
-    g_break = true;
-    p64(cs + 0x3B8, u(g_break_tbl));
-    const uint32_t buckets = kBuckets, nodes = g_break_nodes;
+    g_break = i;
+    p64(cs + 0x3B8, u(g_break_tbl[i]));
+    const uint32_t buckets = kBuckets, nodes = g_break_nodes[i];
     memcpy(cs + 0x3C0, &buckets, 4);
     memcpy(cs + 0x3C8, &nodes, 4);
     if (w.bag_orig_set && w.bag.load()) memcpy(cs + 0x3D0, w.bag_orig, 0x18);   // the shared bag: every category's
@@ -867,20 +869,21 @@ bool real_station_break_begin()
 
 void real_station_break_end()
 {
-    if (!g_break.exchange(false)) return;
-    Own& w = g_own[0];
-    const uintptr_t c = wheel_native_station(0);
-    if (!c) { g_break_tbl = nullptr; return; }
+    const int i = g_break.exchange(-1);
+    if (i < 0 || i >= kStations) return;
+    Own& w = g_own[i];
+    const uintptr_t c = wheel_native_station(i);
+    if (!c) { g_break_tbl[i] = nullptr; return; }
     uint8_t* cs = reinterpret_cast<uint8_t*>(c);
     uint64_t cur = 0, bag = 0;
     memcpy(&cur, cs + 0x3B8, 8);
-    if (g_break_tbl && cur == u(g_break_tbl)) {
+    if (g_break_tbl[i] && cur == u(g_break_tbl[i])) {
         p64(cs + 0x3B8, w.table.load());
         const uint32_t buckets = kBuckets, two = 2;
         memcpy(cs + 0x3C0, &buckets, 4);
         memcpy(cs + 0x3C8, &two, 4);
     } else {
-        g_break_tbl = nullptr;   // the game cleared the station meanwhile (it freed that table): made again next time
+        g_break_tbl[i] = nullptr;   // the game cleared the station meanwhile (it freed that table): made again next time
     }
     memcpy(&bag, cs + 0x3D0, 8);
     if (w.bag.load() && w.shared && bag == w.shared) {

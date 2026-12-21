@@ -246,7 +246,6 @@ struct Config {
     bool media_app = false;                           // "Media app" source: any app or browser tab Windows lists (#113)
     bool double_tap_custom = true;                    // double-tap D-pad Right in a vehicle: radio on, on Custom (#117)
     int ad_breaks = 0;                                // % chance of a game advert / news break after a song (#106)
-    bool ad_break_test = false;                       // dev builds only: a break after every song
     bool hide_uninstalled = true;                     // a source whose app is missing stays hidden (Spotify, TIDAL)
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
     bool soloist_prepare_early = true, soloist_restore_volume = true;
@@ -841,7 +840,6 @@ Config parse_config(const std::string& text)
         else if (k == "MEDIA_APP") c.media_app = atoi(v.c_str()) != 0;
         else if (k == "DOUBLE_TAP_CUSTOM") c.double_tap_custom = atoi(v.c_str()) != 0;
         else if (k == "AD_BREAKS") c.ad_breaks = std::clamp(atoi(v.c_str()), 0, 100);
-        else if (k == "AD_BREAK_TEST") c.ad_break_test = atoi(v.c_str()) != 0;
         else if (k == "HIDE_UNINSTALLED") c.hide_uninstalled = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_UPDATE") c.yt_auto_update = atoi(v.c_str()) != 0;
@@ -3596,19 +3594,21 @@ void start_logo_hook()
 }
 
 // ---- ad and news breaks (#106) ----
-// After a song, now and then, a real break from the game: one of its adverts or a news bulletin. Custom's own table
-// has only its show (the native station, PR #128), so it never gets one by itself. With the song at its end, Custom's
-// player holds, Custom gets the break table (its show plus The Vault's adverts, news and DJ lines, real_station.cpp),
-// songs-only is lifted and Custom's schedule is run through quickly, with the car's radio silent, until an item of
-// break length comes up. The game plays that item itself (it isn't Custom's song). Custom gets its own table back at
-// once, so what follows is your music again.
+// After a song, now and then, a real break from the game: one of its adverts or a news bulletin, on the station in your
+// car (Custom or one of your own: every source, Spotify and YouTube too). A station's own table has only its show (the
+// native station, PR #128), so it never gets one by itself. With the song at its end, the station's player holds
+// (Spotify pauses), the station gets the break table (its show plus The Vault's adverts, news and DJ lines,
+// real_station.cpp), songs-only is lifted and its schedule is run through quickly, with the car's radio silent, until
+// an item of break length comes up. The game plays that item itself (it isn't the station's song). The station gets
+// its own table back at once, so what follows is your music again.
 // The search is MathGus's news finder from PR #80, which found the way and the list of known adverts.
 constexpr uint32_t kKnownItems[] = {   // sorted: adverts and talk of 40 to 120 s (PR #80)
 #include "known_items.inc"
 };
 enum class BreakState { idle, searching, on_air, back };
 BreakState g_break = BreakState::idle;
-bool g_ad_hold = false;          // Custom's player waits for the break
+bool g_ad_hold = false;          // the break's station's player waits for the break
+int g_break_station = -1;        // that station: 0 = Custom, n = your station n (its buffer)
 double g_break_quiet = 0.0;      // the car's radio stays silent this long (what the search passes by)
 
 bool ad_break_tick(const vise::game::NativeInvoker& inv, double dt)
@@ -3618,12 +3618,18 @@ bool ad_break_tick(const vise::game::NativeInvoker& inv, double dt)
     static double s_time = 0.0, s_wait = 0.0, s_heard = 0.0, s_unheard = 0.0;
     static int s_skips = 0;
     static unsigned s_rolled = 0, s_song_at_hold = 0;
-    const auto songs_only = [&](bool on) { inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, fm::kCustomHash, on); };
-    const auto item = [&] { return inv.call<uint32_t>(N::AUDIO::GET_CURRENT_TRACK_SOUND_NAME, fm::kCustomHash); };
-    const auto length = [&] { return inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::kCustomHash); };
+    static const fm::RadioEngine* s_rolled_eng = nullptr;
+    static fm::RadioEngine* s_eng = &g_engine;   // the break's station: its player, its name in the game
+    static uint32_t s_hash = fm::kCustomHash;
+    // The station in your car: 0 = Custom, n = your station n (-1: none).
+    const auto tuned = [] { return our_live() ? (g_cur_x >= 0 ? g_cur_x + 1 : 0) : -1; };
+    const auto on_air_here = [&] { return g_break_station >= 0 && tuned() == g_break_station; };
+    const auto songs_only = [&](bool on) { inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, s_hash, on); };
+    const auto item = [&] { return inv.call<uint32_t>(N::AUDIO::GET_CURRENT_TRACK_SOUND_NAME, s_hash); };
+    const auto length = [&] { return inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, s_hash); };
     const auto skip = [&] {
-        const float left = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_TIME_REMAINING, fm::kCustomHash);
-        if (left > 0.f && left < kSkipMax) inv.call<bool>(N::AUDIO::_SKIP_RADIO_STATION_FORWARD, fm::kCustomHash, left + 0.2f);
+        const float left = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_TIME_REMAINING, s_hash);
+        if (left > 0.f && left < kSkipMax) inv.call<bool>(N::AUDIO::_SKIP_RADIO_STATION_FORWARD, s_hash, left + 0.2f);
         s_wait = 0.12;
         s_heard = s_unheard = 0.0;
         ++s_skips;
@@ -3632,9 +3638,9 @@ bool ad_break_tick(const vise::game::NativeInvoker& inv, double dt)
     const auto release = [&] {
         if (!g_ad_hold) return;
         g_ad_hold = false;
-        if (g_engine.now_playing_seq() == s_song_at_hold) g_engine.next_track();
+        if (s_eng->now_playing_seq() == s_song_at_hold) s_eng->next_track();
     };
-    // Custom's own table back: from here on the game picks your music again.
+    // The station's own table back: from here on the game picks your music again.
     const auto own_table = [&] {
         songs_only(true);
         fm::real_station_break_end();
@@ -3645,37 +3651,43 @@ bool ad_break_tick(const vise::game::NativeInvoker& inv, double dt)
     else if (g_break_quiet > 0.0) g_break_quiet -= dt;
     switch (g_break) {
     case BreakState::idle: {
-        int chance = std::clamp(g_cfg.ad_breaks, 0, 100);
-#ifdef CR_DEV_BUILD
-        if (g_cfg.ad_break_test) chance = 100;   // dev builds: a break after every song, to test
-#endif
-        if (!chance || !g_game_sound || !g_custom_live || g_user_paused || g_game_paused) return false;
-        const fm::NowPlaying np = g_engine.now_playing();
-        const unsigned seq = g_engine.now_playing_seq();
-        if (np.len_s < 20.0 || np.pos_s <= 0.0 || np.len_s - np.pos_s > 1.0 || seq == s_rolled) return false;
+        const int chance = std::clamp(g_cfg.ad_breaks, 0, 100);
+        const int t = tuned();
+        if (!chance || !g_game_sound || t < 0 || g_user_paused || g_game_paused) return false;
+        fm::RadioEngine& e = cur_engine();
+        const fm::NowPlaying np = e.now_playing();
+        const unsigned seq = e.now_playing_seq();
+        if (np.len_s < 20.0 || np.pos_s <= 0.0 || np.len_s - np.pos_s > 1.0 || (seq == s_rolled && &e == s_rolled_eng))
+            return false;
         s_rolled = seq;   // one roll per song
+        s_rolled_eng = &e;
         static std::mt19937 s_rng{(unsigned)GetTickCount64()};
         if ((int)(s_rng() % 100) >= chance) return false;
-        if (!fm::real_station_break_begin()) {
+        s_eng = &e;
+        s_hash = t == 0 ? fm::kCustomHash : g_extras[t - 1].hash;
+        if (!fm::real_station_break_begin(t)) {
             logf("break: skipped (the native station isn't ready for one)");
             return false;
         }
+        g_break_station = t;
         g_ad_hold = true;
         s_song_at_hold = seq;
         s_time = s_wait = 0.0;
         s_skips = 0;
         s_last = item();
-        logf("break: after \"%s\": looking for an advert or the news", np.text.c_str());
+        logf("break: after \"%s\" on %s: looking for an advert or the news", np.text.c_str(),
+             t == 0 ? "Custom" : g_extras[t - 1].name.c_str());
         songs_only(false);
         g_break = BreakState::searching;
         return true;
     }
     case BreakState::searching: {
-        if (!g_custom_live) {
-            logf("break: dropped (Custom isn't on in your car)");
+        if (!on_air_here()) {
+            logf("break: dropped (the station isn't on in your car)");
             own_table();
             release();
             g_break = BreakState::idle;
+            g_break_station = -1;
             return true;
         }
         const uint32_t h = item();
@@ -3688,7 +3700,7 @@ bool ad_break_tick(const vise::game::NativeInvoker& inv, double dt)
                 logf("break: %s %08x, %.0f s, after %d items and %.1f s", known ? "an advert" : "the news", h, len, s_skips, s_time);
                 s_item = h;
                 s_time = 0.0;
-                own_table();   // it plays on; what follows it comes from Custom's own table: your music
+                own_table();   // it plays on; what follows it comes from the station's own table: your music
                 g_break = BreakState::on_air;
                 return true;
             }
@@ -3704,7 +3716,7 @@ bool ad_break_tick(const vise::game::NativeInvoker& inv, double dt)
     }
     case BreakState::on_air: {
         const uint32_t h = item();
-        if (!g_custom_here && !g_custom_live) {
+        if (!on_air_here()) {
             logf("break: you left the station");
         } else if (h && h != s_item) {
             logf("break: over after %.0f s", s_time);
@@ -3716,18 +3728,19 @@ bool ad_break_tick(const vise::game::NativeInvoker& inv, double dt)
     }
     case BreakState::back:
     default:
-        // Get Custom back to its own song. After a search that found nothing, the item passed by last can still be on
-        // (a game song or a line of the DJ's): skip it until Custom's voice plays your music again.
-        if (g_custom_live && s_time < 4.0 && s_heard < 0.2) {
+        // Get the station back to its own song. After a search that found nothing, the item passed by last can still be
+        // on (a game song or a line of the DJ's): skip it until the station's voice plays your music again.
+        if (on_air_here() && s_time < 4.0 && s_heard < 0.2) {
             if (s_wait > 0.0) return true;
             const bool song = length() >= kSongMin;
-            if (song && fm::game_audio_custom_heard(60)) s_heard += dt;
+            if (song && fm::game_audio_custom_heard(60, g_break_station)) s_heard += dt;
             else { s_heard = 0.0; s_unheard += dt; }
             if (!song || s_unheard > 0.7) skip();
             return true;
         }
         logf("break: back to your music after %.1f s", s_time);
         g_break = BreakState::idle;
+        g_break_station = -1;
         return false;
     }
 }
@@ -4844,7 +4857,8 @@ void VISE_CALL on_tick(void*, double dt)
     if (previous_call != calls.connected)
         logf("custom-radio: phone call %s", calls.connected ?
             (enhanced ? "connected (Spotify level)" : "connected (Custom pause)") : "ended");
-    const bool running = calls.running(g_user_paused || g_ad_hold, g_game_paused, focused, g_cfg.pause_unfocused);
+    const bool running = calls.running(g_user_paused || (g_ad_hold && g_break_station == 0), g_game_paused, focused,
+                                       g_cfg.pause_unfocused);
     const bool active = ((selected && in_vehicle) || outside || heard) && running;
     // The stock station can power on late. Preserve the slider for manual switches.
     const bool block_stock = fm::RadioPriority::block_stock(
@@ -4954,8 +4968,11 @@ void VISE_CALL on_tick(void*, double dt)
             if (!e) continue;
             // A streaming app keeps playing through a short visit to another station (4 s): pausing and playing it
             // again at once is where it could end up paused.
-            const unsigned grace = e->media_source(e->station_index()) ? 4000u : 1500u;
-            const bool run = g_game_sound && fm::game_audio_custom_heard(grace, int(i) + 1) && clock_ok;
+            // Not when you tuned your car to another station: the app is paused at once then (it played on for 4 s).
+            const bool elsewhere = our_live() && (g_cur_x >= 0 ? g_cur_x : -1) != int(i);
+            const unsigned grace = e->media_source(e->station_index()) && !elsewhere ? 4000u : 1500u;
+            const bool held = g_ad_hold && g_break_station == int(i) + 1;   // an ad break on it (#106)
+            const bool run = g_game_sound && fm::game_audio_custom_heard(grace, int(i) + 1) && clock_ok && !held;
             e->set_clock_running(clock_ok);
             if (run != s_run[i]) {
                 s_run[i] = run;
@@ -4990,7 +5007,7 @@ void VISE_CALL on_tick(void*, double dt)
     // Keep the car's own radio silent while Custom plays (hotkey mode).
     const auto muteCar = in_vehicle ? veh : g_custom_veh;
     // ... and while a break is looked for (#106): a bit of each item passed by would be heard.
-    const bool want_mute = (g_custom_live && g_break_quiet > 0.0) ||
+    const bool want_mute = (our_live() && g_break_quiet > 0.0) ||
         (direct_output && !g_cfg.radio_off_mode && g_cfg.mute_game_radio &&
          ((selected && in_vehicle) || (virtualCar && src_kind == 1)));
     if (g_muted_veh.valid() && (!want_mute || !same(g_muted_veh, muteCar))) {
