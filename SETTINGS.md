@@ -31,6 +31,14 @@ Own-player settings apply only when the mod plays audio itself. When game audio 
 | `mute_game_radio` | INI only | `1` | Mutes the built-in station while Custom is selected in a car using the fallback player. Has no effect with working game audio or in Radio Off mode. |
 | `media_slider` | INI only | `1` | Internal mixer channel for the Media slider. Minus one disables the hook. Leave at the default unless troubleshooting; the built-in stations volume adjustment needs this hook. |
 
+## Stations
+
+| Key | Where | Default | What it does |
+| --- | --- | --- | --- |
+| `separate_stations` | Stations tab (**Multiple stations**) | `0` | `1` = each folder in `stations` and each source you turned on is a station of its own on the radio wheel, and Custom plays your `music` folder. `0` = Custom holds all your sources and the source button switches between them. Requires game audio. Takes effect the next time the game starts. |
+
+Each station's own settings (name, volume, shuffle, position, group, world radios) are in its `station.ini`, and a group's in its `group.ini`. Change them on the **Stations** and **Advanced** tabs. See [Stations of your own](README.md#stations-of-your-own).
+
 ## World radios
 
 | Key | Where | Default | What it does |
