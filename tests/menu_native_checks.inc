@@ -38,6 +38,16 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     a.groups=[]{return std::vector<std::pair<std::string,std::string>>{{"Retro","Retro"},{"Rock","Rock"}};};
     a.group_new=[&](const std::string& n)->std::string{if(n.empty())return "Enter a group name.";made=n;return "Made the group "+n+".";};
     a.station_open=[&](int i)->std::string{opened=list[i].name;return "Opened";};
+    // Your sources (Music sources tab): in the first layout of this session, so its tab row is published with it.
+    std::vector<SourceRow> sources{{"local","Local Music","Your music folder.",true},{"yt:1","Mr Robot","A link.",true},
+                                   {"stream:2","Jazz FM","A stream.",false}};
+    std::string switched;
+    a.sources=[&]{return sources;};
+    a.source_set=[&](const std::string& id,bool on)->std::string{
+        switched=id+(on?" on":" off");
+        for(auto& s:sources)if(s.id==id)s.on=on;
+        return on?"On.":"Off.";
+    };
     NativePane p;
     p.open(a);p.tab(2);
     auto ix=[&](const std::string& id){
@@ -148,44 +158,19 @@ static int check_stations_page(fm::menu::Actions a,std::map<std::string,std::str
     p.close();
     data=kept;
     std::cout<<"PASS stations page: wheel order, groups, restart line, station and world pages.\n";
-    // Your sources (Music sources tab): one switch per source; a switch calls source_set with the source's id.
-    {
-        std::vector<SourceRow> sources{{"local","Local Music","Your music folder.",true},{"yt:1","Mr Robot","A link.",true},
-                                       {"stream:2","Jazz FM","A stream.",false}};
-        std::string switched;
-        a.sources=[&]{return sources;};
-        a.source_set=[&](const std::string& id,bool on)->std::string{
-            switched=id+(on?" on":" off");
-            for(auto& s:sources)if(s.id==id)s.on=on;
-            return on?"On.":"Off.";
-        };
-        NativePane q;
-        q.open(a);q.tab(1);
-        auto qix=[&](const std::string& id){
-            const auto& r=q.items();
-            return unsigned(std::find_if(r.begin(),r.end(),[&](auto& x){return x.id==id;})-r.begin());
-        };
-        auto qhas=[&](const std::string& id){return qix(id)<q.items().size();};
-        auto qrow=[&](const std::string& id){return q.items().at(qix(id));};
-        auto qchange=[&](const std::string& id,int v=1){
-            const auto i=qix(id);
-            return i<q.items().size() && q.apply(i,v,q.items()[i].token);
-        };
-        // (Not published: the Settings model keeps the tab rows of this session's first one, which had no sources.)
-        REQUIRE(qhas("sources.open") && qrow("sources.open").section=="LIBRARY");
-        REQUIRE(qchange("sources.open") && qhas("src.0") && qhas("src.2") && !qhas("sources.open"));
-        REQUIRE(qrow("src.0").label=="Local Music" && qrow("src.0").kind==NativeRow::toggle && qrow("src.0").current==1);
-        REQUIRE(qrow("src.2").current==0 && qrow("src.1").section=="YOUR SOURCES" && (qrow("src.0").flags & NativeRow::focus));
-        REQUIRE(qchange("src.1",0) && switched=="yt:1 off" && qrow("src.1").current==0 && (qrow("src.1").flags & NativeRow::focus));
-        REQUIRE(qchange("src.2",1) && switched=="stream:2 on" && qrow("src.2").current==1);
-        REQUIRE(qchange("list") && qhas("sources.open") && !qhas("src.0") && (qrow("sources.open").flags & NativeRow::focus));
-        q.close();
-        a.sources={};a.source_set={};
-        q.open(a);q.tab(1);
-        REQUIRE(!qhas("sources.open"));
-        q.close();
-        std::cout<<"PASS your sources page: a switch per source, its id to source_set, back to the tab.\n";
-    }
+    // Your sources: one switch per source; a switch calls source_set with the source's id.
+    data=kept;data["mode"]="wheel";data["game_sound"]="1";
+    p.open(a);p.tab(1);
+    REQUIRE(fm::pause_row::publish(p) && has("sources.open") && row("sources.open").section=="LIBRARY");
+    REQUIRE(change("sources.open") && has("src.0") && has("src.2") && !has("sources.open"));
+    REQUIRE(row("src.0").label=="Local Music" && row("src.0").kind==NativeRow::toggle && row("src.0").current==1);
+    REQUIRE(row("src.2").current==0 && row("src.1").section=="YOUR SOURCES" && (row("src.0").flags & NativeRow::focus));
+    REQUIRE(change("src.1",0) && switched=="yt:1 off" && row("src.1").current==0 && (row("src.1").flags & NativeRow::focus));
+    REQUIRE(change("src.2",1) && switched=="stream:2 on" && row("src.2").current==1);
+    REQUIRE(change("list") && has("sources.open") && !has("src.0") && (row("sources.open").flags & NativeRow::focus));
+    p.close();
+    data=kept;
+    std::cout<<"PASS your sources page: a switch per source, its id to source_set, back to the tab.\n";
     return 0;
 }
 // No game, graphics, real profile or filesystem activity. Use the same native
