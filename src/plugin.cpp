@@ -5273,7 +5273,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!host) return VISE_ERR_INVALID_ARG;
     if (host->abi_major != VISE_ABI_MAJOR || host->abi_minor < 1 || host->size < kAbi11TableSize)
         return VISE_ERR_ABI_MISMATCH;
-    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "1.9.3", "based on GTA6-FM by mastersword64"); status != VISE_OK)
+    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "2.0.0", "based on GTA6-FM by mastersword64"); status != VISE_OK)
         return status;
     if (info->abi_minor > host->abi_minor) info->abi_minor = host->abi_minor;
     const std::wstring mdir = module_dir();
