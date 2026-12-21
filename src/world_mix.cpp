@@ -13,6 +13,7 @@
 // One place asks every frame (game+0x7ABC36, the sound emitter setup); see roll().
 
 #include "world_mix.hpp"
+#include "meta_hook.hpp"
 #include "wheel_inject.hpp"
 #include "wheel_probe.hpp"
 
@@ -178,6 +179,12 @@ uint64_t detour_genre(uint64_t obj, uint64_t genre)
 
 uint64_t detour_list(uint64_t obj, uint64_t list, uint64_t flag)
 {
+    // A list meta_hook.cpp made for one of our stations (tuning a car or radio to it by name): that station, as the
+    // radio wheel would tune it; nothing while it is off the wheel. The game never gets to read the list itself.
+    if (void* s = meta_list_settings(list)) {
+        const uintptr_t st = wheel_station_by_settings(s);
+        return st && wheel_station_on_wheel(st) ? st : 0;
+    }
     const uint64_t st = g_orig_list(obj, list, flag);
     return apply(st, [&] { return g_orig_list(obj, list, flag); }, (uint64_t)_ReturnAddress(), list, true);
 }
@@ -356,6 +363,14 @@ void world_mix_set_own(LogFn L, const std::vector<WorldOwn>& own)
         else if (i && m == Mode::none)
             L("world mix: %s: never picked by cars or places", own[i - 1].name.c_str());
     }
+}
+
+bool world_mix_install_station_lists(LogFn L)
+{
+    // The pickers are hooked as for world_genre none/any; with no station of ours left out they pass every pick on.
+    if (!install(L)) return false;
+    L("world mix: the game's station list picker answers the mod's own station lists (tuning by name)");
+    return true;
 }
 
 void world_mix_set_custom_off(LogFn L, bool off)

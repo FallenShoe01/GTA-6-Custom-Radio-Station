@@ -65,5 +65,7 @@ void wheel_extra_own_labels(bool on);
 void* wheel_extra_settings(int i);
 // Custom's RadioStationSettings copy (what the game resolves the Custom hash to), or null.
 void* wheel_custom_settings();
+// The station (Custom or one of yours) whose settings these are (0: none of ours).
+uintptr_t wheel_station_by_settings(void* settings);
 
 } // namespace fm

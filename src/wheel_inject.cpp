@@ -538,6 +538,14 @@ void wheel_set_silence(bool on) { g_silence = on; }
 void wheel_set_carrier(uint32_t station_hash) { g_carrier = station_hash; }
 void wheel_set_label(uint32_t label) { g_label = label; }
 
+uintptr_t wheel_station_by_settings(void* settings)
+{
+    if (!settings) return 0;
+    if (g_built && settings == g_clone + AS_OFF) return (uintptr_t)g_clone;
+    for (int i = 1; i <= g_xn; ++i)
+        if (g_xbuilt[i] && settings == g_xst[i] + AS_OFF) return (uintptr_t)g_xst[i];
+    return 0;
+}
 void* wheel_custom_settings() { return g_built ? g_clone + AS_OFF : nullptr; }
 
 uintptr_t wheel_clone() { return g_built ? (uintptr_t)g_clone : 0; }

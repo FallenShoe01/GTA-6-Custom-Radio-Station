@@ -37,6 +37,8 @@ struct WorldOwn { std::string name; std::string genre; int share = -1; };
 void world_mix_set_own(LogFn log, const std::vector<WorldOwn>& own);
 // Custom off the radio wheel (show_custom=0): cars and places never pick it, whatever world_genre says.
 void world_mix_set_custom_off(LogFn log, bool off);
+// Hook the game's station list picker so the lists meta_hook.cpp hands out for our stations tune to them.
+bool world_mix_install_station_lists(LogFn log);
 void world_mix_uninstall();
 
 } // namespace fm

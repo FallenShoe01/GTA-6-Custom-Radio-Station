@@ -3988,7 +3988,7 @@ void VISE_CALL on_tick(void*, double dt)
         logf("custom-radio: custom_text=0, Custom uses a borrowed name");
     }
     if (g_cfg.wheel_mode && g_text_state == 0) {
-        fm::meta_hook_install(&logf);
+        if (fm::meta_hook_install(&logf)) fm::world_mix_install_station_lists(&logf);
         g_text_state = fm::text_hook_install(&logf, kTemplateLabel) ? 1 : 2;
         fm::wheel_set_label(kTemplateLabel);   // fallback until our own label works
     }
