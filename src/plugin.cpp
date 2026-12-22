@@ -4965,6 +4965,10 @@ void VISE_CALL on_tick(void*, double dt)
         g_cfg.world_share > 0 || g_cfg.car_share > 0 || g_cfg.place_share > 0);
     const bool heard = g_game_sound && !in_vehicle &&
         (g_custom_speaker_near || (!spotify_car && (left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
+    // The same while you drive: without this, the cars and places on Custom that you pass were silent. It only runs the
+    // music. What is yours (the buttons, the card, the song bar, g_custom_here) stays with your own radio.
+    const bool passing = fm::PassingCustom{g_game_sound && g_cfg.wheel_mode, in_vehicle, selected, world_mix_on,
+        g_engine.media_source(g_engine.station_index()), fm::game_audio_custom_heard(1500)}.plays();
     // One VISE call-screen sample feeds the transport and the volume envelope.
     // Choose again on a source switch, even when a call is already in progress.
     const bool spotify_source = g_spotify_station >= 0 && g_engine.station_index() == g_spotify_station;
@@ -5009,7 +5013,7 @@ void VISE_CALL on_tick(void*, double dt)
     const bool running = calls.running(g_user_paused || (g_ad_hold && g_break_station == 0), g_game_paused, focused,
                                        g_cfg.pause_unfocused);
     fm::game_feed_set_held(!calls.running(g_user_paused, false, focused, g_cfg.pause_unfocused), 0);
-    const bool active = ((selected && in_vehicle) || outside || heard) && running;
+    const bool active = ((selected && in_vehicle) || outside || heard || passing) && running;
     // The stock station can power on late. Preserve the slider for manual switches.
     const bool block_stock = fm::RadioPriority::block_stock(
         g_cfg.mute_game_radio && g_cfg.wheel_mode && direct_output,
@@ -5102,8 +5106,8 @@ void VISE_CALL on_tick(void*, double dt)
         !g_user_paused && (focused || !g_cfg.pause_unfocused));
     if (active != g_active) {
         g_active = active;
-        logf("custom-radio: music %s (car %d, left car %d, speaker %d, paused %d)", active ? "runs" : "stops",
-             selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, g_game_paused ? 1 : 0);
+        logf("custom-radio: music %s (car %d, left car %d, speaker %d, passing %d, paused %d)", active ? "runs" : "stops",
+             selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, passing ? 1 : 0, g_game_paused ? 1 : 0);
         if (!active && selected && in_vehicle)
             logf("custom-radio: playback held by %s", g_user_paused ? "manual pause" :
                  g_game_paused ? "game menu" : !focused && g_cfg.pause_unfocused ? "window focus" : "call");
