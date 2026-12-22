@@ -4984,7 +4984,25 @@ void VISE_CALL on_tick(void*, double dt)
     static fm::RadioCallReader phone;
     static fm::CallPlayback calls;
     const bool previous_call = calls.connected;
-    calls.update(dt, enhanced, [&] { return phone.connected(now); });
+    // VISE reads the call screen's "on a call" flag only while that screen registers or updates; when the game keeps
+    // the screen after a call, the flag stays on (seen: "connected" for 8+ minutes, every station held, music never
+    // came back). So a call counts only while the phone is in use (the phone task or the phone itself), or for its
+    // first 20 s (a call with no phone in hand).
+    static uint64_t s_call_since = 0;
+    static bool s_said_stale = false;
+    calls.update(dt, enhanced, [&] {
+        const bool flag = phone.connected(now);
+        if (!flag) { s_call_since = 0; s_said_stale = false; return false; }
+        if (!s_call_since) s_call_since = now;
+        const bool in_use = inv.try_call<bool>(N::PED::IS_PED_RUNNING_MOBILE_PHONE_TASK, ped).value_or(false) ||
+                            inv.try_call<bool>(N::MOBILE::_IS_PED_MOBILE_PHONE_ACTIVE, ped).value_or(false);
+        if (in_use || now - s_call_since < 20000) return true;
+        if (!s_said_stale) {
+            s_said_stale = true;
+            logf("custom-radio: phone call: VISE still says a call is on, but the phone isn't in use: treated as over");
+        }
+        return false;
+    });
     if (previous_call != calls.connected)
         logf("custom-radio: phone call %s", calls.connected ?
             (enhanced ? "connected (Spotify level)" : "connected (Custom pause)") : "ended");
