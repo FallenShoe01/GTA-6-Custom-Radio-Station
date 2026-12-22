@@ -5008,6 +5008,7 @@ void VISE_CALL on_tick(void*, double dt)
             (enhanced ? "connected (Spotify level)" : "connected (Custom pause)") : "ended");
     const bool running = calls.running(g_user_paused || (g_ad_hold && g_break_station == 0), g_game_paused, focused,
                                        g_cfg.pause_unfocused);
+    fm::game_feed_set_held(!calls.running(g_user_paused, false, focused, g_cfg.pause_unfocused), 0);
     const bool active = ((selected && in_vehicle) || outside || heard) && running;
     // The stock station can power on late. Preserve the slider for manual switches.
     const bool block_stock = fm::RadioPriority::block_stock(
@@ -5125,6 +5126,7 @@ void VISE_CALL on_tick(void*, double dt)
             const unsigned grace = tuned_here ? 12000u : e->media_source(e->station_index()) && !elsewhere ? 4000u : 1500u;
             const bool held = g_ad_hold && g_break_station == int(i) + 1;   // an ad break on it (#106)
             const bool run = g_game_sound && fm::game_audio_custom_heard(grace, int(i) + 1) && clock_ok && !held;
+            fm::game_feed_set_held(!clock_ok, int(i) + 1);   // paused: its voices get nothing (no snippets in a call)
             e->set_clock_running(clock_ok);
             if (run != s_run[i]) {
                 s_run[i] = run;

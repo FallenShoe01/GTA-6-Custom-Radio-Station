@@ -37,6 +37,9 @@ uint64_t game_feed_reader_start(unsigned lead_frames, int feed = 0);
 size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames, int feed = 0);
 void game_feed_set_reader(uint64_t cursor, bool on, int feed = 0);
 long long game_feed_reader_ahead(uint64_t cursor, int feed = 0);
+// A paused station (a phone call, your pause): its voices get no music at all. Without it, a voice the game started
+// (or restarted) during a call played the last moment of music again, so it cut in and out through the call.
+void game_feed_set_held(bool held, int feed = 0);
 // Frames written into the buffer so far (for the log: how fast music comes in).
 uint64_t game_feed_written(int feed = 0);
 
