@@ -39,6 +39,7 @@ struct Feed {
     std::atomic<uint64_t> reader_cursor{0};
     std::atomic<unsigned long long> last_heard{0};
     float last_gain = 1.0f;          // the live gain at the end of the last read (under mu)
+    std::atomic<bool> held{false};   // the station is paused (a call, your pause): its voices get nothing
 };
 Feed g_feeds[kFeeds];
 Feed& feed_of(int f) { return g_feeds[(f >= 0 && f < kFeeds) ? f : 0]; }
@@ -147,6 +148,7 @@ size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames, int fee
         // Back from the parked output: Custom's voices go on where it got to (flush_at was set there).
         g_parked = {};
     }
+    if (F.held.load()) return 0;
     const uint64_t asked = *cursor;
     if (*cursor < F.flush_at) *cursor = F.flush_at;                          // a skip: straight to the new audio
     if (F.written > *cursor + kRing - kRate) *cursor = F.written - kLead;    // fell far behind: catch up
@@ -174,6 +176,8 @@ size_t game_feed_peek(uint64_t* cursor, int16_t* out, size_t max_frames, int fee
     return n;
 }
 
+void game_feed_set_held(bool held, int feed) { feed_of(feed).held = held; }
+
 void game_feed_set_reader(uint64_t cursor, bool on, int feed)
 {
     Feed& F = feed_of(feed);
@@ -186,6 +190,7 @@ long long game_feed_reader_ahead(uint64_t cursor, int feed)
     Feed& F = feed_of(feed);
     std::lock_guard<std::mutex> rl(F.mu);
     if (&F == &live_feed() && g_parked.active) return 0;   // nothing for Custom's voices while parked
+    if (F.held.load()) return 0;                            // paused: nothing, not the last bit again
     if (cursor < F.flush_at) cursor = F.flush_at;   // a skip: only the new audio counts
     return F.written > cursor ? (long long)(F.written - cursor) : 0;
 }
