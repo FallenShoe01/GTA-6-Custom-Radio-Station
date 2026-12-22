@@ -1,6 +1,21 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC, WMA), YouTube / YouTube Music playlists, SoundCloud links, your Plex or Subsonic server, Spotify, Apple Music or TIDAL on it.
 
+### New in 2.0.1
+
+**Hotfix for 2.0.0.** Built for VISE 0.9.5.
+
+**Fixes**
+
+- **Music stopped for good after a phone call.** When the game kept its call screen around after a call ended, the mod went on thinking you were on the phone and held every station: no music, or a second of sound and then silence. A call now counts only while your phone is in use.
+- **Music cut in and out during a phone call.** A paused station now gives the game no music at all, instead of replaying the last moment of the song each time the game restarted its playback.
+- **Short cut-outs while driving.** The station in your car keeps running through the game's short gaps instead of stopping and starting again. If the music still cuts out, `radio.log` now says why, so please send it along with your report.
+
+**Updating:** Close the game and run this release's installer (just `Install-GTA6-Custom-Radio.cmd` is enough: it downloads the newest version). Choose **[1] Install / Update**, then **[2] Custom Radio only** at the VISE prompt if you already have VISE 0.9.5. Your music, settings and links stay in place. [Installation guide](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/v2.0.1/README.md#install-or-update)
+
+<details>
+<summary>Previous release (2.0.0)</summary>
+
 ### New in 2.0.0
 
 **Real game stations, as many as you like.** Built for VISE 0.9.5, the newest, and still runs on VISE 0.4.0 and newer.
@@ -28,6 +43,8 @@ Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC, WMA), YouTube / YouTu
 - **Media players like Helium** are found, recorded and follow the game's volume.
 
 **Updating:** Close the game and run this release's installer (just `Install-GTA6-Custom-Radio.cmd` is enough: it downloads the newest version). Choose **[1] Install / Update**. If you already have **VISE 0.4.0 or newer**, choose **[2] Custom Radio only** at the VISE prompt, or **[1]** to update VISE to 0.9.5 too. Your music, settings and links stay in place; new settings are added with their defaults. Multiple stations and ad breaks are off until you turn them on. [Installation guide](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/v2.0.0/README.md#install-or-update)
+
+</details>
 
 <details>
 <summary>Previous release (1.9.3)</summary>
