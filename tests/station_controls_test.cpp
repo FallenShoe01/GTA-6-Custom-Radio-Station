@@ -206,8 +206,22 @@ bool passing_ok() {
     return fm::PassingCustom{true, true, false, true, false, true}.plays();
 }
 
+// Which of the game's picks world mix may replace: every combination, against the rule in words.
+bool world_pick_ok() {
+    for (int m = 0; m < 16; ++m) {
+        const auto on = [m](int bit) { return (m >> bit & 1) != 0; };
+        const fm::WorldPick p{on(0), on(1), on(2), on(3)};
+        bool want = false;
+        if (p.script) want = true;                // what a mission asks for is what plays
+        if (p.car && p.yours) want = true;        // your car's radio is yours
+        if (p.car && p.mission) want = true;      // a mission's car keeps its station
+        if (p.stays() != want) { std::printf("FAIL: world picks, case %d\n", m); return false; }
+    }
+    return !fm::WorldPick{false, true, false, false}.stays() && !fm::WorldPick{}.stays();   // traffic, places
+}
+
 int main(int argc, char** argv) {
-    if (!passing_ok()) return 1;
+    if (!passing_ok() || !world_pick_ok()) return 1;
     if (argc > 2) return run(1, unsigned(std::atoi(argv[2])), Bug::none, true) != 0;
     const unsigned n = argc > 1 ? unsigned(std::atoi(argv[1])) : 3000;
     if (const int bad = run(n, 1, Bug::none, true)) {
