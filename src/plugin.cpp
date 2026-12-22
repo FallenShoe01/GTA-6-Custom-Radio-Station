@@ -3970,6 +3970,11 @@ void VISE_CALL on_tick(void*, double dt)
     static double s_remember = 10.0;
     if ((s_remember -= dt) <= 0.0) { s_remember = 10.0; if (g_active) remember_position(false); }
     fm::logo_off_tick(dt, !(g_custom_live || g_custom_here));
+    if (fm::logo_pictures_failed()) {
+        // VISE can't show Custom's picture after all: its place goes back to the copied logo (it would be empty).
+        static bool s_back = false;
+        if (!s_back) { s_back = true; fm::wheel_custom_logo_now(&logf, 0); }
+    }
     if (fm::logo_pictures_failed() && !g_logo_hook) {
         if (g_cfg.logo_hook) {
             logf("logo: VISE can't show it; the plugin puts the logo in itself (logo_hook=1)");
@@ -5780,6 +5785,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             const bool pictures = fm::logo_pictures_start(&logf, g_logo_file, off);
             if (pictures || g_cfg.logo_hook) {
                 fm::wheel_set_icon_slot(-1);
+                // VISE's pictures: Custom's place asks for a key of its own, not Thrillbilly Mud Club Radio's
+                // picture (the Mud Club race puts that station on the wheel, and it showed Custom's logo, #132).
+                if (pictures) fm::wheel_set_custom_logo_code(fm::kCustomLogoAsset);
                 if (!pictures) start_logo_hook();
             } else {
                 logf("logo: this VISE can't show pictures on the wheel (updating VISE helps), so Custom keeps a "

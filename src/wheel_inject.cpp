@@ -534,6 +534,14 @@ int wheel_station_room()
 }
 void wheel_set_icon_slot(int slot) { g_icon_slot = slot; }
 void wheel_set_custom_logo_code(uint64_t code) { g_custom_logo_code = code; }
+void wheel_custom_logo_now(LogFn L, uint64_t code)
+{
+    g_custom_logo_code = code;
+    if (!g_obj || !g_built) return;   // Custom's record isn't made yet: it takes the code when it is
+    const uint32_t wheel = rd32(g_obj + O_WHEEL);
+    if (wheel == 0 || wheel > kWheelWindow) return;
+    ui_record(L, wheel, kCustomHash, 0, g_label);   // finds Custom's record and writes its logo again
+}
 void wheel_set_silence(bool on) { g_silence = on; }
 void wheel_set_carrier(uint32_t station_hash) { g_carrier = station_hash; }
 void wheel_set_label(uint32_t label) { g_label = label; }
