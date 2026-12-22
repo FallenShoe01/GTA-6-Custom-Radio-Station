@@ -37,6 +37,7 @@ bool wheel_custom_hidden();
 bool wheel_custom_built();
 // This station (Custom or one of yours, from wheel_native_station) is on the radio wheel now.
 bool wheel_station_on_wheel(uintptr_t station);
+uint32_t wheel_station_hash(uintptr_t station);   // a station's name hash; 0: none
 // 0 = default donor logo, N = use the logo of wheel station N (1-based). Applies on next inject.
 void wheel_set_icon_slot(int slot);
 // Custom's wheel record uses this texture code (0 = as wheel_set_icon_slot says).

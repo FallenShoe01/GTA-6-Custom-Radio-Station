@@ -588,6 +588,7 @@ void wheel_extra_own_labels(bool on) { g_xown_labels = on; }
 void* wheel_extra_settings(int i) { return i >= 1 && i <= g_xn && g_xbuilt[i] ? g_xst[i] + AS_OFF : nullptr; }
 
 bool wheel_station_on_wheel(uintptr_t st) { return station_on_wheel(st); }
+uint32_t wheel_station_hash(uintptr_t st) { return st ? station_hash(st) : 0; }
 
 bool wheel_custom_on_wheel()
 {

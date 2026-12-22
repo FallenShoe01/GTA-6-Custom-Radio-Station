@@ -35,6 +35,7 @@ constexpr uint8_t kPickListBytes[8] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
 constexpr uintptr_t kByHashRva = 0x9C9040;
 constexpr uint8_t kByHashBytes[9] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x81, 0xFA, 0x68, 0x35};   // push rsi; sub rsp,20h; cmp edx,..
 constexpr uint32_t kAnyStationHash = 0xEBE23568u;
+constexpr uint32_t kMudClubHash = 0xFD094486u;   // radio_mudclub, Thrillbilly Mud Club Radio
 constexpr int kStolen = 5;
 
 bool rd(const void* a, void* out, size_t n)
@@ -160,6 +161,8 @@ uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what, bool place
     for (int i = 0; i < 8 && ours_left_out(st, n); ++i) st = again();
     if (ours_left_out(st, n)) st = 0;   // nothing but ours came up: no station, like an empty pick
     if (!st) return st;
+    // Thrillbilly Mud Club Radio is the Mud Club race's own broadcast: whatever the game gives it to keeps it (#132).
+    if (wheel_station_hash((uintptr_t)st) == kMudClubHash) return st;
     int bp[kMaxExtraStations + 1];
     shares_bp(place, bp, n);
     const int pick = roll(mix64(who * 31 + mix64(what) + mix64(st)), bp, n);
