@@ -5119,7 +5119,10 @@ void VISE_CALL on_tick(void*, double dt)
             // again at once is where it could end up paused.
             // Not when you tuned your car to another station: the app is paused at once then (it played on for 4 s).
             const bool elsewhere = our_live() && (g_cur_x >= 0 ? g_cur_x : -1) != int(i);
-            const unsigned grace = e->media_source(e->station_index()) && !elsewhere ? 4000u : 1500u;
+            // The station in your car keeps running through a short gap of the game's (a voice that ends and the
+            // next that starts): pausing it there and starting it again made the cut longer.
+            const bool tuned_here = our_live() && g_cur_x == int(i);
+            const unsigned grace = tuned_here ? 12000u : e->media_source(e->station_index()) && !elsewhere ? 4000u : 1500u;
             const bool held = g_ad_hold && g_break_station == int(i) + 1;   // an ad break on it (#106)
             const bool run = g_game_sound && fm::game_audio_custom_heard(grace, int(i) + 1) && clock_ok && !held;
             e->set_clock_running(clock_ok);

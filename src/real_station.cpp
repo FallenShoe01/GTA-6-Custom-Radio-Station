@@ -670,6 +670,9 @@ struct Voice {
     std::atomic<uint32_t> total{0};      // the song's length (samples, both channels): the voice would end there
     std::atomic<bool> filling{true};     // waiting for a cushion of music before it plays (start, skip, ran low)
     std::atomic<int> feed{0};            // the music buffer it plays (game_audio: its station's)
+    std::atomic<DWORD> born{0};          // when the game handed it to us (for the log when it ends)
+    std::atomic<DWORD> fill_since{0};    // when it last started waiting for music (0: playing)
+    std::atomic<bool> said_wait{false};
 };
 // The buffer each station plays (the second station plays Custom's until it has music).
 std::atomic<int> g_station_feed[kStations] = {};
@@ -696,7 +699,22 @@ Voice* voice_by_dec(uint64_t dec)
 
 uint64_t __fastcall my_dtor(void* dec, void* a2, void* a3, void* a4)
 {
-    if (Voice* v = voice_by_dec(u(dec))) { v->dec = 0; v->voice = nullptr; }
+    if (Voice* v = voice_by_dec(u(dec))) {
+        // Why music cuts out: whether the game ended the voice while it was playing or while it waited for music.
+        static int logs = 0;
+        if (logs++ < 40) {
+            const DWORD now = GetTickCount(), fs = v->fill_since.load();
+            uint32_t ac = 0;
+            if (uint8_t* vv = static_cast<uint8_t*>(v->voice.load())) rd(vv + 0xAC, &ac, 4);
+            const long long ready = v->cursor_set.load() ? game_feed_reader_ahead(v->cursor.load(), v->feed.load()) : -1;
+            g_log("native radio: a voice of station buffer %d ended after %.1f s (%s; position %u of %u; %.2f s of music ready)",
+                  v->feed.load(), (now - v->born.load()) / 1000.0, v->filling.load() ? "waiting for music" : "playing",
+                  ac, v->total.load(), ready / 48000.0);
+            if (fs && v->filling.load()) g_log("native radio: ... it had waited %.1f s for music", (now - fs) / 1000.0);
+        }
+        v->dec = 0;
+        v->voice = nullptr;
+    }
     return reinterpret_cast<Fn4>(g_orig_dtor)(dec, a2, a3, a4);
 }
 
@@ -737,10 +755,22 @@ uint64_t __fastcall my_pump(void* dec, void*, void*, void*)
     const bool low = fill < int32_t(cap / 3);
     const long long ready = game_feed_reader_ahead(c, feed);
     if (t->filling.load()) {
-        if (ready < kCushion) { g_fill_pumps.fetch_add(1); return 0; }   // building the cushion first
+        if (!t->fill_since.load()) t->fill_since = GetTickCount();
+        if (ready < kCushion) {
+            g_fill_pumps.fetch_add(1);
+            static int logs = 0;
+            if (!t->said_wait.load() && GetTickCount() - t->fill_since.load() > 2000 && logs++ < 30) {
+                t->said_wait = true;
+                g_log("native radio: a voice of station buffer %d has waited 2 s for music (%.2f s ready)", feed, ready / 48000.0);
+            }
+            return 0;   // building the cushion first
+        }
         t->filling = false;
+        t->fill_since = 0;
+        t->said_wait = false;
     } else if (low && ready <= kFloor) {
         t->filling = true;   // ran out: one short quiet moment to build the cushion again, instead of many tiny gaps
+        t->fill_since = GetTickCount();
         g_refills.fetch_add(1);
         return 0;
     }
@@ -779,6 +809,9 @@ void take_voice(uint8_t* v, uint64_t dec, uint32_t flags)
     t.total = 0;
     t.filling = true;
     t.feed = station >= 0 ? g_station_feed[station].load() : 0;
+    t.born = GetTickCount();
+    t.fill_since = 0;
+    t.said_wait = false;
     uint32_t hs[6] = {};   // the slot's song header: [blocks][block size][1][name][samples][rate]
     const uint64_t hdr = rq(slot + 0xD0);
     if (hdr && rd(reinterpret_cast<void*>(uintptr_t(hdr)), hs, sizeof hs) && hs[4] > 96000u * 120) t.total = hs[4];
