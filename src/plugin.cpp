@@ -2740,6 +2740,20 @@ void apply_world_own()
     }
     fm::world_mix_set_own(&logf, own);
 }
+// Stations that play an app are only given to cars and places while you listen to them yourself (AppStation).
+void update_world_apps()
+{
+    for (int i = 0; i <= int(g_extras.size()) && i <= int(fm::kMaxExtraStations); ++i) {
+        const fm::RadioEngine* const e = i ? g_xeng[i - 1].get() : &g_engine;
+        const bool yours = !g_user_paused && (i ? g_x_live && g_cur_x == i - 1 : g_custom_live);
+        const bool picks = fm::AppStation{e && e->media_source(e->station_index()), yours}.world_picks();
+        fm::world_mix_set_unheard(i, !picks);
+        static signed char s_said[fm::kMaxExtraStations + 1] = {};   // 0 = not said yet: only the first silence is news
+        if (picks == (s_said[i] != 1)) continue;
+        s_said[i] = picks ? 0 : 1;
+        logf("world mix: cars and places %s %s", picks ? "can pick" : "don't pick", i ? g_extras[i - 1].name.c_str() : "Custom");
+    }
+}
 void apply_game_sound()
 {
     fm::wheel_set_silence(!g_game_sound);   // own player: the copied station is silent, the plugin plays your music
@@ -3858,6 +3872,7 @@ void VISE_CALL on_tick(void*, double dt)
         }
     if (g_game_sound) fm::real_station_tick();
     if (g_world_dirty.exchange(false) && g_game_sound) apply_world_own();   // world settings from the Stations page
+    update_world_apps();
 
     const vise::game::NativeInvoker inv(g_host);
 
@@ -5134,7 +5149,13 @@ void VISE_CALL on_tick(void*, double dt)
             const bool tuned_here = our_live() && g_cur_x == int(i);
             const unsigned grace = tuned_here ? 12000u : e->media_source(e->station_index()) && !elsewhere ? 4000u : 1500u;
             const bool held = g_ad_hold && g_break_station == int(i) + 1;   // an ad break on it (#106)
-            const bool run = g_game_sound && fm::game_audio_custom_heard(grace, int(i) + 1) && clock_ok && !held;
+            // While you drive on another station or with the radio off, a car that passes doesn't start your app.
+            static uint64_t s_here_ms[fm::kMaxExtraStations] = {};
+            const uint64_t t = GetTickCount64();
+            if (tuned_here) s_here_ms[i] = t;
+            const bool heard_here = fm::AppStation{e->media_source(e->station_index()), tuned_here}.runs(
+                fm::game_audio_custom_heard(grace, int(i) + 1), in_vehicle, t - s_here_ms[i]);
+            const bool run = g_game_sound && heard_here && clock_ok && !held;
             fm::game_feed_set_held(!clock_ok, int(i) + 1);   // paused: its voices get nothing (no snippets in a call)
             e->set_clock_running(clock_ok);
             if (run != s_run[i]) {
