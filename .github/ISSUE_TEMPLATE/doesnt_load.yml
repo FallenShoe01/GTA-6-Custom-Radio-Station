@@ -27,12 +27,12 @@ body:
     id: vise
     attributes:
       label: VISE version (if you know it)
-      placeholder: "0.9.5"
+      placeholder: "0.9.8"
   - type: input
     id: version
     attributes:
       label: Mod version
-      placeholder: "2.0.1"
+      placeholder: "2.0.2"
     validations:
       required: true
   - type: dropdown
