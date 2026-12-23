@@ -67,8 +67,9 @@ int main() {
     constexpr auto spotifast = L"com.squirrel.spotifast.spotifast";
     assert(check.resume(spotify, true, 1, deadline) == SpotifyMixerCheck::ready); // No app stream yet.
     assert(check.resume(spotify, false, 10, deadline) == SpotifyMixerCheck::wait);
-    assert(check.resume(spotify, false, 2009, deadline) == SpotifyMixerCheck::wait);
-    assert(check.resume(spotify, false, 2010, deadline) == SpotifyMixerCheck::stop);
+    assert(check.resume(spotify, false, 509, deadline) == SpotifyMixerCheck::wait);
+    // Its stream closed during a long pause and only comes back by playing.
+    assert(check.resume(spotify, false, 510, deadline) == SpotifyMixerCheck::ready && !deadline);
     // Soloist can own the only sound stream. Never wait for a missing parent
     // session on resume. A failed enumeration or loud parent still blocks.
     assert(check.resume(spotifast, false, 2011, deadline) == SpotifyMixerCheck::ready && !deadline);
@@ -80,5 +81,7 @@ int main() {
     check.observe(false); // A second session was still loud.
     assert(check.resume(spotify, true, 2014, deadline) == SpotifyMixerCheck::wait);
     assert(check.resume(spotifast, false, 2015, deadline) == SpotifyMixerCheck::wait);
+    assert(check.resume(spotify, false, 4013, deadline) == SpotifyMixerCheck::wait);
+    assert(check.resume(spotify, false, 4014, deadline) == SpotifyMixerCheck::stop); // Still loud: never played.
     std::puts("PASS paired playback, quiet menu hold, direct handoff, unchanged restore and bounded resume");
 }
