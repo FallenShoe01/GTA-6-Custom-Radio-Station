@@ -2,7 +2,7 @@
 
 Called by .github/workflows/needs-log.yml:
   needs_log.py check <issue number>   a bug report was opened or edited, or got a comment
-  needs_log.py sweep                  daily: close reports still without a log after DAYS days
+  needs_log.py sweep                  every 3 hours: close reports still without a log after DAYS days
 
 A bug report has a log when the issue or any comment has an attached .log / .txt / .zip file, or pasted log
 text (lines like "[12:34:56] custom-radio: ..."). Without one it gets the "needs log" label and one comment;
@@ -23,7 +23,7 @@ API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 TOKEN = os.environ["GH_TOKEN"]
 
 LABEL = "needs log"
-DAYS = 3
+DAYS = 1
 MARK = "<!-- needs-log -->"
 MARK_CLOSED = "<!-- needs-log closed -->"
 STAFF = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -41,8 +41,8 @@ Thanks for the report! There's no **radio.log** here yet, and without it most pr
 2. Open your runner's VISE `plugins` folder, then the **gta6-custom-radio** folder (next to `gta6-custom-radio.asi`).
 3. Drag **radio.log** into a comment here and wait for the upload to finish.
 
-If no log is added within {days} days, this issue is closed automatically. You can always reopen it with the log.
-""".format(days=DAYS)
+If no log is added within {days} day{s}, this issue is closed automatically. You can always reopen it with the log.
+""".format(days=DAYS, s="" if DAYS == 1 else "s")
 
 CLOSE = MARK + MARK_CLOSED + """
 Closing because no radio.log was added. If the problem is still there, reopen this issue (or open a new one) with your radio.log attached.
@@ -145,8 +145,11 @@ def sweep():
         if asked is None:
             continue   # labelled by hand: never closed by this workflow
         days = (now - stamp(asked["created_at"])) / 86400
-        if days < DAYS:
-            print(f"#{number}: waiting for a log ({days:.1f} of {DAYS} days)")
+        # The time the ask itself gave (asks from before a change of DAYS keep their own).
+        said = re.search(r"within (\d+) day", asked["body"])
+        wait = int(said.group(1)) if said else DAYS
+        if days < wait:
+            print(f"#{number}: waiting for a log ({days:.1f} of {wait} days)")
             continue
         call("POST", f"/repos/{REPO}/issues/{number}/comments", {"body": CLOSE})
         call("PATCH", f"/repos/{REPO}/issues/{number}", {"state": "closed", "state_reason": "not_planned"})

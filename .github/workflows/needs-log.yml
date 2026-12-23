@@ -11,7 +11,7 @@ on:
   issue_comment:
     types: [created, edited]
   schedule:
-    - cron: "17 14 * * *"
+    - cron: "17 */3 * * *"   # every 3 hours, so a report closes soon after its day is up
   workflow_dispatch:
 
 permissions:
