@@ -6,6 +6,8 @@
 // station; the radio engine keeps it filled about 0.7 s ahead of the slowest of them.
 #pragma once
 
+#include "beat_track.hpp"
+#include "song_part.hpp"
 #include "radio_engine.hpp"
 
 #include <cstddef>
@@ -42,6 +44,12 @@ long long game_feed_reader_ahead(uint64_t cursor, int feed = 0);
 void game_feed_set_held(bool held, int feed = 0);
 // Frames written into the buffer so far (for the log: how fast music comes in).
 uint64_t game_feed_written(int feed = 0);
+
+// The beat of a station's music at a position of its buffer (what a voice plays now), for the game's lights and dancers.
+Beat game_feed_beat(double frame, int feed = 0);
+int game_feed_part(int feed = 0);   // calm, normal or wild (song_part.hpp)
+// Another song began without a skip (an app's own playlist): look for its beat afresh.
+void game_feed_new_song(int feed = 0);
 
 // ---- Spotify in cars (PR #124 by jon2281): the buffer the app's recording goes into (Custom's by default) ----
 // That buffer is a live source (Spotify recorded as it plays).

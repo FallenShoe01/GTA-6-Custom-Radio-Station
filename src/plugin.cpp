@@ -265,6 +265,10 @@ struct Config {
     std::string world_genre = "any";                  // cars / world radios pick Custom: any, a genre, or none
     int world_share = 10;                             // world_genre=any: percent of picks that become Custom
     int car_share = -1, place_share = -1;             // world_genre=any: cars / places apart (-1 = world_share)
+    bool place_music = true;                          // clubs, bars and shops with fixed music can play your stations
+    std::string place_keep;                           // stations (hashes) that stay in places all the same
+    bool club_lights = true;                          // the game's lights and dancers follow the beat of your music
+    int speech_hold_ms = 3000;                        // Spotify stays low at least this long after your character spoke
 };
 
 const char kDefaultIni[] =
@@ -346,6 +350,13 @@ const char kDefaultIni[] =
     "; world_share for each. Remove the ; to use one.\n"
     ";car_share=10\n"
     ";place_share=10\n"
+    "; 1 = clubs, bars and shops whose music the game fixes can play your stations too (never during a mission).\n"
+    ";     Only with world_genre=any; how often: place_share, or world_share. 0 = they keep the game's music.\n"
+    "place_music=1\n"
+    "; stations that stay in places all the same: their codes from the \"places:\" lines in radio.log, with commas\n"
+    "place_keep=\n"
+    "; 1 = club lights and dancers react to your music (its calm and wild parts; dancers also get the beat)\n"
+    "club_lights=1\n"
     "; 1 = give Custom its own name via a text hook (0 = safe mode: the game's text is never hooked, so\n"
     "; translation mods keep working, and Custom borrows a hidden station's name)\n"
     "custom_text=1\n"
@@ -509,6 +520,8 @@ const char kDefaultIni[] =
     "spotify_cutscene_volume=20\n"
     "spotify_fade_ms=120\n"
     "spotify_hold_ms=600\n"
+    "; after your character spoke, Spotify comes back up after this long without another word (ms, 0-10000)\n"
+    "speech_hold_ms=3000\n"
     "spotify_recovery_ms=900\n"
     "spotify_car_memory=1\n"
     "spotify_double_tap=1\n"
@@ -801,6 +814,11 @@ Config parse_config(const std::string& text)
         const std::string k = upper(trim(line.substr(0, eq)));
         const std::string v = trim(line.substr(eq + 1));
         if (parse_binding(c, k, v)) return;
+        // (A chain of its own: the one below is as long as the compiler allows.)
+        if (k == "PLACE_MUSIC") c.place_music = atoi(v.c_str()) != 0;
+        else if (k == "PLACE_KEEP") c.place_keep = v;
+        else if (k == "CLUB_LIGHTS") c.club_lights = atoi(v.c_str()) != 0;
+        else if (k == "SPEECH_HOLD_MS") c.speech_hold_ms = std::clamp(atoi(v.c_str()), 0, 10000);
         if (k == "CONTROLS_PRESET") preset = fm::menu::controls_preset(v);
         else if (k == "MODE") {
             c.radio_off_mode = upper(v) == "RADIO_OFF";
@@ -2834,6 +2852,8 @@ void apply_game_sound()
     fm::wheel_set_carrier(g_game_sound ? kVaultStation : 0);
     fm::wheel_set_world_genre(g_game_sound ? g_cfg.world_genre.c_str() : "none");
     fm::world_mix_set_shares(g_cfg.car_share, g_cfg.place_share);
+    fm::world_mix_set_place_music(&logf, g_game_sound && g_cfg.wheel_mode && g_cfg.place_music, g_cfg.place_keep);
+    fm::real_station_set_beat(g_cfg.club_lights);
     fm::world_mix_set_policy(&logf, g_game_sound ? g_cfg.world_genre.c_str() : "none", g_cfg.world_share,
                              g_cfg.wheel_mode);
     if (g_game_sound) apply_world_own();
@@ -4155,6 +4175,23 @@ void VISE_CALL on_tick(void*, double dt)
         }
     }
 
+    // Club lights: another title is another beat.
+    if (g_game_sound && g_cfg.club_lights) {
+        static unsigned s_seq[fm::kMaxExtraStations + 1] = {};
+        static std::string s_title[fm::kMaxExtraStations + 1];
+        for (size_t i = 0; i <= g_extras.size() && i <= (size_t)fm::kMaxExtraStations; ++i) {
+            if (i && !g_xeng[i - 1]) continue;
+            auto& e = i ? *g_xeng[i - 1] : g_engine;
+            const unsigned seq = e.now_playing_seq();
+            if (seq == s_seq[i]) continue;
+            s_seq[i] = seq;
+            const std::string title = e.now_playing().title;
+            if (title.empty() || title == s_title[i]) continue;
+            if (!s_title[i].empty()) fm::game_feed_new_song(int(i));
+            s_title[i] = title;
+        }
+    }
+
     // Now playing: put the current song in Custom's wheel label when it changes.
     if (g_cfg.wheel_mode && (g_cfg.show_song || g_cfg.song_lines) && g_text_state == 2 && fm::text_hook_ready()) {
         const unsigned seq = g_engine.now_playing_seq();
@@ -4738,6 +4775,42 @@ void VISE_CALL on_tick(void*, double dt)
         g_radio_found = false;
     }
 
+    // In a club, bar or shop that plays Custom (place_music): the game does the distance, so your music runs at its full
+    // level, with every source. (With Spotify nothing ran there: the game waited 10 s for music, gave up and started over.)
+    static fm::PlaceMusic place;
+    {
+        const bool places = g_game_sound && g_cfg.wheel_mode && g_cfg.world_genre != "none" &&
+                            (g_cfg.place_music || fm::world_mix_places_changed());   // (off: until the place is set up again)
+        static int s_interior = 0;
+        static double s_look = 0.0;
+        if (!places || in_vehicle || !ped.valid()) { s_interior = 0; s_look = 0.0; }
+        else if ((s_look -= dt) <= 0.0) {
+            s_look = 0.5;
+            s_interior = inv.try_call<int32_t>(N::INTERIOR::GET_INTERIOR_FROM_ENTITY, ped).value_or(0);
+        }
+        // Your own car, left with Custom on, has its own rules (range, volume by distance): not taken for a place.
+        static vise::NativeHandle s_car{};
+        static bool s_car_near = false;
+        static double s_car_look = 0.0;
+        if (in_vehicle) { s_car = g_custom_live ? veh : same(s_car, veh) ? s_car : vise::NativeHandle{}; s_car_near = s_car.valid(); s_car_look = 0.0; }
+        else if (places && s_car.valid() && ped.valid() && (s_car_look -= dt) <= 0.0) {
+            s_car_look = 0.25;
+            s_car_near = false;
+            if (!inv.call<bool>(N::ENTITY::DOES_ENTITY_EXIST, s_car)) s_car = {};
+            else if (inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, s_car))
+                s_car_near = dist(me, inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, s_car, true)) <= kSpeakerHearing;
+        }
+        const bool car_near = src_kind == 1 || (s_car.valid() && s_car_near);
+        const bool was = place.here;
+        place.update({places, !in_vehicle && ped.valid(), s_interior != 0, car_near, fm::game_audio_custom_heard(1500)}, dt);
+        if (place.here) { src_kind = 0; outside = false; gain = 1.0f; }
+        static int s_logs = 0;
+        if (was != place.here && s_logs++ < 200)
+            logf("places: you %s Custom's music on foot (interior %d, room %08X, at %.0f %.0f %.0f)",
+                 place.here ? "hear" : "no longer hear", s_interior,
+                 s_interior ? inv.try_call<uint32_t>(N::INTERIOR::GET_ROOM_KEY_FROM_ENTITY, ped).value_or(0u) : 0u, me.x, me.y, me.z);
+    }
+
     // Heard from a source in the world: volume by distance, and where it comes from.
     fm::SpatialParams sp{};
     if (src_kind != 0 && ped.valid()) {
@@ -5064,7 +5137,7 @@ void VISE_CALL on_tick(void*, double dt)
     const bool world_mix_on = g_cfg.world_genre != "none" && (g_cfg.world_genre != "any" ||
         g_cfg.world_share > 0 || g_cfg.car_share > 0 || g_cfg.place_share > 0);
     const bool heard = g_game_sound && !in_vehicle &&
-        (g_custom_speaker_near || (!spotify_car && (left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
+        (g_custom_speaker_near || place.here || (!spotify_car && (left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
     // The same while you drive: without this, the cars and places on Custom that you pass were silent. It only runs the
     // music. What is yours (the buttons, the card, the song bar, g_custom_here) stays with your own radio.
     const bool passing = fm::PassingCustom{g_game_sound && g_cfg.wheel_mode, in_vehicle, selected, world_mix_on,
@@ -5141,15 +5214,19 @@ void VISE_CALL on_tick(void*, double dt)
     if (!follow_dialogue) filter = {};
     const bool previously_low = dialogue.low();
     const auto old_request = dialogue.requested;
+    static bool speech = false;
     const float speech_gain = dialogue.mix(follow_dialogue, dt, [&] {
-        const auto voice = filter.update(now, fm::read_story_voice(inv, ped, calls.connected));
+        auto voice = filter.update(now, fm::read_story_voice(inv, ped, calls.connected));
+        if (place.here && voice != fm::Voice::call) voice = fm::Voice::none;   // a club's music doesn't duck when you talk
         const bool call = voice == fm::Voice::call;
         const bool scene = !call && vise::game::AnimScene(inv).is_cutscene_playing();
         reason = scene ? "cutscene" : fm::DialogueFilter::label(voice);
+        if (call || scene || voice != fm::Voice::none) speech = !call && !scene;
         return fm::SpotifyDialogue::choose(call, scene, voice != fm::Voice::none,
                                            g_cfg.spotify_call_volume, g_cfg.spotify_cutscene_volume,
                                            g_cfg.spotify_dialogue_volume);
-    }, {g_cfg.spotify_fade_ms, g_cfg.spotify_hold_ms, g_cfg.spotify_recovery_ms});
+    }, {g_cfg.spotify_fade_ms, fm::hold_after(speech && !place.here, g_cfg.spotify_hold_ms, g_cfg.speech_hold_ms),
+        g_cfg.spotify_recovery_ms, 10000});
     if (dialogue.requested >= 0 && dialogue.requested < 100 &&
         (!previously_low || (old_request >= 0 && old_request != dialogue.requested))) {
         logf("custom-radio: Spotify dialogue lowering volume (%s, %d%%)", reason, dialogue.requested);
@@ -5208,8 +5285,9 @@ void VISE_CALL on_tick(void*, double dt)
         !g_user_paused && (focused || !g_cfg.pause_unfocused));
     if (active != g_active) {
         g_active = active;
-        logf("custom-radio: music %s (car %d, left car %d, speaker %d, passing %d, paused %d)", active ? "runs" : "stops",
-             selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, passing ? 1 : 0, g_game_paused ? 1 : 0);
+        logf("custom-radio: music %s (car %d, left car %d, speaker %d, place %d, passing %d, paused %d)", active ? "runs" : "stops",
+             selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, place.here ? 1 : 0, passing ? 1 : 0,
+             g_game_paused ? 1 : 0);
         if (!active && selected && in_vehicle)
             logf("custom-radio: playback held by %s", g_user_paused ? "manual pause" :
                  g_game_paused ? "game menu" : !focused && g_cfg.pause_unfocused ? "window focus" : "call");

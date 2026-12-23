@@ -61,6 +61,9 @@ static void apply_live_option(const fm::menu::Field& f) {
         }
         fm::world_mix_set_policy(&logf,genre,g_cfg.world_share,g_cfg.wheel_mode);
     }
+    if (f.key=="place_music" || f.key=="place_keep")
+        fm::world_mix_set_place_music(&logf,g_game_sound && g_cfg.wheel_mode && g_cfg.place_music,g_cfg.place_keep);
+    if (f.key=="club_lights") fm::real_station_set_beat(g_cfg.club_lights);
     if ((f.key=="station_name" || f.key=="song_lines") && g_cfg.wheel_mode && g_cfg.custom_text && fm::text_hook_ready()) {
         const auto np=g_engine.now_playing();
         if (f.key=="station_name") fm::text_hook_set(g_cfg.show_song ? wheel_label(np) : g_cfg.station_name);

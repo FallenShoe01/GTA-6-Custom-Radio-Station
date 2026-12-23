@@ -208,11 +208,11 @@ bool passing_ok() {
 
 // Which of the game's picks world mix may replace: every combination, against the rule in words.
 bool world_pick_ok() {
-    for (int m = 0; m < 16; ++m) {
+    for (int m = 0; m < 32; ++m) {
         const auto on = [m](int bit) { return (m >> bit & 1) != 0; };
-        const fm::WorldPick p{on(0), on(1), on(2), on(3)};
+        const fm::WorldPick p{on(0), on(1), on(2), on(3), on(4)};
         bool want = false;
-        if (p.script) want = true;                // what a mission asks for is what plays
+        if (p.script && !p.open_place) want = true;   // what a mission asks for is what plays (a club outside one: yours)
         if (p.car && p.yours) want = true;        // your car's radio is yours
         if (p.car && p.mission) want = true;      // a mission's car keeps its station
         if (p.stays() != want) { std::printf("FAIL: world picks, case %d\n", m); return false; }
@@ -220,8 +220,33 @@ bool world_pick_ok() {
     return !fm::WorldPick{false, true, false, false}.stays() && !fm::WorldPick{}.stays();   // traffic, places
 }
 
+// Music for a club or shop you stand in: it must run without a break, and never for your own parked car alone.
+bool place_ok() {
+    using In = fm::PlaceMusic::In;
+    for (int m = 0; m < 32; ++m) {
+        const auto on = [m](int bit) { return (m >> bit & 1) != 0; };
+        const In in{on(0), on(1), on(2), on(3), on(4)};
+        const bool want = in.allowed && in.on_foot && in.heard && (in.indoors || !in.own_car_near);
+        fm::PlaceMusic p;
+        if (p.update(in, 0.016) != want) { std::printf("FAIL: place music, case %d\n", m); return false; }
+    }
+    fm::PlaceMusic p;
+    const In club{true, true, true, false, true}, gap{true, true, true, false, false};
+    // The game ends a voice and starts the next: a gap of 2 s must not stop the music.
+    p.update(club, 0.016);
+    for (int i = 0; i < 120; ++i) if (!p.update(gap, 1.0 / 60)) { std::puts("FAIL: place music stops in a short gap"); return false; }
+    for (int i = 0; i < 120; ++i) p.update(gap, 1.0 / 60);
+    if (p.here) { std::puts("FAIL: place music goes on after the place went quiet"); return false; }
+    // Into your car, or out to your parked car: the place's rule ends at once.
+    p.update(club, 0.016);
+    if (p.update({true, false, false, false, true}, 0.016)) { std::puts("FAIL: place music in your car"); return false; }
+    p.update(club, 0.016);
+    if (p.update({true, true, false, true, true}, 0.016)) { std::puts("FAIL: your parked car taken for a place"); return false; }
+    return true;
+}
+
 int main(int argc, char** argv) {
-    if (!passing_ok() || !world_pick_ok()) return 1;
+    if (!passing_ok() || !world_pick_ok() || !place_ok()) return 1;
     if (argc > 2) return run(1, unsigned(std::atoi(argv[2])), Bug::none, true) != 0;
     const unsigned n = argc > 1 ? unsigned(std::atoi(argv[1])) : 3000;
     if (const int bad = run(n, 1, Bug::none, true)) {

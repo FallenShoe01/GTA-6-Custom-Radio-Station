@@ -28,7 +28,13 @@ struct CallPlayback {
 // Sample on the game thread, interpolate in seconds and avoid stacking fades.
 struct FadeTimes {
     int attack_ms = 120, hold_ms = 600, recovery_ms = 900;
+    int longest_hold_ms = 2000;
 };
+// Your character talks in short lines with gaps of a second or two: with the short wait the volume went up and down
+// with every line. After speech it waits at least this long (speech_hold_ms); calls and cutscenes keep their own time.
+inline int hold_after(bool speech, int hold_ms, int speech_hold_ms) {
+    return speech ? (std::max)(hold_ms, speech_hold_ms) : hold_ms;
+}
 struct SpotifyDialogue {
     static constexpr int default_level = 25;
     double remaining = 0.0, poll_in = 0.0;
@@ -65,7 +71,7 @@ struct SpotifyDialogue {
             poll_in = 0.03;
         }
         if (requested >= 0) {
-            remaining = requested == 100 ? 0.0 : std::clamp(times.hold_ms, 0, 2000) / 1000.0;
+            remaining = requested == 100 ? 0.0 : std::clamp(times.hold_ms, 0, (std::max)(2000, times.longest_hold_ms)) / 1000.0;
             ramp(requested / 100.0, dt, times);
         } else {
             const double held = (std::min)(remaining, dt);

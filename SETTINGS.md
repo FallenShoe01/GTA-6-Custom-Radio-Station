@@ -41,7 +41,7 @@ With Spotify desktop in wheel mode, open **Playback & volume**. For a powered ra
 * **Keep Spotify near parked car** lets you leave music playing outside. Double-tap Y or Triangle as you get out. Disable **Require two taps to keep music** for a single tap. Turn off **Keep Spotify near parked car** to stop on exit.
 * Adjust **Parked car range** (35 m by default), **Parked car volume** and **Closed-door volume cut**. **Parked radio timer** counts up to 3600 seconds after exit. Zero disables the timer. Walking out of range stops playback earlier, pausing freezes the countdown and re-entering cancels it.
 * **Spotify on vehicle entry** is off by default. **Remember pause between cars** keeps a manual pause. **Volume by car** remembers the level for a vehicle during the session.
-* Set the volume retained during dialogue, calls and cutscenes, then adjust the fade, hold and recovery times. Conversation signals can include nearby voices. These settings cannot identify the intended listener with certainty.
+* Set the volume retained during dialogue, calls and cutscenes, then adjust the fade, hold and recovery times. After your character speaks, Spotify stays quiet for at least `speech_hold_ms` (radio.ini only, `3000` ms). Conversation signals can include nearby voices. These settings cannot identify the intended listener with certainty.
 
 An optional **Exit Game** pause entry requires `exit_game_menu=1` in radio.ini and a restart. It asks for confirmation. Leave the key unset to keep the standard pause menu.
 
@@ -59,9 +59,12 @@ Each station's own settings (name, volume, shuffle, position, group, world radio
 
 | Key | Where | Default | What it does |
 | --- | --- | --- | --- |
-| `world_genre` | Settings | `any` | Choose which world radios are allowed to pick Custom. **Any taste** uses the chance slider; **Off** prevents world radios from choosing Custom; **Specific genre** uses the game's taste matching. Fixed stations are not replaced by the chance slider. Requires game audio. Affects the next time a car or location chooses a station, not radios already playing. |
+| `world_genre` | Settings | `any` | Choose which world radios are allowed to pick Custom. **Any taste** uses the chance slider; **Off** prevents world radios from choosing Custom; **Specific genre** uses the game's taste matching. Clubs and shops with one fixed station follow `place_music`. Requires game audio. Affects the next time a car or location chooses a station, not radios already playing. |
 | `world_share` | Settings | `10` | Chance an eligible world radio picks Custom in Any taste mode. This is a percentage of eligible picks, not a percentage of all nearby vehicles. Affects the next time a car or location chooses a station, not radios already playing. |
 | `car_share` / `place_share` | radio.ini only | Unset | With Any taste: separate chances (0-100) for cars and for places (shops, bars, clubs). Unset = `world_share`. |
+| `place_music` | Settings | `1` | With Any taste: clubs, bars and shops that have one fixed station can play Custom too, by the same chance. Never during a mission. A place changes when you come back to it. |
+| `place_keep` | radio.ini only | Empty | Stations that stay in places all the same: their codes from the `places:` lines in `radio.log`, separated by commas. |
+| `club_lights` | Settings | `1` | Club lights and dancers react to your songs: the light show follows calm and wild parts, dancers also get the beat. Needs game audio. |
 | `play_outside_car` | INI only | `1` | Keeps Custom audible after you exit the car in own-player mode. The car radio must stay on and tuned to Custom. |
 | `outside_range` | Settings | `35` | Controls how far music carries from your parked car. Range: 5-100 m. |
 | `outside_volume` | Settings | `0.7` | Sets the level just outside your car before distance and door adjustments. |

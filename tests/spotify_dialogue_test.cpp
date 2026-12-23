@@ -75,6 +75,24 @@ int main() {
         assert(near(step(),1));
         std::printf("%d FPS: attack, hold, second line, release, reset, polling OK\n",fps);
     }
+    // Short lines with gaps, as your character talks: one dip, not one for every line. (With 0.6 s: up and down.)
+    for (int speech_hold : {0, 3000}) {
+        Duck d;
+        int dips = 0;
+        bool low = false;
+        for (int i = 0; i < 60 * 20; ++i) {
+            const double t = i / 60.0;
+            const bool talks = t < 12.0 && std::fmod(t, 2.5) < 1.0;
+            const float v = d.mix(true, 1.0 / 60, [&] { return talks ? 25 : -1; },
+                                  {120, fm::hold_after(true, 600, speech_hold), 900, 10000});
+            if (v < 0.5f && !low) { low = true; ++dips; }
+            if (v > 0.6f) low = false;
+        }
+        assert(speech_hold ? dips == 1 : dips == 5);
+        assert(near(d.mix(true, 0.016, [] { return -1; }, {}), 1));   // and it does come back up
+    }
+    assert(fm::hold_after(false, 600, 3000) == 600 && fm::hold_after(true, 4000, 3000) == 4000);
+    std::puts("one dip for a whole conversation OK");
     assert(near(Duck::direct(1,0.9f,0.25f),0.225f));
     assert(near(Duck::direct(1,0.9f*0.3f,0.25f),0.0675f));
     assert(near(Duck::direct(1,0,0.25f),0));
