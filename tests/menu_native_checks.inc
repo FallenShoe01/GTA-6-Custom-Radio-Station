@@ -298,7 +298,7 @@ static int check_native_radio(bool stations_only=false){
         REQUIRE(help.find("Saves automatically.")==std::string::npos);
     }
     REQUIRE(!field("pad_scrub_hold") && ix("pad_scrub_hold")==n.items().size());
-    REQUIRE(expected==102 && hidden==30);
+    REQUIRE(expected==103 && hidden==30);
     REQUIRE(row("game_sound").tab=="PLAYBACK" && row("game_sound").kind==NativeRow::toggle);
     REQUIRE(row("game_sound").enabled && row("game_sound").current==1);
     REQUIRE(row("game_sound").help.find("Restart the game")!=std::string::npos);

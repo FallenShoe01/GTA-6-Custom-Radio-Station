@@ -223,19 +223,66 @@ bool run(const std::wstring& cmd, std::string& out, DWORD timeout_ms, DWORD* cod
 
 // YouTube's titles in the language of Windows: without it YouTube answers in English and shows a translated
 // title where the uploader gave one, so German videos came with English titles (issue #81).
+// yt-dlp takes only YouTube's own language codes (case-sensitive) and stops with an error on any other, which left
+// every playlist empty on Traditional Chinese Windows ("zh-Hant", issue #138). So Windows' language is matched to
+// that list, and nothing is passed when it isn't in it.
+static const wchar_t* const kYoutubeLangs[] = {
+    L"af", L"az", L"id", L"ms", L"bs", L"ca", L"cs", L"da", L"de", L"et", L"en-IN", L"en-GB", L"en", L"es",
+    L"es-419", L"es-US", L"eu", L"fil", L"fr", L"fr-CA", L"gl", L"hr", L"zu", L"is", L"it", L"sw", L"lv", L"lt",
+    L"hu", L"nl", L"no", L"uz", L"pl", L"pt-PT", L"pt", L"ro", L"sq", L"sk", L"sl", L"sr-Latn", L"fi", L"sv", L"vi",
+    L"tr", L"be", L"bg", L"ky", L"kk", L"mk", L"mn", L"ru", L"sr", L"uk", L"el", L"hy", L"iw", L"ur", L"ar", L"fa",
+    L"ne", L"mr", L"hi", L"as", L"bn", L"pa", L"gu", L"or", L"ta", L"te", L"kn", L"ml", L"si", L"th", L"lo", L"my",
+    L"ka", L"am", L"km", L"zh-CN", L"zh-TW", L"zh-HK", L"ja", L"ko"
+};
+
+static bool youtube_lang_known(const std::wstring& code)
+{
+    for (const wchar_t* c : kYoutubeLangs)
+        if (code == c) return true;
+    return false;
+}
+
+// Windows' language tag ("de-DE", "zh-Hant-TW", "sr-Latn-RS"...) as one of YouTube's codes, or "" for none.
+static std::wstring youtube_lang_code(const std::wstring& tag)
+{
+    std::vector<std::wstring> part;
+    for (size_t at = 0; at <= tag.size();) {
+        const size_t dash = std::min(tag.find(L'-', at), tag.size());
+        part.push_back(tag.substr(at, dash - at));
+        at = dash + 1;
+    }
+    const std::wstring lang = part.empty() ? L"" : part[0];
+    std::wstring script, region;
+    for (size_t i = 1; i < part.size(); ++i) {
+        if (part[i].size() == 4) script = part[i];
+        else if (part[i].size() == 2 || part[i].size() == 3) region = part[i];
+    }
+    std::wstring code;
+    if (lang == L"zh") {
+        if (region == L"HK") code = L"zh-HK";
+        else if (region == L"TW" || region == L"MO" || script == L"Hant") code = L"zh-TW";
+        else code = L"zh-CN";
+    } else if (lang == L"he") code = L"iw";
+    else if (lang == L"nb" || lang == L"nn") code = L"no";
+    else if (lang == L"sr" && script == L"Latn") code = L"sr-Latn";
+    else if (lang == L"pt" && region == L"PT") code = L"pt-PT";
+    else if (lang == L"fr" && region == L"CA") code = L"fr-CA";
+    else if (lang == L"es" && region == L"US") code = L"es-US";
+    else if (lang == L"es" && !region.empty() && region != L"ES") code = L"es-419";   // Latin America
+    else if (lang == L"tl") code = L"fil";
+    else code = lang;
+    if (code.empty() || code == L"en" || !youtube_lang_known(code)) return std::wstring();   // English: YouTube's default
+    return code;
+}
+
 std::wstring youtube_lang_arg()
 {
     static const std::wstring arg = [] {
         wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
         if (!LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), name, LOCALE_NAME_MAX_LENGTH, 0))
             return std::wstring();
-        std::wstring tag = name;   // "de-DE", "zh-TW", ...
-        std::wstring lang = tag.substr(0, tag.find(L'-'));
-        if (lang == L"zh") lang = (tag == L"zh-TW" || tag == L"zh-HK" || tag == L"zh-MO") ? L"zh-Hant" : L"zh-Hans";
-        if (lang.empty() || lang == L"en" || lang.size() > 8 ||
-            lang.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzHantHans-") != std::wstring::npos)
-            return std::wstring();   // English is YouTube's default anyway
-        return L" --extractor-args " + q(L"youtube:lang=" + lang);
+        const std::wstring code = youtube_lang_code(name);
+        return code.empty() ? std::wstring() : L" --extractor-args " + q(L"youtube:lang=" + code);
     }();
     return arg;
 }

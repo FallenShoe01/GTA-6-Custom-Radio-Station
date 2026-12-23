@@ -5,9 +5,10 @@
 namespace fm {
 // Custom Radio 1.9.2 pauses other sources during a connected call.
 // Direct Spotify uses its call slider instead. Never force a manual pause off.
+// keep (pause_on_calls=0): nothing pauses for a call (#139).
 struct CallPlayback {
     double next = 0.0;
-    bool direct = false, connected = false;
+    bool direct = false, connected = false, keep = false;
     template<class Query>
     void update(double dt, bool spotify_direct, Query query) {
         next -= std::isfinite(dt) ? (std::max)(0.0, dt) : 0.0;
@@ -19,7 +20,7 @@ struct CallPlayback {
     }
     bool running(bool user_paused, bool game_paused, bool focused, bool pause_unfocused) const {
         return !user_paused && !game_paused && (focused || !pause_unfocused) &&
-               (!connected || direct);
+               (!connected || direct || keep);
     }
 };
 

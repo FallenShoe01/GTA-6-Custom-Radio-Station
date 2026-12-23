@@ -150,6 +150,7 @@ struct Config {
     int  volume = 90;
     int  start_station = 0;
     bool pause_unfocused = false;
+    bool pause_on_calls = true;    // 0: Custom and your stations keep playing through a phone call (#139)
     bool exit_game_menu = false;   // optional pause action, read once on startup
     bool show_song = true;               // put the song playing on Custom in its wheel label
     bool song_lines = true;              // the wheel's own song title / artist lines for Custom
@@ -377,6 +378,9 @@ const char kDefaultIni[] =
     "radio_clock=1\n"
     "volume=90\n"
     "pause_when_unfocused=0\n"
+    "; 1 = phone calls pause Custom and your stations (Spotify through the game lowers to spotify_call_volume);\n"
+    "; 0 = they keep playing through the call\n"
+    "pause_on_calls=1\n"
     "; wheel mode: 1 = show the song title and artist on the radio wheel's own song lines\n"
     "; (the smaller text under the station name), like the game's stations. Needs custom_text=1.\n"
     "song_lines=1\n"
@@ -808,6 +812,7 @@ Config parse_config(const std::string& text)
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
         else if (k == "START_STATION") c.start_station = atoi(v.c_str());
         else if (k == "PAUSE_WHEN_UNFOCUSED") c.pause_unfocused = atoi(v.c_str()) != 0;
+        else if (k == "PAUSE_ON_CALLS") c.pause_on_calls = atoi(v.c_str()) != 0;
         else if (k == "EXIT_GAME_MENU") c.exit_game_menu = trim(v) == "1";
         else if (k == "SHOW_SONG") c.show_song = atoi(v.c_str()) != 0;
         else if (k == "SONG_LINES") c.song_lines = atoi(v.c_str()) != 0;
@@ -4863,7 +4868,8 @@ void VISE_CALL on_tick(void*, double dt)
         o.np_y = g_cfg.now_playing_y;
         // Cover art: the song's picture for the "Now playing" card (a cover picture next to the file, the
         // file's own cover art, or the streaming app's picture). Loaded once per song by the worker.
-        if (g_cfg.cover_art && (g_custom_live || x_here()) && !np.title.empty()) {
+        // Custom on foot too (headphones, a speaker, the car you left): the card showed only text there (#142).
+        if (g_cfg.cover_art && (g_custom_live || g_custom_here || x_here()) && !np.title.empty()) {
             std::wstring file = np.file;
             std::string key;
             // One of your stations: its logo for a song without a picture (in a group, the logo of the station playing).
@@ -4999,6 +5005,7 @@ void VISE_CALL on_tick(void*, double dt)
     // first 20 s (a call with no phone in hand).
     static uint64_t s_call_since = 0;
     static bool s_said_stale = false;
+    calls.keep = !g_cfg.pause_on_calls;
     calls.update(dt, enhanced, [&] {
         const bool flag = phone.connected(now);
         if (!flag) { s_call_since = 0; s_said_stale = false; return false; }
@@ -5014,7 +5021,8 @@ void VISE_CALL on_tick(void*, double dt)
     });
     if (previous_call != calls.connected)
         logf("custom-radio: phone call %s", calls.connected ?
-            (enhanced ? "connected (Spotify level)" : "connected (Custom pause)") : "ended");
+            (enhanced ? "connected (Spotify level)" : calls.keep ? "connected (keeps playing: pause_on_calls=0)" :
+                        "connected (Custom pause)") : "ended");
     const bool running = calls.running(g_user_paused || (g_ad_hold && g_break_station == 0), g_game_paused, focused,
                                        g_cfg.pause_unfocused);
     fm::game_feed_set_held(!calls.running(g_user_paused, false, focused, g_cfg.pause_unfocused), 0);
@@ -5120,7 +5128,8 @@ void VISE_CALL on_tick(void*, double dt)
     }
     // A station of your own's music runs while the game plays it near you.
     {
-        const bool clock_ok = !g_user_paused && !g_game_paused && !calls.connected && (focused || !g_cfg.pause_unfocused);   // a call pauses them too
+        const bool clock_ok = !g_user_paused && !g_game_paused && !(calls.connected && !calls.keep) &&
+                              (focused || !g_cfg.pause_unfocused);   // a call pauses them too (unless pause_on_calls=0)
         static bool s_run[fm::kMaxExtraStations] = {};
         for (size_t i = 0; i < g_extras.size(); ++i) {
             const auto& e = g_xeng[i];
