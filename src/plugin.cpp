@@ -3970,6 +3970,11 @@ void VISE_CALL on_tick(void*, double dt)
     static double s_remember = 10.0;
     if ((s_remember -= dt) <= 0.0) { s_remember = 10.0; if (g_active) remember_position(false); }
     fm::logo_off_tick(dt, !(g_custom_live || g_custom_here));
+    if (fm::logo_pictures_failed()) {
+        // VISE can't show Custom's picture after all: its place goes back to the copied logo (it would be empty).
+        static bool s_back = false;
+        if (!s_back) { s_back = true; fm::wheel_custom_logo_now(&logf, 0); }
+    }
     if (fm::logo_pictures_failed() && !g_logo_hook) {
         if (g_cfg.logo_hook) {
             logf("logo: VISE can't show it; the plugin puts the logo in itself (logo_hook=1)");
@@ -4965,6 +4970,10 @@ void VISE_CALL on_tick(void*, double dt)
         g_cfg.world_share > 0 || g_cfg.car_share > 0 || g_cfg.place_share > 0);
     const bool heard = g_game_sound && !in_vehicle &&
         (g_custom_speaker_near || (!spotify_car && (left_car || world_mix_on) && fm::game_audio_custom_heard(1500)));
+    // The same while you drive: without this, the cars and places on Custom that you pass were silent. It only runs the
+    // music. What is yours (the buttons, the card, the song bar, g_custom_here) stays with your own radio.
+    const bool passing = fm::PassingCustom{g_game_sound && g_cfg.wheel_mode, in_vehicle, selected, world_mix_on,
+        g_engine.media_source(g_engine.station_index()), fm::game_audio_custom_heard(1500)}.plays();
     // One VISE call-screen sample feeds the transport and the volume envelope.
     // Choose again on a source switch, even when a call is already in progress.
     const bool spotify_source = g_spotify_station >= 0 && g_engine.station_index() == g_spotify_station;
@@ -5009,7 +5018,7 @@ void VISE_CALL on_tick(void*, double dt)
     const bool running = calls.running(g_user_paused || (g_ad_hold && g_break_station == 0), g_game_paused, focused,
                                        g_cfg.pause_unfocused);
     fm::game_feed_set_held(!calls.running(g_user_paused, false, focused, g_cfg.pause_unfocused), 0);
-    const bool active = ((selected && in_vehicle) || outside || heard) && running;
+    const bool active = ((selected && in_vehicle) || outside || heard || passing) && running;
     // The stock station can power on late. Preserve the slider for manual switches.
     const bool block_stock = fm::RadioPriority::block_stock(
         g_cfg.mute_game_radio && g_cfg.wheel_mode && direct_output,
@@ -5102,8 +5111,8 @@ void VISE_CALL on_tick(void*, double dt)
         !g_user_paused && (focused || !g_cfg.pause_unfocused));
     if (active != g_active) {
         g_active = active;
-        logf("custom-radio: music %s (car %d, left car %d, speaker %d, paused %d)", active ? "runs" : "stops",
-             selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, g_game_paused ? 1 : 0);
+        logf("custom-radio: music %s (car %d, left car %d, speaker %d, passing %d, paused %d)", active ? "runs" : "stops",
+             selected && in_vehicle ? 1 : 0, left_car ? 1 : 0, g_custom_speaker_near ? 1 : 0, passing ? 1 : 0, g_game_paused ? 1 : 0);
         if (!active && selected && in_vehicle)
             logf("custom-radio: playback held by %s", g_user_paused ? "manual pause" :
                  g_game_paused ? "game menu" : !focused && g_cfg.pause_unfocused ? "window focus" : "call");
@@ -5780,6 +5789,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             const bool pictures = fm::logo_pictures_start(&logf, g_logo_file, off);
             if (pictures || g_cfg.logo_hook) {
                 fm::wheel_set_icon_slot(-1);
+                // VISE's pictures: Custom's place asks for a key of its own, not Thrillbilly Mud Club Radio's
+                // picture (the Mud Club race puts that station on the wheel, and it showed Custom's logo, #132).
+                if (pictures) fm::wheel_set_custom_logo_code(fm::kCustomLogoAsset);
                 if (!pictures) start_logo_hook();
             } else {
                 logf("logo: this VISE can't show pictures on the wheel (updating VISE helps), so Custom keeps a "

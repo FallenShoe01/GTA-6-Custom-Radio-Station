@@ -9,6 +9,28 @@ namespace fm {
 
 using Ms = unsigned long long;
 
+// You drive with the radio off or on another station, and a car or place you pass has Custom on: does Custom's music run
+// for it? The game plays it there, at that car; your own car's radio is not touched. (On foot it always did.)
+struct PassingCustom {
+    bool game_sound = false;      // the music goes through the game, which places it at the other car
+    bool in_vehicle = false;
+    bool own_car = false;         // your car plays Custom: its music runs anyway
+    bool world_mix = false;       // cars and places can pick Custom
+    bool streaming_app = false;   // Spotify, Apple Music, TIDAL: not started and paused for every car that passes
+    bool heard = false;           // the game is reading Custom's sound now
+    bool plays() const { return game_sound && in_vehicle && !own_car && world_mix && !streaming_app && heard; }
+};
+
+// The game picks a station for a radio in the world: may the mod give it Custom (or a station of yours) instead? It
+// depends on whose radio it is, never on which station it is. Traffic, parked cars, shops, bars and clubs: yes.
+struct WorldPick {
+    bool script = false;    // a mission script tunes this radio
+    bool car = false;       // a vehicle's radio (else a shop's, a bar's, a radio standing somewhere)
+    bool yours = false;     // the car you are in, driving or not
+    bool mission = false;   // a mission is running, and a script created this car or took it over
+    bool stays() const { return script || (car && (yours || mission)); }
+};
+
 // A station is its index among your own stations; -1 is Custom.
 struct StationControls {
     int cur = -1;        // the station whose engine the controls, song bar and card follow
