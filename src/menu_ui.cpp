@@ -272,6 +272,11 @@ static std::string named_choice(const Field &f, const std::string &s) {
         if (v == "XBOX") return "Xbox";
         if (v == "DUALSENSE") return "DualSense";
     }
+    if (f.key == "wheel_cover") {
+        if (s == "0") return "Off";
+        if (s == "1") return "Stations without a logo";
+        if (s == "2") return "Every station";
+    }
     if (f.key == "now_playing") {
         if (s == "0") return "Off";
         if (s == "1") return "On radio changes";
@@ -1139,7 +1144,11 @@ View Menu::view(unsigned long long now) const {
         v.detail = f.kind=="choice" ? "Choosing an option saves it." : "Select Save to keep your edit.";
         if (f.kind == "choice") {
             const auto &option = r[v.selected].id;
-            if (f.key == "now_playing") {
+            if (f.key == "wheel_cover") {
+                v.detail += option == "0" ? " Stations show their logos."
+                           : option == "1" ? " Custom and your stations without a logo show the song's cover."
+                                           : " Every station of yours shows the song's cover.";
+            } else if (f.key == "now_playing") {
                 v.detail += option == "0" ? " Hide song notifications."
                            : option == "1" ? " Show when you turn on the radio, change stations or sources, or skip a song."
                                            : " Also show when a new song starts on Custom Radio.";

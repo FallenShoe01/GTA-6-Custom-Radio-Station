@@ -35,7 +35,8 @@ public:
     // for a song that has none.
     std::shared_ptr<const CoverImage> tick(const std::string& key, const std::wstring& file,
                                             const std::shared_ptr<const std::vector<uint8_t>>& art,
-                                            const std::string& what = {}, const std::wstring& fallback = {});
+                                            const std::string& what = {}, const std::wstring& fallback = {},
+                                            bool* done = nullptr);   // done: the load finished (null = no picture)
 
 private:
     struct Request {

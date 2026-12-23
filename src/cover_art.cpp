@@ -215,8 +215,9 @@ void CoverArt::worker()
 
 std::shared_ptr<const CoverImage> CoverArt::tick(const std::string& key, const std::wstring& file,
                                                  const std::shared_ptr<const std::vector<uint8_t>>& art,
-                                                 const std::string& what, const std::wstring& fallback)
+                                                 const std::string& what, const std::wstring& fallback, bool* done)
 {
+    if (done) *done = false;
     if (key.empty()) return {};
     std::shared_ptr<const CoverImage> img;
     {
@@ -230,6 +231,7 @@ std::shared_ptr<const CoverImage> CoverArt::tick(const std::string& key, const s
             cv_.notify_one();
         }
         if (done_key_ == key) img = image_;   // null = loaded, the song has none
+        if (done) *done = done_key_ == key;
     }
     return img;
 }

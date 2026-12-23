@@ -1,6 +1,9 @@
 // logo_off.cpp  --  the off picture as Custom's logo on the wheel (see logo_off.hpp).
 #include "logo_off.hpp"
 
+#include "cover_art.hpp"
+#include "wheel_inject.hpp"
+
 #include <vise.h>
 #include <windows.h>
 #include <wincodec.h>
@@ -9,6 +12,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
+#include <memory>
 #include <vector>
 
 #pragma comment(lib, "windowscodecs.lib")
@@ -50,11 +54,30 @@ struct StationPicture {
     std::string name;
     uint64_t asset = 0;      // the key the station's place on the wheel asks for (that of the picture's name)
     bool done = false;       // loaded, or its fallback (Custom's logo) bound
+    int index = 0;           // the station's number (1 = your first station)
+    bool plain = false;      // no logo of its own: Custom's picture, until a song cover takes its place (#145)
 };
 std::vector<StationPicture> g_stations;
 int g_station_failed = 0;
 Picture g_off;               // the off logo (optional: no source file)
 bool g_has_off = false;
+std::wstring g_dir;          // gta6-custom-radio-logo in VISE's scripts folder, with a '\' at the end
+// The song's cover on the wheel (#145): [0] Custom, [n] your station n.
+struct Cover {
+    std::shared_ptr<const CoverImage> want;    // the cover of the song playing on the station (null: none)
+    bool have_want = false;                    // a song has played on it
+    std::shared_ptr<const CoverImage> shown;   // the cover on the wheel now (null: the station's logo)
+    uint64_t key = 0;                          // that cover, loaded into VISE
+    std::wstring file;
+};
+std::vector<std::unique_ptr<Cover>> g_covers;
+int g_cover_mode = 0;        // 0 off, 1 stations without a logo of their own, 2 every station
+bool g_custom_own = false;   // Custom has a logo of its own (not the CUSTOM artwork)
+bool g_covers_off = false;   // VISE has no room for them
+uint32_t g_cover_seq = 0;
+uint64_t g_cover0 = 0;       // Custom's cover in VISE (show() puts it on Custom's place)
+struct Spent { uint64_t key; std::wstring file; };
+std::vector<Spent> g_spent;  // covers off the wheel, to give back to VISE
 GameUi g_ui{};
 bool g_ui_ok = false;
 bool g_ui_off = false;       // this VISE has no pictures: the plugin's own logo hook takes over
@@ -109,15 +132,12 @@ std::wstring scripts_folder(const std::wstring& root)
     return dir.size() > 1 && dir[1] == L':' ? dir : root + L"\\" + dir;
 }
 
-// The picture in `file` cut to a square from its middle (one that isn't 1:1 isn't squeezed), at most px wide, as
-// JPEG bytes. Empty when it can't be read.
-std::string square_jpeg(const std::wstring& file, int px, float quality)
+// `src` (w x h) cut to a square from its middle (one that isn't 1:1 isn't squeezed), at most px wide, as JPEG
+// bytes. Empty when it can't be encoded.
+std::string encode_square(IWICImagingFactory* f, IWICBitmapSource* src, UINT w, UINT h, int px, float quality)
 {
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     std::string out;
-    IWICImagingFactory* f = nullptr;
-    IWICBitmapDecoder* dec = nullptr;
-    IWICBitmapFrameDecode* frame = nullptr;
+    if (!f || !src || px <= 0 || !w || !h) return out;
     IWICBitmapClipper* clip = nullptr;
     IWICBitmapScaler* scaler = nullptr;
     IWICFormatConverter* conv = nullptr;
@@ -125,45 +145,72 @@ std::string square_jpeg(const std::wstring& file, int px, float quality)
     IWICBitmapEncoder* enc = nullptr;
     IWICBitmapFrameEncode* fe = nullptr;
     IPropertyBag2* props = nullptr;
-    UINT w = 0, h = 0;
-    if (px > 0 &&
-        SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
-        SUCCEEDED(f->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
-        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h) {
-        const UINT side = std::min(w, h);
-        const WICRect middle{(INT)((w - side) / 2), (INT)((h - side) / 2), (INT)side, (INT)side};
-        const UINT to = std::min<UINT>(side, (UINT)px);
-        WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
-        if (SUCCEEDED(f->CreateBitmapClipper(&clip)) && SUCCEEDED(clip->Initialize(frame, &middle)) &&
-            SUCCEEDED(f->CreateBitmapScaler(&scaler)) &&
-            SUCCEEDED(scaler->Initialize(clip, to, to, WICBitmapInterpolationModeFant)) &&
-            SUCCEEDED(f->CreateFormatConverter(&conv)) &&
-            SUCCEEDED(conv->Initialize(scaler, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0,
-                                       WICBitmapPaletteTypeCustom)) &&
-            SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &mem)) &&
-            SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc)) &&
-            SUCCEEDED(enc->Initialize(mem, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fe, &props))) {
-            PROPBAG2 opt{};
-            opt.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
-            VARIANT v;
-            VariantInit(&v);
-            v.vt = VT_R4;
-            v.fltVal = quality;
-            props->Write(1, &opt, &v);
-            HGLOBAL g = nullptr;
-            STATSTG st{};
-            if (SUCCEEDED(fe->Initialize(props)) && SUCCEEDED(fe->SetSize(to, to)) && SUCCEEDED(fe->SetPixelFormat(&fmt)) &&
-                IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR) && SUCCEEDED(fe->WriteSource(conv, nullptr)) &&
-                SUCCEEDED(fe->Commit()) && SUCCEEDED(enc->Commit()) && SUCCEEDED(GetHGlobalFromStream(mem, &g)) &&
-                SUCCEEDED(mem->Stat(&st, STATFLAG_NONAME)))
-                if (const void* p = GlobalLock(g)) {
-                    out.assign((const char*)p, (size_t)st.cbSize.QuadPart);
-                    GlobalUnlock(g);
-                }
-        }
+    const UINT side = std::min(w, h);
+    const WICRect middle{(INT)((w - side) / 2), (INT)((h - side) / 2), (INT)side, (INT)side};
+    const UINT to = std::min<UINT>(side, (UINT)px);
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+    if (SUCCEEDED(f->CreateBitmapClipper(&clip)) && SUCCEEDED(clip->Initialize(src, &middle)) &&
+        SUCCEEDED(f->CreateBitmapScaler(&scaler)) &&
+        SUCCEEDED(scaler->Initialize(clip, to, to, WICBitmapInterpolationModeFant)) &&
+        SUCCEEDED(f->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(scaler, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0,
+                                   WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &mem)) &&
+        SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc)) &&
+        SUCCEEDED(enc->Initialize(mem, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fe, &props))) {
+        PROPBAG2 opt{};
+        opt.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+        VARIANT v;
+        VariantInit(&v);
+        v.vt = VT_R4;
+        v.fltVal = quality;
+        props->Write(1, &opt, &v);
+        HGLOBAL g = nullptr;
+        STATSTG st{};
+        if (SUCCEEDED(fe->Initialize(props)) && SUCCEEDED(fe->SetSize(to, to)) && SUCCEEDED(fe->SetPixelFormat(&fmt)) &&
+            IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR) && SUCCEEDED(fe->WriteSource(conv, nullptr)) &&
+            SUCCEEDED(fe->Commit()) && SUCCEEDED(enc->Commit()) && SUCCEEDED(GetHGlobalFromStream(mem, &g)) &&
+            SUCCEEDED(mem->Stat(&st, STATFLAG_NONAME)))
+            if (const void* p = GlobalLock(g)) {
+                out.assign((const char*)p, (size_t)st.cbSize.QuadPart);
+                GlobalUnlock(g);
+            }
     }
     release(props); release(fe); release(enc); release(mem); release(conv); release(scaler); release(clip);
+    return out;
+}
+
+// The picture in `file` as a square JPEG (encode_square). Empty when it can't be read.
+std::string square_jpeg(const std::wstring& file, int px, float quality)
+{
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::string out;
+    IWICImagingFactory* f = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    UINT w = 0, h = 0;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
+        SUCCEEDED(f->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)))
+        out = encode_square(f, frame, w, h, px, quality);
     release(frame); release(dec); release(f);
+    if (SUCCEEDED(init)) CoUninitialize();
+    return out;
+}
+
+// A decoded picture (straight-alpha RGBA, rows top to bottom) as a square JPEG (encode_square).
+std::string square_jpeg_rgba(const CoverImage& img, int px, float quality)
+{
+    if (img.w <= 0 || img.h <= 0 || img.rgba.size() < size_t(img.w) * img.h * 4) return {};
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::string out;
+    IWICImagingFactory* f = nullptr;
+    IWICBitmap* bmp = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
+        SUCCEEDED(f->CreateBitmapFromMemory((UINT)img.w, (UINT)img.h, GUID_WICPixelFormat32bppRGBA, (UINT)img.w * 4,
+                                            (UINT)img.rgba.size(), const_cast<BYTE*>(img.rgba.data()), &bmp)))
+        out = encode_square(f, bmp, (UINT)img.w, (UINT)img.h, px, quality);
+    release(bmp); release(f);
     if (SUCCEEDED(init)) CoUninitialize();
     return out;
 }
@@ -252,7 +299,7 @@ void show(bool off)
 {
     uint64_t want = 0;
     if (off && g_has_off && load(g_off)) want = g_off.key;
-    else if (load(g_on)) want = g_on.key;
+    else if (load(g_on)) want = g_cover0 ? g_cover0 : g_on.key;
     if (g_on.failed) {   // Custom's logo can't come from VISE: the plugin's own hook takes over
         if (g_bound && g_ui.picture_bind(g_ui.ctx, kCustomLogoAsset, 0) == VISE_OK) g_bound = 0;
         g_ui_off = true;
@@ -269,6 +316,104 @@ void show(bool off)
     }
     if (!g_bound) LOG("logo: Custom's logo comes from VISE's pictures");
     g_bound = want;
+}
+
+StationPicture* station_at(int i)
+{
+    for (StationPicture& s : g_stations)
+        if (s.index == i) return &s;
+    return nullptr;
+}
+
+// Whether station i shows the cover of its song now (wheel_cover).
+bool cover_wanted(int i)
+{
+    if (g_cover_mode <= 0) return false;
+    if (g_cover_mode >= 2) return true;
+    if (i == 0) return !g_custom_own;
+    const StationPicture* s = station_at(i);
+    return s && s->plain;
+}
+
+// One cover into VISE's scripts folder and VISE. 0 when it isn't there (yet: *retry).
+uint64_t load_cover(int i, const CoverImage& img, std::wstring& file, bool& retry)
+{
+    retry = false;
+    const std::string jpeg = square_jpeg_rgba(img, 256, 0.9f);
+    if (jpeg.empty() || g_dir.empty()) return 0;
+    const uint32_t seq = ++g_cover_seq;
+    file = g_dir + L"cover-" + std::to_wstring(i) + L"-" + std::to_wstring(seq) + L".jpg";
+    CreateDirectoryW(g_dir.substr(0, g_dir.size() - 1).c_str(), nullptr);
+    bool written = false;
+    if (FILE* f = _wfopen(file.c_str(), L"wb")) {
+        written = fwrite(jpeg.data(), 1, jpeg.size(), f) == jpeg.size();
+        written = fclose(f) == 0 && written;
+    }
+    if (!written) {
+        DeleteFileW(file.c_str());
+        return 0;
+    }
+    const std::string name = "gta6cr_cover_" + std::to_string(i) + "_" + std::to_string(seq);
+    uint64_t key = 0;
+    const vise_status_t st = g_ui.picture_load(g_ui.ctx, utf8(file).c_str(), name.c_str(), &key);
+    if (st == VISE_OK && key) return key;
+    DeleteFileW(file.c_str());
+    if (st == VISE_ERR_UNAVAILABLE) retry = true;
+    else if (st == VISE_ERR_OUT_OF_MEMORY) {
+        LOG("logo: VISE has no room for song covers on the wheel (its pictures are all in use): logos stay");
+        g_covers_off = true;
+    } else {
+        LOG("logo: VISE didn't take a song cover (status %d)", (int)st);
+    }
+    return 0;
+}
+
+// Puts each station's song cover on its place on the wheel, or its logo back (wheel_cover, #145).
+void covers_tick()
+{
+    for (size_t i = 0; i < g_covers.size(); ++i) {
+        Cover& c = *g_covers[i];
+        if (!c.have_want) continue;
+        const auto target = !g_covers_off && cover_wanted(int(i)) ? c.want : nullptr;
+        if (target == c.shown) continue;
+        StationPicture* s = i ? station_at(int(i)) : nullptr;
+        if (i ? !s || !s->done : !g_custom || !g_on.key) continue;   // its place isn't ready yet
+        uint64_t key = 0;
+        std::wstring file;
+        if (target) {
+            bool retry = false;
+            key = load_cover(int(i), *target, file, retry);
+            if (!key && retry) return;   // VISE not this moment: again next time
+            if (!key && !g_covers_off) { c.shown = target; continue; }   // this cover can't be shown: the logo stays
+        }
+        if (i == 0) {
+            g_cover0 = key;   // show() puts it on Custom's place
+        } else {
+            const uint64_t to = key ? key : !s->plain && s->p.key ? s->p.key : g_on.key;
+            const vise_status_t st = g_ui.picture_bind(g_ui.ctx, s->asset, to);
+            if (st != VISE_OK) {
+                if (key) g_spent.push_back({key, file});
+                if (st == VISE_ERR_UNAVAILABLE) return;
+                c.shown = target;
+                continue;
+            }
+        }
+        if (c.key) g_spent.push_back({c.key, c.file});
+        c.key = key;
+        c.file = file;
+        c.shown = key ? target : nullptr;
+    }
+}
+
+// Gives VISE back the covers that are off the wheel (after show() has moved Custom's place off them).
+void covers_release()
+{
+    for (size_t i = 0; i < g_spent.size();) {
+        if (g_spent[i].key == g_bound) { ++i; continue; }
+        if (g_ui.picture_release(g_ui.ctx, g_spent[i].key) == VISE_ERR_UNAVAILABLE) { ++i; continue; }
+        DeleteFileW(g_spent[i].file.c_str());
+        g_spent.erase(g_spent.begin() + i);
+    }
 }
 
 } // namespace
@@ -300,6 +445,7 @@ bool logo_pictures_start(LogFn log, const std::wstring& logo, const std::wstring
     std::wstring root(path);
     root = root.substr(0, root.find_last_of(L"\\/"));
     const std::wstring dir = scripts_folder(root) + L"\\gta6-custom-radio-logo\\";
+    g_dir = dir;
     g_on = {};
     g_on.source = logo;
     g_on.file = dir + L"logo.jpg";
@@ -330,17 +476,22 @@ std::vector<uint64_t> logo_pictures_stations(LogFn log, const std::vector<std::w
     std::wstring root(path);
     root = root.substr(0, root.find_last_of(L"\\/"));
     const std::wstring dir = scripts_folder(root) + L"\\gta6-custom-radio-logo\\";
+    g_dir = dir;
     std::vector<uint64_t> keys(logos.size(), 0);
     g_stations.clear();
     g_stations.reserve(logos.size());   // Picture::name points into each entry's own string: no moves after this
     for (size_t i = 1; i < logos.size(); ++i) {
-        if (logos[i].empty() || GetFileAttributesW(logos[i].c_str()) == INVALID_FILE_ATTRIBUTES) continue;
         StationPicture& s = g_stations.emplace_back();
+        s.index = int(i);
         s.name = "gta6cr_station_" + std::to_string(i);
+        s.asset = ui_texture_key(s.name);   // what VISE keys the picture by
+        // No logo of its own: a place of its own all the same, showing Custom's picture until a song's cover
+        // takes it (wheel_cover, #145). Its place asks for it once the picture is bound (logo_off_tick).
+        s.plain = logos[i].empty() || GetFileAttributesW(logos[i].c_str()) == INVALID_FILE_ATTRIBUTES;
+        if (s.plain) continue;
         s.p.source = logos[i];
         s.p.file = dir + L"station-" + std::to_wstring(i) + L".jpg";
         s.p.name = s.name.c_str();
-        s.asset = ui_texture_key(s.name);   // what VISE keys the picture by
         DeleteFileW(s.p.file.c_str());      // made again from the station's logo, which may have changed
         keys[i] = s.asset;
     }
@@ -363,10 +514,20 @@ void logo_off_tick(double dt, bool off)
         g_ui_wait = 2.0;
         if (!get_ui()) return;
     }
+    covers_tick();
     if (g_custom) show(off);
+    covers_release();
     // The stations of your own: one picture each (once). One VISE can't take shows Custom's logo instead.
     for (StationPicture& s : g_stations) {
         if (s.done) continue;
+        if (s.plain) {   // only with song covers on (wheel_cover): until then its place shows the game's pick as before
+            if (g_cover_mode <= 0 || !g_custom || !g_on.key) continue;
+            const vise_status_t st = g_ui.picture_bind(g_ui.ctx, s.asset, g_on.key);
+            if (st == VISE_ERR_UNAVAILABLE) break;
+            s.done = true;
+            if (st == VISE_OK) wheel_set_extra_logo(s.index, s.asset);
+            continue;
+        }
         if (load(s.p)) {
             s.done = true;
             LOG("logo: %s's logo comes from VISE's pictures", s.name.c_str());
@@ -383,19 +544,45 @@ void logo_off_tick(double dt, bool off)
     }
 }
 
+void logo_cover_mode(int mode, bool custom_has_logo)
+{
+    g_cover_mode = mode;
+    g_custom_own = custom_has_logo;
+}
+
+void logo_cover_set(int station, std::shared_ptr<const CoverImage> img)
+{
+    if (!g_started || g_ui_off || station < 0 || station > 512) return;
+    while ((int)g_covers.size() <= station) g_covers.push_back(std::make_unique<Cover>());
+    Cover& c = *g_covers[size_t(station)];
+    c.want = std::move(img);
+    c.have_want = true;
+}
+
 void logo_off_stop()
 {
     if (!g_started) return;
     g_started = false;
     if (!g_ui_ok) return;
+    for (size_t i = 1; i < g_covers.size(); ++i)   // the stations' covers off their places
+        if (g_covers[i]->key)
+            if (StationPicture* s = station_at(int(i))) g_ui.picture_bind(g_ui.ctx, s->asset, 0);
     for (StationPicture& s : g_stations) {
-        if (s.p.failed && s.done) g_ui.picture_bind(g_ui.ctx, s.asset, 0);
+        if ((s.p.failed || s.plain) && s.done) g_ui.picture_bind(g_ui.ctx, s.asset, 0);
         if (s.p.key && g_ui.picture_release(g_ui.ctx, s.p.key) == VISE_OK) s.p.key = 0;
         if (!s.p.key) DeleteFileW(s.p.file.c_str());
     }
     g_stations.clear();
+    if (g_custom && g_bound && g_ui.picture_bind(g_ui.ctx, kCustomLogoAsset, 0) == VISE_OK) g_bound = 0;
+    for (auto& c : g_covers)
+        if (c->key) g_spent.push_back({c->key, c->file});
+    g_covers.clear();
+    g_cover0 = 0;
+    for (int tries = 0; !g_spent.empty() && tries < 4; ++tries) {
+        covers_release();
+        if (!g_spent.empty()) Sleep(50);
+    }
     if (!g_custom) return;
-    if (g_bound && g_ui.picture_bind(g_ui.ctx, kCustomLogoAsset, 0) == VISE_OK) g_bound = 0;
     for (Picture* p : {&g_on, &g_off}) {
         g_release_tries = 0;
         while (p->key && !g_bound && g_release_tries++ < 4) {

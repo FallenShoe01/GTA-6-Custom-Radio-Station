@@ -15,12 +15,14 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace fm {
 
+struct CoverImage;
 using LogFn = void (*)(const char* fmt, ...);
 
 // The low 64 bits of MurmurHash3 x64-128 (seed 0) of a name in lower case with '\' as '/': how the game keys
@@ -92,6 +94,13 @@ std::vector<uint64_t> logo_pictures_stations(LogFn log, const std::vector<std::w
 // From the game's script thread, every tick: whether the off picture should show now. Does nothing until VISE's
 // game UI is there; checks 4 times a second.
 void logo_off_tick(double dt, bool off);
+// The song's cover as a station's picture on the wheel (wheel_cover, #145). mode: 0 off, 1 stations without a logo
+// of their own (Custom with the CUSTOM artwork), 2 every station. Each station keeps the cover of its last song;
+// with no cover (or the mode off) its logo comes back. Only where VISE shows pictures on the wheel.
+void logo_cover_mode(int mode, bool custom_has_logo);
+// From the game's script thread: the cover of the song now playing on `station` (0 Custom, n your station n),
+// once it has loaded (null: the song has none).
+void logo_cover_set(int station, std::shared_ptr<const CoverImage> img);
 // At the end: gives the logo back to the game (best effort: VISE takes pictures back only on the script thread).
 void logo_off_stop();
 

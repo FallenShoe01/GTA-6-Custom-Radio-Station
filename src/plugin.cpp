@@ -187,6 +187,7 @@ struct Config {
     int  lyrics_offset_ms = 0;                        // positive delays the lyrics
     std::string lyrics_font;                          // font face; empty = Segoe UI / Microsoft YaHei UI
     bool cover_art = true;                            // the song's cover picture on the "Now playing" card
+    int wheel_cover = 1;    // the song's cover on the wheel (#145): 0 off, 1 stations without a logo, 2 every station
     bool wheel_volume = true;                         // Y/B on the open radio wheel = volume
     bool show_controls = true;                        // controls box in the bottom-left while the wheel is open
     int button_names = 0;                             // 0 = from the controller in use, 1 = PlayStation, 2 = Xbox
@@ -463,6 +464,10 @@ const char kDefaultIni[] =
     "; Local songs: cover.jpg / folder.png next to the song, or the cover in the file's own tags.\n"
     "; Streaming apps: the picture the player publishes to Windows' media controls. 0 = text only.\n"
     "cover_art=1\n"
+    ";\n"
+    "; wheel_cover: the playing song's cover as the station's picture on the radio wheel (VISE 0.9 and newer).\n"
+    "; 1 = on stations without a logo of their own (Custom with the CUSTOM artwork), 2 = on every station, 0 = off\n"
+    "wheel_cover=1\n"
     ";\n"
     "; volume on the radio wheel: while the wheel is open, the configured buttons change the volume of the\n"
     "; station playing (Custom's own volume, or the game radio's). A vertical bar under the song\n"
@@ -938,6 +943,7 @@ Config parse_config(const std::string& text)
         else if (k == "LYRICS_OFFSET_MS") c.lyrics_offset_ms = std::clamp(atoi(v.c_str()), -10000, 10000);
         else if (k == "LYRICS_FONT") c.lyrics_font = trim(v);
         else if (k == "COVER_ART") c.cover_art = atoi(v.c_str()) != 0;
+        else if (k == "WHEEL_COVER") c.wheel_cover = std::clamp(atoi(v.c_str()), 0, 2);
     });
     // A preset replaces every binding, including ones the file leaves out or spells twice.
     if (preset) {
@@ -4869,7 +4875,10 @@ void VISE_CALL on_tick(void*, double dt)
         // Cover art: the song's picture for the "Now playing" card (a cover picture next to the file, the
         // file's own cover art, or the streaming app's picture). Loaded once per song by the worker.
         // Custom on foot too (headphones, a speaker, the car you left): the card showed only text there (#142).
-        if (g_cfg.cover_art && (g_custom_live || g_custom_here || x_here()) && !np.title.empty()) {
+        // The same picture on the wheel, as the station's picture (wheel_cover, #145).
+        fm::logo_cover_mode(g_cfg.wheel_cover, !g_logo_file.empty());
+        const bool card_cover = g_cfg.cover_art, wheel_cover = g_cfg.wheel_cover != 0;
+        if ((card_cover || wheel_cover) && (g_custom_live || g_custom_here || x_here()) && !np.title.empty()) {
             std::wstring file = np.file;
             std::string key;
             // One of your stations: its logo for a song without a picture (in a group, the logo of the station playing).
@@ -4884,7 +4893,10 @@ void VISE_CALL on_tick(void*, double dt)
                        (np.art ? std::to_string(reinterpret_cast<size_t>(np.art.get())) : "-");
             const std::string what = np.artist.empty() ? np.title : np.artist + " - " + np.title;
             if (!fallback.empty()) key += "\x1f" + narrow(fallback);
-            o.np_cover = g_cover.tick(key, file, np.art, what, fallback);
+            bool done = false;
+            auto img = g_cover.tick(key, file, np.art, what, fallback, &done);
+            if (wheel_cover && done) fm::logo_cover_set(x_here() && g_cur_x >= 0 ? g_cur_x + 1 : 0, img);
+            if (card_cover) o.np_cover = std::move(img);
         }
         // A card can start later in this tick than the wheel sample.
         // Track the real session even with Show Controls disabled, including
