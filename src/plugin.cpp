@@ -134,6 +134,8 @@ void flush_log_to_host()
 
 // ---- config ------------------------------------------------------------------------------
 
+constexpr const char* kModVersion = "2.0.2";   // also VERSION and lyrics.cpp's user agent
+
 struct Config {
     bool radio_off_mode = false;     // mode=radio_off
     bool wheel_mode = true;          // mode=wheel: Custom station on the radio wheel
@@ -983,6 +985,81 @@ std::string narrow(const std::wstring& w)
     std::string s(n, '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
     return s;
+}
+
+// A file's version from its version resource (ProductVersion, else the fixed file version), or "".
+std::string file_version(const std::wstring& path)
+{
+    DWORD unused = 0;
+    const DWORD n = GetFileVersionInfoSizeW(path.c_str(), &unused);
+    if (!n) return {};
+    std::vector<BYTE> b(n);
+    if (!GetFileVersionInfoW(path.c_str(), 0, n, b.data())) return {};
+    struct LangCp { WORD lang, cp; };
+    LangCp* tr = nullptr;
+    UINT len = 0;
+    if (VerQueryValueW(b.data(), L"\\VarFileInfo\\Translation", (void**)&tr, &len) && tr && len >= sizeof(LangCp)) {
+        wchar_t q[80];
+        swprintf(q, std::size(q), L"\\StringFileInfo\\%04x%04x\\ProductVersion", tr->lang, tr->cp);
+        wchar_t* v = nullptr;
+        UINT vl = 0;
+        if (VerQueryValueW(b.data(), q, (void**)&v, &vl) && v && vl > 1) return narrow(v);
+    }
+    VS_FIXEDFILEINFO* fi = nullptr;
+    if (VerQueryValueW(b.data(), L"\\", (void**)&fi, &len) && fi && len >= sizeof(*fi)) {
+        char s[48];
+        snprintf(s, sizeof s, "%u.%u.%u", HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS), HIWORD(fi->dwFileVersionLS));
+        return s;
+    }
+    return {};
+}
+
+// The exact VISE in use, for bug reports: vise_core.dll's version, its vise-bundle.json, and the VISE plugins
+// next to this one (vise-textures.asi shows station logos on the wheel).
+void log_vise_install(const std::wstring& plugins)
+{
+    wchar_t core[MAX_PATH] = {};
+    const HMODULE m = GetModuleHandleW(L"vise_core.dll");
+    if (!m || !GetModuleFileNameW(m, core, (DWORD)std::size(core))) {
+        logf("vise: vise_core.dll isn't loaded (no version to show)");
+        return;
+    }
+    std::wstring root = core;
+    root.resize(root.find_last_of(L"\\/") == std::wstring::npos ? 0 : root.find_last_of(L"\\/"));
+    std::string bundle;
+    if (FILE* f = _wfopen((root + L"\\vise-bundle.json").c_str(), L"rb")) {
+        char buf[4096];
+        const size_t got = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+        buf[got] = 0;
+        if (const char* at = strstr(buf, "\"version\"")) {
+            const char* q1 = strchr(at + 9, '"');
+            const char* q2 = q1 ? strchr(q1 + 1, '"') : nullptr;
+            if (q1 && q2 && q2 - q1 < 40) bundle.assign(q1 + 1, q2);
+        }
+    }
+    const std::string core_ver = file_version(core);
+    logf("vise: VISE %s (vise_core.dll %s, vise-bundle.json %s) in %s",
+         !core_ver.empty() ? core_ver.c_str() : !bundle.empty() ? bundle.c_str() : "of unknown version",
+         core_ver.empty() ? "has no version" : core_ver.c_str(), bundle.empty() ? "missing" : bundle.c_str(),
+         narrow(root).c_str());
+    std::string found;
+    bool textures = false;
+    WIN32_FIND_DATAW fd{};
+    const HANDLE h = FindFirstFileW((plugins + L"\\vise-*.asi").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring name = fd.cFileName;
+            if (!_wcsicmp(name.c_str(), L"vise-textures.asi")) textures = true;
+            const std::string ver = file_version(plugins + L"\\" + name);
+            if (!found.empty()) found += ", ";
+            found += narrow(name.substr(0, name.size() - 4)) + " " + (ver.empty() ? "?" : ver);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    logf("vise: its plugins here: %s", found.empty() ? "none" : found.c_str());
+    if (!textures) logf("vise: no vise-textures.asi here: station logos and song covers can't show on the wheel");
 }
 
 // Cut UTF-8 text to at most max_chars code points, adding an ellipsis when something was cut.
@@ -5326,7 +5403,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (!host) return VISE_ERR_INVALID_ARG;
     if (host->abi_major != VISE_ABI_MAJOR || host->abi_minor < 1 || host->size < kAbi11TableSize)
         return VISE_ERR_ABI_MISMATCH;
-    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "2.0.2", "based on GTA6-FM by mastersword64"); status != VISE_OK)
+    if (const auto status = vise::fill_info(info, "gta6-custom-radio", kModVersion, "based on GTA6-FM by mastersword64"); status != VISE_OK)
         return status;
     if (info->abi_minor > host->abi_minor) info->abi_minor = host->abi_minor;
     const std::wstring mdir = module_dir();
@@ -5370,6 +5447,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     add_missing_ini_keys(dir + L"\\radio.ini");
     g_log_file = start_radio_log(dir);
     logf("custom-radio: session started");
+    logf("custom-radio: GTA6 Custom Radio %s, game started by %s", kModVersion, narrow(executable).c_str());
+    log_vise_install(mdir);
 
     if (migrated) logf("custom-radio: moved your settings and music from plugins\\gta6-fm to plugins\\gta6-custom-radio");
     // The old plugin file must not run at the same time (both would hook the same game functions).

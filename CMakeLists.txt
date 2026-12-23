@@ -50,7 +50,7 @@ add_library(gta6-custom-radio MODULE src/menu_ui.cpp src/menu_settings.cpp src/p
 # Ship the station artwork inside the ASI, never over a user's logo.png.
 configure_file(src/custom_logo.rc.in custom_logo.rc @ONLY)
 target_sources(gta6-custom-radio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/custom_logo.rc")
-target_link_libraries(gta6-custom-radio PRIVATE vise::sdk_cpp radio_native radio_pause_reader gta6fm_decoders winmm winhttp bcrypt normaliz ole32 gdi32 user32 windowsapp windowscodecs oleaut32 d3d11 dxgi mfplat mfreadwrite mfuuid propsys shell32)
+target_link_libraries(gta6-custom-radio PRIVATE vise::sdk_cpp radio_native radio_pause_reader gta6fm_decoders winmm winhttp bcrypt normaliz ole32 gdi32 user32 windowsapp windowscodecs oleaut32 version d3d11 dxgi mfplat mfreadwrite mfuuid propsys shell32)
 target_compile_features(gta6-custom-radio PRIVATE cxx_std_20)
 target_compile_definitions(gta6-custom-radio PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # Dev test builds (not releases): CR_DEV_BUILD, for test-only options (none at the moment).
