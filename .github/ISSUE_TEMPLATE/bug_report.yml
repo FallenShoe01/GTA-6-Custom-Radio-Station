@@ -9,7 +9,7 @@ body:
         It's in your VISE `plugins` folder, inside the **gta6-custom-radio** folder (next to `gta6-custom-radio.asi`).
         Play until the problem happens, close the game, then take the log.
 
-        **Reports without a radio.log are closed automatically after 1 day.** Writing "no log" in the box doesn't count.
+        **The report can't be sent without your radio.log attached.**
 
         No radio.log at all? Then the mod didn't start: please use the **Mod doesn't load** form instead.
   - type: textarea
@@ -55,17 +55,16 @@ body:
         - Controller
         - Keyboard and mouse
         - Both
-  - type: textarea
+  - type: upload
     id: log
     attributes:
       label: radio.log
       description: >-
-        Drag radio.log from the gta6-custom-radio folder into this box and wait for the upload to finish.
-        (You can also open it in Notepad, select all with Ctrl+A and paste it here, if it isn't too long.)
-        No radio.log, no fix: reports without one are closed after 1 day.
-      placeholder: Drag radio.log here
+        Attach radio.log from the gta6-custom-radio folder (next to gta6-custom-radio.asi). Play until the problem
+        happens and close the game first. The report can't be sent without it.
     validations:
       required: true
+      accept: ".log,.txt,.zip"
   - type: textarea
     id: files
     attributes:
