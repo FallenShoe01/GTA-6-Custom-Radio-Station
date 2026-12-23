@@ -528,6 +528,16 @@ function Get-RadioLayout([string]$dir) {
     [pscustomobject]@{ Bin=$dir; Integrated=$integrated; Incomplete=$incomplete; Target=$target; Data=$data }
 }
 
+# True when xinput1_4.dll is VISE's own loader (its file details say VISE, or it has VISE's proxy marker).
+function Test-ViseLoader([string]$file) {
+    try {
+        $info = (Get-Item -LiteralPath $file).VersionInfo
+        if ($info.ProductName -eq 'VISE' -or $info.FileDescription -like 'VISE XInput*') { return $true }
+        $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($file))
+        return $text.Contains('vise_xinput_proxy_marker')
+    } catch { return $false }
+}
+
 function Test-RadioLayout($layout, [switch]$Uninstall, [switch]$KeepVise) {
     $bin = $layout.Bin
     if ($layout.Incomplete) {
@@ -552,11 +562,19 @@ function Test-RadioLayout($layout, [switch]$Uninstall, [switch]$KeepVise) {
         Write-Info 'Using the integrated host and its radio profile. Leave the built-in radio off.'
     } elseif (!$KeepVise -and (Test-Path -LiteralPath (Join-Path $bin 'xinput1_4.dll')) -and
         !(Get-ViseState $bin).Managed) {
-        Write-Warn 'This runner already has an XInput loader (possibly Weather Fix). VISE would replace it.'
-        if ((Test-Path -LiteralPath (Join-Path $bin 'xinput1_4.dll.pre-vise.bak')) -or
-            !(Read-YesNo '  Let VISE back up and replace the current loader?' $false)) {
-            Write-Err 'Installation stopped before replacing the loader. Verify the existing loader and backup first.'
-            return $false
+        if (Test-ViseLoader (Join-Path $bin 'xinput1_4.dll')) {
+            # VISE's own loader without the rest of VISE: left over from an earlier install (a runner update can
+            # remove vise_core.dll and keep the loader and its backup, #143). VISE's installer repairs it.
+            Write-Info 'Found VISE''s own XInput loader without the rest of VISE (left from an earlier install). VISE will repair it.'
+        } else {
+            Write-Warn 'This runner already has an XInput loader (possibly Weather Fix). VISE would replace it.'
+            if (Test-Path -LiteralPath (Join-Path $bin 'xinput1_4.dll.pre-vise.bak')) {
+                Write-Info 'There is already an earlier backup (xinput1_4.dll.pre-vise.bak). VISE keeps it and saves this loader as a new backup.'
+            }
+            if (!(Read-YesNo '  Let VISE back up and replace the current loader?' $false)) {
+                Write-Err 'Installation stopped before replacing the loader. Nothing was changed.'
+                return $false
+            }
         }
     }
     return $true
