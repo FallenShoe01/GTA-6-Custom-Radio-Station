@@ -8,6 +8,8 @@ body:
         Thanks for reporting! Your **radio.log** is required: without it most problems can't be found.
         It's in your VISE `plugins` folder, inside the **gta6-custom-radio** folder (next to `gta6-custom-radio.asi`).
         Play until the problem happens, close the game, then take the log.
+
+        **Reports without a radio.log are closed automatically after 3 days.** Writing "no log" in the box doesn't count.
   - type: textarea
     id: what
     attributes:
@@ -58,6 +60,7 @@ body:
       description: >-
         Drag radio.log from the gta6-custom-radio folder into this box and wait for the upload to finish.
         (You can also open it in Notepad, select all with Ctrl+A and paste it here, if it isn't too long.)
+        No radio.log, no fix: reports without one are closed after 3 days.
       placeholder: Drag radio.log here
     validations:
       required: true
