@@ -11,9 +11,12 @@
 // goes through a stub near the game image. The 5-byte jump is written in one 8-byte store (the
 // functions are 16-byte aligned), so a game thread running the function meanwhile never sees half of it.
 // One place asks every frame (game+0x7ABC36, the sound emitter setup); see roll().
+//   +0x2432680 station* tune(emitter*, station*, list*, genre*)           every car's pick goes through here
+//   It is hooked the same way, only to know whose radio the pickers above are asked for (WorldPick).
 
 #include "world_mix.hpp"
 #include "meta_hook.hpp"
+#include "station_controls.hpp"
 #include "wheel_inject.hpp"
 #include "wheel_probe.hpp"
 
@@ -34,7 +37,20 @@ constexpr uintptr_t kPickListRva = 0x7AF4E0;
 constexpr uint8_t kPickListBytes[8] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41};   // push rbp/r15/r14/r13/r12
 constexpr uintptr_t kByHashRva = 0x9C9040;
 constexpr uint8_t kByHashBytes[9] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x81, 0xFA, 0x68, 0x35};   // push rsi; sub rsp,20h; cmp edx,..
+constexpr uintptr_t kTuneRva = 0x2432680;
+constexpr uint8_t kTuneBytes[9] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28};   // push r14/rsi/rdi/rbx; sub rsp,28h
+constexpr uintptr_t kRadioRva = 0xAB5CDF8;               // -> the game's radio object
+constexpr uintptr_t kRadioYourCar = 0xF90;               // in it: the vehicle you are in, driving or not
+constexpr uintptr_t kEmitterOwner = 0x3E8;               // in a radio's emitter: the car or object it belongs to
+constexpr uintptr_t kEntityType = 0x30, kEntityFlags = 0xE8;
+constexpr uint8_t kTypeVehicle = 2;
+constexpr uint32_t kOwnedMask = 0x380000, kOwnedMission = 0x180000;   // as IS_ENTITY_A_MISSION_ENTITY reads them
+constexpr uintptr_t kMissionRunningRva = 0x9E40E38;      // 1 while a mission runs (MISC::SET_MISSION_FLAG)
+// Where a pick returns to when a script asked for it: the car command, and the same for an object and for a place.
+constexpr uintptr_t kScriptCar = 0x4C0E4E6, kScriptObject = 0x4C0E493, kScriptPlace = 0x4C0E59F;
+constexpr uintptr_t kYourCarHidden = 0x1905E26;          // your car was on a hidden station: another one for it
 constexpr uint32_t kAnyStationHash = 0xEBE23568u;
+constexpr uint32_t kMudClubHash = 0xFD094486u;   // radio_mudclub, Thrillbilly Mud Club Radio
 constexpr int kStolen = 5;
 
 bool rd(const void* a, void* out, size_t n)
@@ -50,6 +66,10 @@ using ByHashFn = uint64_t (*)(uint64_t obj, uint32_t hash);
 PickGenreFn g_orig_genre = nullptr;
 PickListFn g_orig_list = nullptr;
 ByHashFn g_orig_hash = nullptr;
+using TuneFn = uint64_t (*)(uint64_t emitter, uint64_t station, uint64_t list, uint64_t genre);
+TuneFn g_orig_tune = nullptr;
+uint8_t* g_base = nullptr;
+thread_local WorldPick t_pick;   // whose radio this thread is picking for (inside detour_tune)
 
 enum class Mode { genre, none, any };
 std::atomic<Mode> g_mode{Mode::genre};
@@ -105,7 +125,7 @@ struct Hook {
     uint8_t* target = nullptr;
     uint8_t saved[kStolen] = {};
 };
-Hook g_hook_genre, g_hook_list, g_hook_hash;
+Hook g_hook_genre, g_hook_list, g_hook_hash, g_hook_tune;
 uint8_t* g_page = nullptr;
 
 std::mutex g_mu;   // roll()'s table
@@ -152,14 +172,16 @@ bool ours_left_out(uint64_t st, int n)   // one of the stations the game must no
 
 // The mode applied to one pick. again() asks the game once more; who/what identify the asker.
 template <class Again>
-uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what, bool place)
+uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what, bool place, const WorldPick& whose)
 {
     if (!g_hooks_needed.load(std::memory_order_relaxed)) return st;
     if (!wheel_clone()) return st;
     const int n = g_nown.load(std::memory_order_relaxed);
     for (int i = 0; i < 8 && ours_left_out(st, n); ++i) st = again();
     if (ours_left_out(st, n)) st = 0;   // nothing but ours came up: no station, like an empty pick
-    if (!st) return st;
+    if (!st || whose.stays()) return st;   // your car, a mission's car, a radio a script tunes
+    // The Mud Club's background cars and speakers are nobody's in particular; its broadcast stays there too (#132).
+    if (wheel_station_hash((uintptr_t)st) == kMudClubHash) return st;
     int bp[kMaxExtraStations + 1];
     shares_bp(place, bp, n);
     const int pick = roll(mix64(who * 31 + mix64(what) + mix64(st)), bp, n);
@@ -174,7 +196,7 @@ uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what, bool place
 uint64_t detour_genre(uint64_t obj, uint64_t genre)
 {
     const uint64_t st = g_orig_genre(obj, genre);
-    return apply(st, [&] { return g_orig_genre(obj, genre); }, (uint64_t)_ReturnAddress(), genre, false);
+    return apply(st, [&] { return g_orig_genre(obj, genre); }, (uint64_t)_ReturnAddress(), genre, false, t_pick);
 }
 
 uint64_t detour_list(uint64_t obj, uint64_t list, uint64_t flag)
@@ -185,15 +207,41 @@ uint64_t detour_list(uint64_t obj, uint64_t list, uint64_t flag)
         const uintptr_t st = wheel_station_by_settings(s);
         return st && wheel_station_on_wheel(st) ? st : 0;
     }
+    WorldPick whose = t_pick;
+    const uintptr_t from = (uintptr_t)_ReturnAddress() - (uintptr_t)g_base;
+    if (from == kScriptObject || from == kScriptPlace) whose.script = true;
+    if (from == kYourCarHidden) whose.car = whose.yours = true;
     const uint64_t st = g_orig_list(obj, list, flag);
-    return apply(st, [&] { return g_orig_list(obj, list, flag); }, (uint64_t)_ReturnAddress(), list, true);
+    return apply(st, [&] { return g_orig_list(obj, list, flag); }, (uint64_t)_ReturnAddress(), list, !whose.car, whose);
 }
 
 uint64_t detour_hash(uint64_t obj, uint32_t hash)
 {
     const uint64_t st = g_orig_hash(obj, hash);
     if (hash != kAnyStationHash) return st;   // a named station (Custom included) stays what was asked
-    return apply(st, [&] { return g_orig_hash(obj, hash); }, (uint64_t)_ReturnAddress(), hash, false);
+    return apply(st, [&] { return g_orig_hash(obj, hash); }, (uint64_t)_ReturnAddress(), hash, false, t_pick);
+}
+
+uint64_t detour_tune(uint64_t emitter, uint64_t station, uint64_t list, uint64_t genre)
+{
+    WorldPick p;
+    p.script = (uintptr_t)_ReturnAddress() - (uintptr_t)g_base == kScriptCar;
+    uint64_t owner = 0, radio = 0, yours = 0;
+    uint8_t type = 0, running = 0;
+    uint32_t flags = 0;
+    if (rd((const void*)(emitter + kEmitterOwner), &owner, 8) && owner && rd((const void*)(owner + kEntityType), &type, 1) &&
+        type == kTypeVehicle) {
+        p.car = true;
+        p.yours = rd(g_base + kRadioRva, &radio, 8) && rd((const void*)(radio + kRadioYourCar), &yours, 8) && yours == owner;
+        // (With no mission running, scripts still own about half the cars around: those are ordinary traffic here.)
+        p.mission = rd((const void*)(owner + kEntityFlags), &flags, 4) && (flags & kOwnedMask) == kOwnedMission &&
+                    rd(g_base + kMissionRunningRva, &running, 1) && running;
+    }
+    const WorldPick before = t_pick;
+    t_pick = p;
+    const uint64_t st = g_orig_tune(emitter, station, list, genre);
+    t_pick = before;
+    return st;
 }
 
 uint8_t* alloc_near(uint8_t* where)
@@ -273,22 +321,27 @@ bool install(LogFn L)
     s_failed = true;
     uint8_t* base = find_game_base();
     if (!base) { s_failed = false; return false; }
-    uint8_t a[8] = {}, b[8] = {}, h[sizeof kByHashBytes] = {};
+    uint8_t a[8] = {}, b[8] = {}, h[sizeof kByHashBytes] = {}, u[sizeof kTuneBytes] = {};
     if (!rd(base + kPickGenreRva, a, 8) || memcmp(a, kPickGenreBytes, 8) != 0 ||
         !rd(base + kPickListRva, b, 8) || memcmp(b, kPickListBytes, 8) != 0 ||
-        !rd(base + kByHashRva, h, sizeof h) || memcmp(h, kByHashBytes, sizeof h) != 0) {
+        !rd(base + kByHashRva, h, sizeof h) || memcmp(h, kByHashBytes, sizeof h) != 0 ||
+        !rd(base + kTuneRva, u, sizeof u) || memcmp(u, kTuneBytes, sizeof u) != 0) {
         L("world mix: the game's station pickers are not where expected; world_genre none/any off");
         return false;
     }
     if (!g_page) g_page = alloc_near(base);
     if (!g_page) { L("world mix: no memory near the game; world_genre none/any off"); return false; }
+    g_base = base;
     uint8_t* t1 = hook(g_hook_genre, base + kPickGenreRva, 0, (void*)&detour_genre);
     if (t1) g_orig_genre = reinterpret_cast<PickGenreFn>(t1);
     uint8_t* t2 = t1 ? hook(g_hook_list, base + kPickListRva, 64, (void*)&detour_list) : nullptr;
     if (t2) g_orig_list = reinterpret_cast<PickListFn>(t2);
     uint8_t* t3 = t2 ? hook(g_hook_hash, base + kByHashRva, 128, (void*)&detour_hash) : nullptr;
     if (t3) g_orig_hash = reinterpret_cast<ByHashFn>(t3);
-    if (!t1 || !t2 || !t3) {
+    g_orig_tune = reinterpret_cast<TuneFn>(g_page + 192);   // (set first: cars call it all the time)
+    uint8_t* t4 = t3 ? hook(g_hook_tune, base + kTuneRva, 192, (void*)&detour_tune) : nullptr;
+    if (!t1 || !t2 || !t3 || !t4) {
+        unhook(g_hook_hash);
         unhook(g_hook_list);
         unhook(g_hook_genre);
         L("world mix: could not hook the game's station pickers; world_genre none/any off");
@@ -392,6 +445,7 @@ void world_mix_set_shares(int cars, int places)
 
 void world_mix_uninstall()
 {
+    unhook(g_hook_tune);
     unhook(g_hook_hash);
     unhook(g_hook_list);
     unhook(g_hook_genre);

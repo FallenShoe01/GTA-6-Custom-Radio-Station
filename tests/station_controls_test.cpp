@@ -190,7 +190,38 @@ int run(unsigned sessions, unsigned first, Bug bug, bool tell) {
 }
 }
 
+// Custom at cars and places you drive past: every combination, against the rule in words.
+bool passing_ok() {
+    for (int m = 0; m < 64; ++m) {
+        const auto on = [m](int bit) { return (m >> bit & 1) != 0; };
+        const fm::PassingCustom p{on(0), on(1), on(2), on(3), on(4), on(5)};
+        bool want = true;
+        if (!p.game_sound || !p.heard) want = false;   // nothing in the game plays Custom
+        if (!p.in_vehicle) want = false;               // on foot: the rule there decides
+        if (p.own_car) want = false;                   // your own radio on Custom runs it already
+        if (!p.world_mix) want = false;                // cars and places don't pick Custom
+        if (p.streaming_app) want = false;             // an app isn't started for a car that passes
+        if (p.plays() != want) { std::printf("FAIL: passing cars, case %d\n", m); return false; }
+    }
+    return fm::PassingCustom{true, true, false, true, false, true}.plays();
+}
+
+// Which of the game's picks world mix may replace: every combination, against the rule in words.
+bool world_pick_ok() {
+    for (int m = 0; m < 16; ++m) {
+        const auto on = [m](int bit) { return (m >> bit & 1) != 0; };
+        const fm::WorldPick p{on(0), on(1), on(2), on(3)};
+        bool want = false;
+        if (p.script) want = true;                // what a mission asks for is what plays
+        if (p.car && p.yours) want = true;        // your car's radio is yours
+        if (p.car && p.mission) want = true;      // a mission's car keeps its station
+        if (p.stays() != want) { std::printf("FAIL: world picks, case %d\n", m); return false; }
+    }
+    return !fm::WorldPick{false, true, false, false}.stays() && !fm::WorldPick{}.stays();   // traffic, places
+}
+
 int main(int argc, char** argv) {
+    if (!passing_ok() || !world_pick_ok()) return 1;
     if (argc > 2) return run(1, unsigned(std::atoi(argv[2])), Bug::none, true) != 0;
     const unsigned n = argc > 1 ? unsigned(std::atoi(argv[1])) : 3000;
     if (const int bad = run(n, 1, Bug::none, true)) {

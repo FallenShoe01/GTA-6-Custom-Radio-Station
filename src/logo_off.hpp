@@ -65,8 +65,10 @@ constexpr uint64_t ui_texture_key(std::string_view name)
 // The keys VISE's documentation gives, and radio_mudclub as it is in the game's ttdb_ui.ttpf (1.0.2.1).
 static_assert(ui_texture_key("loading_screen_01") == 0x4139DEC467B6636Bull);
 static_assert(ui_texture_key("radio_mudclub") == 0x4565E7460CD71E92ull);
-// radio_mudclub: Custom's logo on the wheel.
-constexpr uint64_t kCustomLogoAsset = ui_texture_key("radio_mudclub");
+// Custom's logo on the wheel: a key of its own, which Custom's place on the wheel asks for and VISE's on / off
+// pictures are bound to. It used to be radio_mudclub (Thrillbilly Mud Club Radio, the station Custom's logo was
+// copied from), but the Mud Club race puts that station on the wheel, and it then showed Custom's logo (#132).
+constexpr uint64_t kCustomLogoAsset = ui_texture_key("gta6cr_custom_slot");
 
 // "<logo>-off.png" beside the logo file, or "" when there is none.
 std::wstring logo_off_file(const std::wstring& logo);
