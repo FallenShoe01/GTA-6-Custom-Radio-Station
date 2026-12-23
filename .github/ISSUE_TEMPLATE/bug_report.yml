@@ -10,6 +10,8 @@ body:
         Play until the problem happens, close the game, then take the log.
 
         **Reports without a radio.log are closed automatically after 3 days.** Writing "no log" in the box doesn't count.
+
+        No radio.log at all? Then the mod didn't start: please use the **Mod doesn't load** form instead.
   - type: textarea
     id: what
     attributes:

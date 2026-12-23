@@ -1,0 +1,58 @@
+name: Mod doesn't load
+description: GTA6 Custom Radio doesn't start at all on your runner (there's no radio.log)
+labels: ["doesn't load"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form only if the mod doesn't start at all: there's **no radio.log** in the **gta6-custom-radio** folder
+        (next to `gta6-custom-radio.asi`) after playing. If there is a radio.log, please use **Bug report** instead.
+  - type: input
+    id: runner
+    attributes:
+      label: Runner
+      description: The program you start the game with.
+      placeholder: "vodka, LarpMoreBetter, dilih-stable, Jaxe, ViceMods 6, AURA..."
+    validations:
+      required: true
+  - type: input
+    id: runner_version
+    attributes:
+      label: Runner version
+      description: The version of that runner, as on its download or in its window.
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: input
+    id: vise
+    attributes:
+      label: VISE version (if you know it)
+      placeholder: "0.9.5"
+  - type: input
+    id: version
+    attributes:
+      label: Mod version
+      placeholder: "2.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install the mod?
+      options:
+        - The installer (Install-GTA6-Custom-Radio.cmd)
+        - By hand, from the ZIP
+        - Through a mod loader (ViceMods, Vice Mods and others)
+        - Not sure
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you did and what you see (or don't see) in game. Do other VISE mods load?
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Screenshots
+      description: A screenshot of your plugins folder helps a lot (optional).
