@@ -16,7 +16,7 @@ try {
         $code.Substring($pos + $marker.Length), [ref]$tokens, [ref]$errors)
     if ($errors) { throw $errors[0] }
     foreach ($name in 'Copy-ModFiles','Get-InstalledModVersion','Get-VersionText','New-WorkDir','Find-ModPayload','Get-RadioLayout','Test-RadioLayout','Install-Mod','Get-ViseState','Select-ViseMode','Set-LarpMnk',
-            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Remove-KeroseneLeftovers','Resolve-RunnerDir','Get-RunnerExesInDir') {
+            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Test-ViseLoader','Remove-KeroseneLeftovers','Resolve-RunnerDir','Get-RunnerExesInDir') {
         $fn = $ast.Find({ param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $false)
@@ -383,6 +383,12 @@ try {
     if ((Test-RadioLayout (Get-RadioLayout $nerr.FullName)) -or (Get-Content "$nerr\xinput1_4.dll") -ne 'existing loader') {
         throw 'Unattended install risked replacing the loader'
     }
+    # VISE's own loader left without the rest of VISE (a runner update kept it and its backup, #143): VISE repairs it.
+    $left=New-Item -ItemType Directory -Path "$root\Leftover\bin" -Force
+    Set-Content "$left\xinput1_4.dll" 'MZ vise_xinput_proxy_marker'
+    Set-Content "$left\xinput1_4.dll.pre-vise.bak" 'the runner''s own loader'
+    if (!(Test-ViseLoader "$left\xinput1_4.dll") -or (Test-ViseLoader "$nerr\xinput1_4.dll")) { throw 'VISE loader not told apart' }
+    if (!(Test-RadioLayout (Get-RadioLayout $left.FullName))) { throw 'Stopped on VISE''s own leftover loader' }
     $line = ($code -split '\r?\n' | Where-Object { $_ -match '^\$LARP_EXES\s*=' } | Select-Object -First 1)
     $LARP_EXES = [regex]::Matches($line, "'([^']+\.exe)'") | ForEach-Object { $_.Groups[1].Value }
     $Interactive = $false
