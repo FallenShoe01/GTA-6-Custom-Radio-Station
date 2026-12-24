@@ -52,7 +52,7 @@ bool g_custom = false;       // Custom's logo comes from VISE (logo_pictures_sta
 struct StationPicture {
     Picture p;
     std::string name;
-    uint64_t asset = 0;      // the key the station's place on the wheel asks for (that of the picture's name)
+    uint64_t asset = 0;      // the key the station's place on the wheel asks for (its slot, pointed at a picture)
     bool done = false;       // loaded, or its fallback (Custom's logo) bound
     int index = 0;           // the station's number (1 = your first station)
     bool plain = false;      // no logo of its own: Custom's picture, until a song cover takes its place (#145)
@@ -484,7 +484,9 @@ std::vector<uint64_t> logo_pictures_stations(LogFn log, const std::vector<std::w
         StationPicture& s = g_stations.emplace_back();
         s.index = int(i);
         s.name = "gta6cr_station_" + std::to_string(i);
-        s.asset = ui_texture_key(s.name);   // what VISE keys the picture by
+        // The station's place on the wheel asks for a slot of its own, which VISE points at its logo (or its song's
+        // cover). Asking for the logo's own name made VISE always answer with the logo, so a cover never showed.
+        s.asset = ui_texture_key("gta6cr_station_slot_" + std::to_string(i));
         // No logo of its own: a place of its own all the same, showing Custom's picture until a song's cover
         // takes it (wheel_cover, #145). Its place asks for it once the picture is bound (logo_off_tick).
         s.plain = logos[i].empty() || GetFileAttributesW(logos[i].c_str()) == INVALID_FILE_ATTRIBUTES;
@@ -529,8 +531,11 @@ void logo_off_tick(double dt, bool off)
             continue;
         }
         if (load(s.p)) {
+            const vise_status_t st = g_ui.picture_bind(g_ui.ctx, s.asset, s.p.key);
+            if (st == VISE_ERR_UNAVAILABLE) break;   // not this moment: again next time
             s.done = true;
-            LOG("logo: %s's logo comes from VISE's pictures", s.name.c_str());
+            if (st == VISE_OK) LOG("logo: %s's logo comes from VISE's pictures", s.name.c_str());
+            else LOG("logo: VISE loaded %s's logo but didn't put it on its place (status %d)", s.name.c_str(), (int)st);
             continue;
         }
         if (!s.p.failed) break;   // not this moment: again next time
@@ -568,7 +573,7 @@ void logo_off_stop()
         if (g_covers[i]->key)
             if (StationPicture* s = station_at(int(i))) g_ui.picture_bind(g_ui.ctx, s->asset, 0);
     for (StationPicture& s : g_stations) {
-        if ((s.p.failed || s.plain) && s.done) g_ui.picture_bind(g_ui.ctx, s.asset, 0);
+        if (s.done) g_ui.picture_bind(g_ui.ctx, s.asset, 0);
         if (s.p.key && g_ui.picture_release(g_ui.ctx, s.p.key) == VISE_OK) s.p.key = 0;
         if (!s.p.key) DeleteFileW(s.p.file.c_str());
     }
