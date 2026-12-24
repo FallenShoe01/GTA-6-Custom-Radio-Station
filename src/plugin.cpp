@@ -1014,6 +1014,13 @@ std::string file_version(const std::wstring& path)
     return {};
 }
 
+// Reads memory that may not be there (false instead of a crash).
+bool seh_read(const void* a, void* out, size_t n)
+{
+    __try { memcpy(out, a, n); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 // The exact VISE in use, for bug reports: vise_core.dll's version, its vise-bundle.json, and the VISE plugins
 // next to this one (vise-textures.asi shows station logos on the wheel).
 void log_vise_install(const std::wstring& plugins)
@@ -1059,6 +1066,51 @@ void log_vise_install(const std::wstring& plugins)
         FindClose(h);
     }
     logf("vise: its plugins here: %s", found.empty() ? "none" : found.c_str());
+    // The three game functions VISE patches to show pictures on the game's menus and wheel (its picture override).
+    // When their first bytes aren't the game's own, VISE leaves pictures off (#141, vodka 0.9.1): this shows what
+    // is there instead, and whose jump, if one.
+    if (uint8_t* base = fm::find_game_base()) {
+        static const struct { const char* name; uint32_t rva; } kSites[] = {
+            {"asset", 0x4037A10u}, {"ready", 0x13B8A20u}, {"size", 0x15BE960u}};
+        for (const auto& site : kSites) {
+            const uint8_t* p = base + site.rva;
+            uint8_t b[20] = {};
+            if (!seh_read(p, b, sizeof b)) {
+                logf("vise: picture site %s (game+%X) can't be read", site.name, site.rva);
+                continue;
+            }
+            char hex[3 * sizeof b + 1] = {};
+            for (size_t i = 0; i < sizeof b; ++i) snprintf(hex + 3 * i, 4, "%02X ", b[i]);
+            const uint8_t* to = nullptr;
+            if (b[0] == 0xE9) to = p + 5 + *reinterpret_cast<const int32_t*>(b + 1);
+            else if (b[0] == 0xFF && b[1] == 0x25) {
+                const uint8_t* slot = p + 6 + *reinterpret_cast<const int32_t*>(b + 2);
+                uintptr_t t = 0;
+                if (seh_read(slot, &t, sizeof t)) to = reinterpret_cast<const uint8_t*>(t);
+            } else if (b[0] == 0x48 && b[1] == 0xB8 && b[10] == 0xFF && b[11] == 0xE0) {   // mov rax, imm64; jmp rax
+                to = reinterpret_cast<const uint8_t*>(*reinterpret_cast<const uintptr_t*>(b + 2));
+            }
+            std::string who;
+            if (to) {
+                HMODULE m = nullptr;
+                wchar_t path[MAX_PATH] = {};
+                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       reinterpret_cast<LPCWSTR>(to), &m) && GetModuleFileNameW(m, path, MAX_PATH)) {
+                    std::wstring w = path;
+                    who = narrow(w.substr(w.find_last_of(L"\\/") + 1));
+                    char off[32];
+                    snprintf(off, sizeof off, "+%llX", (unsigned long long)(to - reinterpret_cast<const uint8_t*>(m)));
+                    who += off;
+                } else {
+                    char a[32];
+                    snprintf(a, sizeof a, "%p (no module)", (const void*)to);
+                    who = a;
+                }
+            }
+            logf("vise: picture site %s (game+%X): %s%s%s", site.name, site.rva, hex, to ? "-> jumps to " : "",
+                 who.c_str());
+        }
+    }
     if (!textures) logf("vise: no vise-textures.asi here: station logos and song covers can't show on the wheel");
 }
 
