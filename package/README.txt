@@ -453,7 +453,7 @@ detected, choose 1 to install VISE unless your runner provides its own compatibl
 loader.
 
 Custom Radio has been tested with VISE 0.4.0, 0.5.0, 0.5.2, 0.6.2, 0.7.1, 0.8.0,
-0.9.0, 0.9.1, 0.9.5, 0.9.7 and 0.9.8. The newest, 0.9.8, is recommended. Update
+0.9.0, 0.9.1, 0.9.5, 0.9.7, 0.9.8 and 0.9.10. The newest, 0.9.10, is recommended. Update
 Custom Radio before VISE, or both together: Custom Radio 1.9.2 and older can't
 open their settings on VISE 0.9. If one of these is already working, choose 2 to
 update just the radio. Other versions may work. If setup reports an incompatible
