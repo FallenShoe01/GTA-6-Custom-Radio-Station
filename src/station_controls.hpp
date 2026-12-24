@@ -31,6 +31,17 @@ struct WorldPick {
     bool stays() const { return script || (car && (yours || mission)); }
 };
 
+// A station that plays an app (Spotify, Apple Music, TIDAL, the Media app). The app is one player, yours: other radios
+// can share what it plays while you listen, but they don't start it. Without you, a car given that station is silent.
+struct AppStation {
+    static constexpr Ms kVisit = 4000;   // a short visit to another station doesn't pause the app
+    bool app = false;                    // it plays an app now (false: files, YouTube, streams)
+    bool yours = false;                  // your car's radio is on it, playing
+    bool world_picks() const { return !app || yours; }   // may cars and places be given it
+    // A station of your own that is heard nearby: does its music run? left = how long ago your car's radio was on it.
+    bool runs(bool heard, bool in_vehicle, Ms left) const { return heard && (!app || yours || !in_vehicle || left < kVisit); }
+};
+
 // A station is its index among your own stations; -1 is Custom.
 struct StationControls {
     int cur = -1;        // the station whose engine the controls, song bar and card follow

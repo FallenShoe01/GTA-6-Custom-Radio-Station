@@ -91,6 +91,7 @@ int share_for(bool place)
 std::atomic<int> g_nown{0};
 std::atomic<int> g_own_mode[kMaxExtraStations + 1];
 std::atomic<int> g_own_share[kMaxExtraStations + 1];
+std::atomic<bool> g_unheard[kMaxExtraStations + 1];   // not handed out now: an app station you aren't listening to
 
 Mode mode_of(int i)
 {
@@ -104,17 +105,19 @@ bool any_hooks_needed()
         if (mode_of(i) != Mode::genre) return true;
     return false;
 }
-// Each station's chance in 1/100 % (cars or places); 0 for a station that is not in "any" mode.
-void shares_bp(bool place, int* bp, int n)
+// Each station's chance in 1/100 % (cars or places); 0 for a station that is not in "any" mode. now: 0 too for one
+// that can't be heard from other radios at the moment.
+void shares_bp(bool place, int* bp, int n, bool now = false)
 {
+    const auto any = [now](int i) { return mode_of(i) == Mode::any && !(now && g_unheard[i].load(std::memory_order_relaxed)); };
     int unset = 0;
     for (int i = 0; i <= n; ++i)
-        if (mode_of(i) == Mode::any && (i == 0 || g_own_share[i].load(std::memory_order_relaxed) < 0)) ++unset;
+        if (any(i) && (i == 0 || g_own_share[i].load(std::memory_order_relaxed) < 0)) ++unset;
     const int pool = share_for(place) * 100;
     long sum = 0;
     for (int i = 0; i <= n; ++i) {
         const int own = i >= 1 ? g_own_share[i].load(std::memory_order_relaxed) : -1;
-        bp[i] = mode_of(i) != Mode::any ? 0 : own >= 0 ? own * 100 : unset ? pool / unset : 0;
+        bp[i] = !any(i) ? 0 : own >= 0 ? own * 100 : unset ? pool / unset : 0;
         sum += bp[i];
     }
     if (sum > 10000)   // more than every pick: scaled down so they share all of them
@@ -183,10 +186,11 @@ uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what, bool place
     // The Mud Club's background cars and speakers are nobody's in particular; its broadcast stays there too (#132).
     if (wheel_station_hash((uintptr_t)st) == kMudClubHash) return st;
     int bp[kMaxExtraStations + 1];
-    shares_bp(place, bp, n);
+    shares_bp(place, bp, n, true);
     const int pick = roll(mix64(who * 31 + mix64(what) + mix64(st)), bp, n);
     // Hand the game one of ours only while it is really in the station list (it can drop out until re-added).
-    if (pick >= 0) {
+    // (An answer kept from a moment ago may name a station that can't be heard any more.)
+    if (pick >= 0 && !g_unheard[pick].load(std::memory_order_relaxed)) {
         const uintptr_t ours = wheel_native_station(pick);
         if (ours && wheel_station_on_wheel(ours)) st = ours;
     }
@@ -435,6 +439,11 @@ void world_mix_set_custom_off(LogFn L, bool off)
     if (!g_hooks_allowed.load()) return;
     if (any_hooks_needed() && !install(L)) { g_hooks_needed = false; return; }
     g_hooks_needed = any_hooks_needed();
+}
+
+void world_mix_set_unheard(int station, bool unheard)
+{
+    if (station >= 0 && station <= kMaxExtraStations) g_unheard[station].store(unheard, std::memory_order_relaxed);
 }
 
 void world_mix_set_shares(int cars, int places)

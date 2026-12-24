@@ -220,8 +220,26 @@ bool world_pick_ok() {
     return !fm::WorldPick{false, true, false, false}.stays() && !fm::WorldPick{}.stays();   // traffic, places
 }
 
+// Stations that play an app: every combination, against the rule in words.
+bool app_station_ok() {
+    for (int m = 0; m < 32; ++m) {
+        const auto on = [m](int bit) { return (m >> bit & 1) != 0; };
+        const fm::AppStation a{on(0), on(1)};
+        const bool heard = on(2), in_vehicle = on(3);
+        const Ms left = on(4) ? 60000 : 1000;
+        bool runs = heard;                                                   // nothing plays it: it stops
+        if (a.app && in_vehicle && !a.yours && left == 60000) runs = false;  // a passing car doesn't start the app
+        const bool picks = a.app ? a.yours : true;
+        if (a.runs(heard, in_vehicle, left) != runs || a.world_picks() != picks) {
+            std::printf("FAIL: app stations, case %d\n", m);
+            return false;
+        }
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
-    if (!passing_ok() || !world_pick_ok()) return 1;
+    if (!passing_ok() || !world_pick_ok() || !app_station_ok()) return 1;
     if (argc > 2) return run(1, unsigned(std::atoi(argv[2])), Bug::none, true) != 0;
     const unsigned n = argc > 1 ? unsigned(std::atoi(argv[1])) : 3000;
     if (const int bad = run(n, 1, Bug::none, true)) {
