@@ -16,7 +16,7 @@ try {
         $code.Substring($pos + $marker.Length), [ref]$tokens, [ref]$errors)
     if ($errors) { throw $errors[0] }
     foreach ($name in 'Copy-ModFiles','Get-InstalledModVersion','Get-VersionText','New-WorkDir','Find-ModPayload','Get-RadioLayout','Test-RadioLayout','Install-Mod','Get-ViseState','Select-ViseMode','Set-LarpMnk',
-            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Test-ViseLoader','Get-ExeFilesSafe','Remove-KeroseneLeftovers','Resolve-RunnerDir','Get-RunnerExesInDir') {
+            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Test-ViseLoader','Get-ExeFilesSafe','Test-LocalFolder','Remove-KeroseneLeftovers','Resolve-RunnerDir','Get-RunnerExesInDir') {
         $fn = $ast.Find({ param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $false)
@@ -397,6 +397,7 @@ try {
     $found=@(Get-ExeFilesSafe "$root\Search" 5 | ForEach-Object { $_.Name })
     if ($found -notcontains 'vodka.exe' -or $found -contains 'deep.exe') { throw "Runner search: $($found -join ',')" }
     if (@(Get-ExeFilesSafe "$root\NotThere" 5).Count -ne 0) { throw 'Runner search on a missing folder' }
+    if (!(Test-LocalFolder "$root\Search") -or (Test-LocalFolder '\\nas\share') -or (Test-LocalFolder "$root\NotThere")) { throw 'Local folder check' }
     $line = ($code -split '\r?\n' | Where-Object { $_ -match '^\$LARP_EXES\s*=' } | Select-Object -First 1)
     $LARP_EXES = [regex]::Matches($line, "'([^']+\.exe)'") | ForEach-Object { $_.Groups[1].Value }
     $Interactive = $false

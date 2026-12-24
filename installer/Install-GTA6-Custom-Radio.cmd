@@ -187,6 +187,16 @@ function Resolve-RunnerDir([string]$raw) {
     return $p
 }
 
+# True for a folder that exists on this PC's own drives (not a network share, which may be off: #143 follow-up).
+function Test-LocalFolder([string]$path) {
+    try {
+        if ([string]::IsNullOrWhiteSpace($path) -or $path.StartsWith('\\')) { return $false }
+        $drive = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($path))
+        if ($drive.DriveType -ne [System.IO.DriveType]::Fixed -and $drive.DriveType -ne [System.IO.DriveType]::Removable) { return $false }
+        return [System.IO.Directory]::Exists($path)
+    } catch { return $false }
+}
+
 # The .exe files in `root` and up to `depth` folders below it. A folder that can't be read (a link to a network
 # share that isn't there, no permission...) is skipped instead of stopping the whole search; links aren't followed.
 function Get-ExeFilesSafe([string]$root, [int]$depth) {
@@ -230,15 +240,17 @@ function Find-RunnerFolders {
         (Join-Path $env:USERPROFILE 'Documents'), (Join-Path $env:USERPROFILE 'Games'),
         (Join-Path $env:LOCALAPPDATA 'cnf-larp'), (Join-Path $env:LOCALAPPDATA 'Programs')
     )
-    foreach ($drive in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
-        if ($drive.Root) {
-            $roots += (Join-Path $drive.Root 'Games')
-            $roots += (Join-Path $drive.Root 'GTA6')
-            $roots += (Join-Path $drive.Root 'GTA 6')
-        }
+    # Local drives only: a network drive (a NAS that is off) can't be reached and stopped the installer.
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq [System.IO.DriveType]::Fixed }) } catch { }
+    foreach ($drive in $drives) {
+        $root = $drive.RootDirectory.FullName
+        $roots += (Join-Path $root 'Games')
+        $roots += (Join-Path $root 'GTA6')
+        $roots += (Join-Path $root 'GTA 6')
     }
     foreach ($root in $roots) {
-        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        if (-not (Test-LocalFolder $root)) { continue }
         foreach ($f in @(Get-ExeFilesSafe $root 5)) {
             if (Test-RunnerExeName $f.Name) { & $add $f.DirectoryName }
         }
