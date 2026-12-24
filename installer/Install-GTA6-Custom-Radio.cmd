@@ -200,9 +200,10 @@ function Test-LocalFolder([string]$path) {
 # The .exe files in `root` and up to `depth` folders below it. A folder that can't be read (a link to a network
 # share that isn't there, no permission...) is skipped instead of stopping the whole search; links aren't followed.
 function Get-ExeFilesSafe([string]$root, [int]$depth) {
+    # Returned unrolled (no leading comma), so @(...) around a call holds the files, not one array.
     $out = New-Object System.Collections.Generic.List[System.IO.FileInfo]
     $todo = New-Object System.Collections.Generic.Stack[object]
-    try { $todo.Push(@((New-Object System.IO.DirectoryInfo $root), 0)) } catch { return ,$out.ToArray() }
+    try { $todo.Push(@((New-Object System.IO.DirectoryInfo $root), 0)) } catch { return $out.ToArray() }
     while ($todo.Count -gt 0) {
         $item = $todo.Pop()
         $dir = $item[0]
@@ -216,7 +217,7 @@ function Get-ExeFilesSafe([string]$root, [int]$depth) {
             }
         } catch { }
     }
-    return ,$out.ToArray()
+    return $out.ToArray()
 }
 
 function Find-RunnerFolders {
