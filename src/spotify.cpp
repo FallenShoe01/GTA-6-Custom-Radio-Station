@@ -802,6 +802,10 @@ void run()
                 // No delayed Play after a different request arrived while Windows enumerated sessions.
                 if (starting && (g_playback.load().packed() != request.packed() ||
                                  activation != g_selection.current() || g_quit)) continue;
+                if (native && starting && last_play != -1 && ready == SpotifyMixerCheck::ready && !check.found) {
+                    fast_scan_until = GetTickCount64() + 2000;   // turned down as soon as its new stream appears
+                    L("media: Spotify closed its sound while paused; it's asked to play and turned down when its sound opens");
+                }
                 if (ready == SpotifyMixerCheck::stop) {
                     last_play = want; // retry only after another deliberate pause/play or source change
                     L("media: Spotify resume skipped: no verified quiet mixer session after 2 s");

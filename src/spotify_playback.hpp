@@ -49,6 +49,12 @@ struct SpotifyMixerCheck {
             return ready;
         }
         if (!deadline) deadline = now + 2000;
+        // Paused for some minutes, Spotify closes its sound stream and only opens a new one when it plays:
+        // waiting for it would never end. A stream that is there but can't be turned down still blocks.
+        if (!found && !failed && now + 1500 >= deadline) {
+            deadline = 0;
+            return ready;
+        }
         return now < deadline ? wait : stop;
     }
 };
