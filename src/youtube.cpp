@@ -1,4 +1,5 @@
 // youtube.cpp  --  YouTube / YouTube Music playlists for the Custom station (see youtube.hpp).
+#include "unzip.hpp"
 #include "youtube.hpp"
 #include "json_lite.hpp"
 #include "server_music.hpp"
@@ -375,24 +376,35 @@ void remove_tree(const std::wstring& dir)
     RemoveDirectoryW(dir.c_str());
 }
 
-// Downloads a zip and takes one exe out of it (Windows' own tar.exe unpacks zips).
+// Downloads a zip and takes one exe out of it: with Windows' own tar.exe, or, where there is none (Wine and Proton,
+// issue #147) or it fails, with the mod's own zip reader.
 bool fetch_from_zip(const std::wstring& url, const std::wstring& exe, const char* what)
 {
     const std::wstring zip = g_tools + L"\\" + exe + L".zip";
     const std::wstring tmp = g_tools + L"\\unpack-" + exe;
     L("youtube: downloading %s ...", what);
     if (!download(url, zip)) { L("youtube: could not download %s", what); return false; }
-    remove_tree(tmp);
-    CreateDirectoryW(tmp.c_str(), nullptr);
-    wchar_t sys[MAX_PATH];
+    bool ok = false;
+    wchar_t sys[MAX_PATH] = {};
     GetSystemDirectoryW(sys, MAX_PATH);
-    std::string out;
-    DWORD code = 1;
-    run(q(std::wstring(sys) + L"\\tar.exe") + L" -xf " + q(zip) + L" -C " + q(tmp), out, 600000, &code);
-    std::wstring found;
-    bool ok = find_file(tmp, exe, found) &&
-              MoveFileExW(found.c_str(), (g_tools + L"\\" + exe).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
-    remove_tree(tmp);
+    const std::wstring tar = std::wstring(sys) + L"\\tar.exe";
+    if (exists(tar)) {
+        remove_tree(tmp);
+        CreateDirectoryW(tmp.c_str(), nullptr);
+        std::string out;
+        DWORD code = 1;
+        run(q(tar) + L" -xf " + q(zip) + L" -C " + q(tmp), out, 600000, &code);
+        std::wstring found;
+        ok = find_file(tmp, exe, found) &&
+             MoveFileExW(found.c_str(), (g_tools + L"\\" + exe).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+        remove_tree(tmp);
+    }
+    if (!ok) {
+        std::string err;
+        ok = fm::unzip_file(zip, narrow(exe), g_tools + L"\\" + exe, err);
+        if (!ok) L("youtube: the mod's own unpacking of %s failed: %s", what, err.c_str());
+        else if (!exists(tar)) L("youtube: %s unpacked by the mod (Windows' tar.exe isn't here)", what);
+    }
     DeleteFileW(zip.c_str());
     L(ok ? "youtube: %s ready" : "youtube: could not unpack %s", what);
     return ok;
