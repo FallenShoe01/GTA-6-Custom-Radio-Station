@@ -16,7 +16,7 @@ try {
         $code.Substring($pos + $marker.Length), [ref]$tokens, [ref]$errors)
     if ($errors) { throw $errors[0] }
     foreach ($name in 'Copy-ModFiles','Get-InstalledModVersion','Get-VersionText','New-WorkDir','Find-ModPayload','Get-RadioLayout','Test-RadioLayout','Install-Mod','Get-ViseState','Select-ViseMode','Set-LarpMnk',
-            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Test-ViseLoader','Remove-KeroseneLeftovers','Resolve-RunnerDir','Get-RunnerExesInDir') {
+            'Invoke-Install','Invoke-Uninstall','Repair-ViseLoader','Test-ViseLoader','Get-ExeFilesSafe','Remove-KeroseneLeftovers','Resolve-RunnerDir','Get-RunnerExesInDir') {
         $fn = $ast.Find({ param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $false)
@@ -389,6 +389,14 @@ try {
     Set-Content "$left\xinput1_4.dll.pre-vise.bak" 'the runner''s own loader'
     if (!(Test-ViseLoader "$left\xinput1_4.dll") -or (Test-ViseLoader "$nerr\xinput1_4.dll")) { throw 'VISE loader not told apart' }
     if (!(Test-RadioLayout (Get-RadioLayout $left.FullName))) { throw 'Stopped on VISE''s own leftover loader' }
+    # The runner search finds .exe files a few folders down and keeps going past folders it can't read (#143 follow-up).
+    $tree=New-Item -ItemType Directory -Path "$root\Search\a\b" -Force
+    Set-Content "$tree\vodka.exe" 'x'
+    New-Item -ItemType Directory -Path "$root\Search\a\b\c\d\e\f" -Force | Out-Null
+    Set-Content "$root\Search\a\b\c\d\e\f\deep.exe" 'x'
+    $found=@(Get-ExeFilesSafe "$root\Search" 5 | ForEach-Object { $_.Name })
+    if ($found -notcontains 'vodka.exe' -or $found -contains 'deep.exe') { throw "Runner search: $($found -join ',')" }
+    if (@(Get-ExeFilesSafe "$root\NotThere" 5).Count -ne 0) { throw 'Runner search on a missing folder' }
     $line = ($code -split '\r?\n' | Where-Object { $_ -match '^\$LARP_EXES\s*=' } | Select-Object -First 1)
     $LARP_EXES = [regex]::Matches($line, "'([^']+\.exe)'") | ForEach-Object { $_.Groups[1].Value }
     $Interactive = $false

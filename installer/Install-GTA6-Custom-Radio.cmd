@@ -187,6 +187,28 @@ function Resolve-RunnerDir([string]$raw) {
     return $p
 }
 
+# The .exe files in `root` and up to `depth` folders below it. A folder that can't be read (a link to a network
+# share that isn't there, no permission...) is skipped instead of stopping the whole search; links aren't followed.
+function Get-ExeFilesSafe([string]$root, [int]$depth) {
+    $out = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    $todo = New-Object System.Collections.Generic.Stack[object]
+    try { $todo.Push(@((New-Object System.IO.DirectoryInfo $root), 0)) } catch { return ,$out.ToArray() }
+    while ($todo.Count -gt 0) {
+        $item = $todo.Pop()
+        $dir = $item[0]
+        $level = [int]$item[1]
+        try { foreach ($f in $dir.EnumerateFiles('*.exe')) { $out.Add($f) } } catch { }
+        if ($level -ge $depth) { continue }
+        try {
+            foreach ($sub in $dir.EnumerateDirectories()) {
+                if ($sub.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+                $todo.Push(@($sub, ($level + 1)))
+            }
+        } catch { }
+    }
+    return ,$out.ToArray()
+}
+
 function Find-RunnerFolders {
     $seen = @{}
     $list = New-Object System.Collections.Generic.List[string]
@@ -217,7 +239,7 @@ function Find-RunnerFolders {
     }
     foreach ($root in $roots) {
         if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-        foreach ($f in @(Get-ChildItem -LiteralPath $root -Filter '*.exe' -File -Recurse -Depth 5 -ErrorAction SilentlyContinue)) {
+        foreach ($f in @(Get-ExeFilesSafe $root 5)) {
             if (Test-RunnerExeName $f.Name) { & $add $f.DirectoryName }
         }
     }
