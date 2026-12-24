@@ -1,6 +1,19 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC, WMA), YouTube / YouTube Music playlists, SoundCloud links, your Plex or Subsonic server, Spotify, Apple Music or TIDAL on it.
 
+### New in 2.0.4
+
+**Hotfix for YouTube on Linux / Proton.** Built for VISE 0.9.10, the newest.
+
+**Fixes**
+
+- **YouTube links still failed under Wine / Proton** with "Security validation failure: unexpected name of application's home directory". yt-dlp's usual exe can't unpack itself there, so on Linux the mod now downloads yt-dlp's ready-unpacked Windows build instead, and renews it every week. Issue #147, reported by Error-Cezar.
+
+**Updating:** Close the game and run this release's installer (just `Install-GTA6-Custom-Radio.cmd` is enough: it downloads the newest version). Choose **[1] Install / Update**, then **[2] Custom Radio only** at the VISE prompt if you already have VISE 0.9.10. Your music, settings and links stay in place. [Installation guide](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/v2.0.4/README.md#install-or-update)
+
+<details>
+<summary>Previous release (2.0.3)</summary>
+
 ### New in 2.0.3
 
 **Song covers on the wheel, clubs that play your music, and fixes.** Built for VISE 0.9.10, the newest.
@@ -22,6 +35,8 @@ Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC, WMA), YouTube / YouTu
 - **The installer stopped with "The network path was not found"** when a network drive (such as a NAS) was off. It now only searches this PC's own drives.
 
 **Updating:** Close the game and run this release's installer (just `Install-GTA6-Custom-Radio.cmd` is enough: it downloads the newest version). Choose **[1] Install / Update**, then **[2] Custom Radio only** at the VISE prompt if you already have VISE 0.9.10. Your music, settings and links stay in place. [Installation guide](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/blob/v2.0.3/README.md#install-or-update)
+
+</details>
 
 <details>
 <summary>Previous release (2.0.2)</summary>

@@ -134,7 +134,7 @@ void flush_log_to_host()
 
 // ---- config ------------------------------------------------------------------------------
 
-constexpr const char* kModVersion = "2.0.3";   // also VERSION and lyrics.cpp's user agent
+constexpr const char* kModVersion = "2.0.4";   // also VERSION and lyrics.cpp's user agent
 
 struct Config {
     bool radio_off_mode = false;     // mode=radio_off
