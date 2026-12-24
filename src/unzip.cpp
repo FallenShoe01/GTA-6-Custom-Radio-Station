@@ -235,9 +235,18 @@ bool inflate_raw(const uint8_t* in, size_t len, std::vector<uint8_t>& out)
     return true;
 }
 
-bool zip_extract(const uint8_t* data, size_t size, const std::string& name, std::vector<uint8_t>& out, std::string& err)
+namespace {
+struct Entry {
+    std::string name;
+    uint16_t method = 0;
+    uint32_t crc = 0;
+    uint64_t csize = 0, usize = 0, start = 0;
+};
+
+// The zip's files, from its central directory.
+bool zip_entries(const uint8_t* data, size_t size, std::vector<Entry>& list, std::string& err)
 {
-    out.clear();
+    list.clear();
     if (size < 22) { err = "not a zip"; return false; }
     // The end of central directory record, in the last 64 KiB.
     size_t eocd = SIZE_MAX;
@@ -253,47 +262,100 @@ bool zip_extract(const uint8_t* data, size_t size, const std::string& name, std:
             cd = u64(data + at + 48);
         }
     }
+    if (entries > 1000000) { err = "broken zip directory"; return false; }
     size_t p = size_t(cd);
     for (uint64_t e = 0; e < entries; ++e) {
         if (p + 46 > size || u32(data + p) != 0x02014b50u) { err = "broken zip directory"; return false; }
-        const uint16_t method = u16(data + p + 10);
-        const uint32_t crc = u32(data + p + 16);
-        uint64_t csize = u32(data + p + 20), usize = u32(data + p + 24);
+        Entry en;
+        en.method = u16(data + p + 10);
+        en.crc = u32(data + p + 16);
+        en.csize = u32(data + p + 20);
+        en.usize = u32(data + p + 24);
         const uint16_t nlen = u16(data + p + 28), xlen = u16(data + p + 30), clen = u16(data + p + 32);
         uint64_t local = u32(data + p + 42);
         if (p + 46 + nlen + xlen + clen > size) { err = "broken zip directory"; return false; }
-        const std::string entry(reinterpret_cast<const char*>(data + p + 46), nlen);
+        en.name.assign(reinterpret_cast<const char*>(data + p + 46), nlen);
         // zip64 sizes and offset, in the extra field, in this order, for those that are 0xFFFFFFFF.
         for (size_t x = p + 46 + nlen; x + 4 <= p + 46 + nlen + xlen;) {
             const uint16_t id = u16(data + x), n = u16(data + x + 2);
             if (x + 4 + n > p + 46 + nlen + xlen) break;
             if (id == 0x0001) {
                 size_t f = x + 4;
-                if (usize == 0xFFFFFFFFu && f + 8 <= x + 4 + n) { usize = u64(data + f); f += 8; }
-                if (csize == 0xFFFFFFFFu && f + 8 <= x + 4 + n) { csize = u64(data + f); f += 8; }
+                if (en.usize == 0xFFFFFFFFu && f + 8 <= x + 4 + n) { en.usize = u64(data + f); f += 8; }
+                if (en.csize == 0xFFFFFFFFu && f + 8 <= x + 4 + n) { en.csize = u64(data + f); f += 8; }
                 if (local == 0xFFFFFFFFu && f + 8 <= x + 4 + n) { local = u64(data + f); f += 8; }
             }
             x += 4 + n;
         }
         p += 46 + size_t(nlen) + xlen + clen;
-        if (!name_matches(entry, name)) continue;
         if (local + 30 > size || u32(data + local) != 0x04034b50u) { err = "broken zip entry"; return false; }
-        const uint64_t start = local + 30 + u16(data + local + 26) + u16(data + local + 28);
-        if (start + csize > size || usize > (uint64_t(1) << 32)) { err = "broken zip entry"; return false; }
-        out.reserve(size_t(usize));
-        if (method == 0) {
-            out.assign(data + start, data + start + csize);
-        } else if (method == 8) {
-            if (!inflate_raw(data + start, size_t(csize), out)) { err = "broken compressed data"; return false; }
-        } else {
-            err = "unsupported compression (method " + std::to_string(method) + ")";
-            return false;
-        }
-        if (out.size() != usize || crc32(out.data(), out.size()) != crc) { err = "the file in the zip doesn't check out"; return false; }
-        return true;
+        en.start = local + 30 + u16(data + local + 26) + u16(data + local + 28);
+        if (en.start + en.csize > size || en.usize > (uint64_t(1) << 32)) { err = "broken zip entry"; return false; }
+        list.push_back(std::move(en));
     }
+    return true;
+}
+
+bool read_entry(const uint8_t* data, const Entry& en, std::vector<uint8_t>& out, std::string& err)
+{
+    out.clear();
+    out.reserve(size_t(en.usize));
+    if (en.method == 0) {
+        out.assign(data + en.start, data + en.start + en.csize);
+    } else if (en.method == 8) {
+        if (!inflate_raw(data + en.start, size_t(en.csize), out)) { err = "broken compressed data in " + en.name; return false; }
+    } else {
+        err = "unsupported compression (method " + std::to_string(en.method) + ") in " + en.name;
+        return false;
+    }
+    if (out.size() != en.usize || crc32(out.data(), out.size()) != en.crc) {
+        err = en.name + " in the zip doesn't check out";
+        return false;
+    }
+    return true;
+}
+
+// A name that stays inside the folder it is unpacked into.
+bool safe_name(const std::string& n)
+{
+    if (n.empty() || n[0] == '/' || n[0] == '\\' || n.find(':') != std::string::npos) return false;
+    size_t at = 0;
+    while (at <= n.size()) {
+        size_t end = n.find_first_of("/\\", at);
+        if (end == std::string::npos) end = n.size();
+        if (n.compare(at, end - at, "..") == 0 && end - at == 2) return false;
+        at = end + 1;
+    }
+    return true;
+}
+} // namespace
+
+bool zip_extract(const uint8_t* data, size_t size, const std::string& name, std::vector<uint8_t>& out, std::string& err)
+{
+    out.clear();
+    std::vector<Entry> list;
+    if (!zip_entries(data, size, list, err)) return false;
+    for (const Entry& en : list)
+        if (name_matches(en.name, name)) return read_entry(data, en, out, err);
     err = name + " isn't in the zip";
     return false;
+}
+
+bool zip_extract_all(const uint8_t* data, size_t size,
+                     const std::function<bool(const std::string& name, const std::vector<uint8_t>& bytes)>& sink,
+                     std::string& err)
+{
+    std::vector<Entry> list;
+    if (!zip_entries(data, size, list, err)) return false;
+    for (const Entry& en : list)   // all names first: nothing is written from a zip with a bad one
+        if (!safe_name(en.name)) { err = "unsafe name in the zip: " + en.name; return false; }
+    std::vector<uint8_t> out;
+    for (const Entry& en : list) {
+        if (en.name.back() == '/' || en.name.back() == '\\') continue;   // a folder: made with its files
+        if (!read_entry(data, en, out, err)) return false;
+        if (!sink(en.name, out)) { if (err.empty()) err = "can't write " + en.name; return false; }
+    }
+    return true;
 }
 
 #ifdef _WIN32
@@ -330,6 +392,60 @@ bool unzip_file(const std::wstring& zip, const std::string& name, const std::wst
                 err = "can't write the file";
             }
         }
+        UnmapViewOfFile(view);
+    } else {
+        err = "can't read the zip";
+    }
+    if (map) CloseHandle(map);
+    CloseHandle(f);
+    return ok;
+}
+namespace {
+bool write_whole(const std::wstring& file, const std::vector<uint8_t>& bytes)
+{
+    const HANDLE o = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (o == INVALID_HANDLE_VALUE) return false;
+    size_t done = 0;
+    bool ok = true;
+    while (ok && done < bytes.size()) {
+        DWORD wrote = 0;
+        const DWORD chunk = DWORD(std::min<size_t>(bytes.size() - done, 1u << 24));
+        ok = WriteFile(o, bytes.data() + done, chunk, &wrote, nullptr) && wrote == chunk;
+        done += wrote;
+    }
+    CloseHandle(o);
+    return ok;
+}
+
+std::wstring widen(const std::string& s)
+{
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    std::wstring w(size_t(n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+    return w;
+}
+} // namespace
+
+bool unzip_all(const std::wstring& zip, const std::wstring& dir, std::string& err)
+{
+    const HANDLE f = CreateFileW(zip.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { err = "can't open the zip"; return false; }
+    LARGE_INTEGER sz{};
+    GetFileSizeEx(f, &sz);
+    const HANDLE map = sz.QuadPart > 0 ? CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr) : nullptr;
+    const void* view = map ? MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) : nullptr;
+    bool ok = false;
+    if (view) {
+        CreateDirectoryW(dir.c_str(), nullptr);
+        ok = zip_extract_all(static_cast<const uint8_t*>(view), size_t(sz.QuadPart),
+            [&](const std::string& name, const std::vector<uint8_t>& bytes) {
+                std::wstring rel = widen(name);
+                std::replace(rel.begin(), rel.end(), L'/', L'\\');
+                for (size_t at = rel.find(L'\\'); at != std::wstring::npos; at = rel.find(L'\\', at + 1))
+                    CreateDirectoryW((dir + L"\\" + rel.substr(0, at)).c_str(), nullptr);
+                return write_whole(dir + L"\\" + rel, bytes);
+            }, err);
         UnmapViewOfFile(view);
     } else {
         err = "can't read the zip";

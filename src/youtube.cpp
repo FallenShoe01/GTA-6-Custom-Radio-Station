@@ -288,9 +288,29 @@ std::wstring youtube_lang_arg()
     return arg;
 }
 
+// yt-dlp.exe unpacks itself into a temporary folder each time it starts, and under Wine / Proton its safety check
+// refuses that folder ("Security validation failure: unexpected name of application's home directory", #147). There,
+// yt-dlp's unpacked Windows build (yt-dlp_win.zip, a folder with yt-dlp.exe) is used instead, and also anywhere the
+// single exe has shown that error.
+bool on_wine()
+{
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    return wine;
+}
+std::atomic<bool> g_unpacked_ytdlp{false};   // the single exe failed that check here
+bool use_unpacked_ytdlp() { return on_wine() || g_unpacked_ytdlp.load(); }
+std::wstring ytdlp_dir() { return g_tools + L"\\yt-dlp-win"; }
+std::wstring ytdlp_exe() { return use_unpacked_ytdlp() ? ytdlp_dir() + L"\\yt-dlp.exe" : g_tools + L"\\yt-dlp.exe"; }
+// The single exe's error under Wine: from now on the unpacked build (downloaded at the next use).
+void note_ytdlp_error(const std::string& text)
+{
+    if (text.find("Security validation failure") != std::string::npos && !g_unpacked_ytdlp.exchange(true))
+        L("youtube: yt-dlp.exe can't unpack itself here (Wine / Proton?): switching to yt-dlp's unpacked build");
+}
+
 std::wstring ytdlp_cmd(const std::wstring& args)
 {
-    return q(g_tools + L"\\yt-dlp.exe") + L" --no-config --no-warnings --js-runtimes " +
+    return q(ytdlp_exe()) + L" --no-config --no-warnings --js-runtimes " +
            q(L"deno:" + g_tools + L"\\deno.exe") + L" --ffmpeg-location " + q(g_tools) + youtube_lang_arg() + L" " + args;
 }
 
@@ -410,10 +430,54 @@ bool fetch_from_zip(const std::wstring& url, const std::wstring& exe, const char
     return ok;
 }
 
+double file_age_days(const std::wstring& f)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &a)) return 0.0;
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const auto t = [](const FILETIME& x) { return (uint64_t(x.dwHighDateTime) << 32) | x.dwLowDateTime; };
+    const uint64_t n = t(now), m = t(a.ftLastWriteTime);
+    return n > m ? double(n - m) / (10000000.0 * 86400.0) : 0.0;
+}
+
+// yt-dlp's unpacked Windows build (a folder: yt-dlp.exe and _internal) into tools\yt-dlp-win.
+bool fetch_unpacked_ytdlp(bool update)
+{
+    const std::wstring zip = g_tools + L"\\yt-dlp_win.zip";
+    const std::wstring tmp = g_tools + L"\\yt-dlp-win.new";
+    L(update ? "youtube: updating yt-dlp (unpacked build) ..." : "youtube: downloading yt-dlp (unpacked build, for Wine / Proton) ...");
+    if (!download(L"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip", zip)) {
+        L("youtube: could not download yt-dlp's unpacked build");
+        return false;
+    }
+    remove_tree(tmp);
+    std::string err;
+    bool ok = fm::unzip_all(zip, tmp, err);
+    DeleteFileW(zip.c_str());
+    std::wstring found;
+    if (ok && !find_file(tmp, L"yt-dlp.exe", found)) { ok = false; err = "no yt-dlp.exe in it"; }
+    if (ok) {
+        // Its folder is the one with yt-dlp.exe in it (the zip may have a folder around it).
+        const std::wstring root = found.substr(0, found.find_last_of(L'\\'));
+        remove_tree(ytdlp_dir());
+        ok = MoveFileExW(root.c_str(), ytdlp_dir().c_str(), MOVEFILE_COPY_ALLOWED) != 0;
+        if (!ok) err = "can't move it into place";
+        else if (update) {   // its age counts from now (the files keep the zip's dates)
+            const HANDLE h = CreateFileW(ytdlp_exe().c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (h != INVALID_HANDLE_VALUE) { FILETIME now{}; GetSystemTimeAsFileTime(&now); SetFileTime(h, nullptr, nullptr, &now); CloseHandle(h); }
+        }
+    }
+    remove_tree(tmp);
+    L(ok ? "youtube: yt-dlp ready (unpacked build)" : "youtube: could not unpack yt-dlp's unpacked build: %s", err.c_str());
+    return ok;
+}
+
 bool ensure_tools()
 {
     CreateDirectoryW(g_tools.c_str(), nullptr);
-    const bool had_ytdlp = exists(g_tools + L"\\yt-dlp.exe");
+    const bool unpacked = use_unpacked_ytdlp();
+    const bool had_ytdlp = exists(ytdlp_exe());
     bool ok = true;
     if (!had_ytdlp || !exists(g_tools + L"\\deno.exe") || !exists(g_tools + L"\\ffmpeg.exe")) {
         if (!g_cfg.auto_download) {
@@ -423,7 +487,12 @@ bool ensure_tools()
         }
         L("youtube: first use: downloading the tools YouTube needs (about 150 MB, once)");
     }
-    if (!had_ytdlp) {
+    // The unpacked build can't update itself: it is downloaded again when a week old.
+    const bool stale = unpacked && had_ytdlp && g_cfg.auto_update && file_age_days(ytdlp_exe()) >= 7.0;
+    if (unpacked && (!had_ytdlp || stale)) {
+        ok &= fetch_unpacked_ytdlp(stale);
+        if (!ok && stale) ok = true;   // keep the one there
+    } else if (!had_ytdlp) {
         L("youtube: downloading yt-dlp ...");
         ok &= download(L"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", g_tools + L"\\yt-dlp.exe");
         L(ok ? "youtube: yt-dlp ready" : "youtube: could not download yt-dlp");
@@ -434,10 +503,11 @@ bool ensure_tools()
     if (ok && !exists(g_tools + L"\\ffmpeg.exe"))
         ok &= fetch_from_zip(L"https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
                              L"ffmpeg.exe", "ffmpeg");
-    if (ok && had_ytdlp && g_cfg.auto_update) {
+    if (ok && had_ytdlp && g_cfg.auto_update && !unpacked) {
         std::string out, err;
         DWORD code = 0;
         run(q(g_tools + L"\\yt-dlp.exe") + L" -U", out, 120000, &code, &err);
+        note_ytdlp_error(err);
         if (out.find("Updated yt-dlp") != std::string::npos) L("youtube: yt-dlp updated");
         else if (code != 0)
             L("youtube: yt-dlp couldn't update itself (exit code %lu): %s", (unsigned long)code, tool_error(err).c_str());
@@ -501,6 +571,7 @@ std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, b
     Json root;
     JsonParser ps{json.data(), json.data() + json.size()};
     if (json.empty() || !ps.value(root) || root.kind != Json::Obj) {
+        note_ytdlp_error(err);
         const std::string why = tool_error(err);
         L("youtube: couldn't read %s (yt-dlp exit code %lu)%s%s", url.c_str(), (unsigned long)code, why.empty() ? "" : ": ",
           why.c_str());
@@ -694,6 +765,7 @@ void cacher()
               file_size(have) / 1048576.0);
             prune_cache();
         } else {
+            note_ytdlp_error(err);
             const std::string why = tool_error(err);
             L("youtube: couldn't save %s%s (yt-dlp exit code %lu after %.1f s)%s%s", id.c_str(), preload ? " (preload)" : "",
               (unsigned long)code, secs, why.empty() ? "" : ": ", why.c_str());
