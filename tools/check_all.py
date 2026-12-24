@@ -97,6 +97,7 @@ def main():
                       ("playback", m / "gta6cr_playback_tests.exe", out / "playback")])
     if built[1]:
         lanes.append([("station controls: simulated play", t / "gta6cr_station_controls.exe", o.sessions),
+                      ("beat finder", t / "gta6cr_beat_track.exe"),
                       ("audio files", t / "gta6cr_tests.exe", "tests/data"),
                       ("music servers", t / "gta6cr_subsonic_tests.exe", out / "subsonic"),
                       ("settings file", t / "gta6cr_menu_tests.exe", "package/plugins/gta6-custom-radio/radio.ini"),

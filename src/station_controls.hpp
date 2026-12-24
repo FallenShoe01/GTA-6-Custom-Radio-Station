@@ -28,7 +28,31 @@ struct WorldPick {
     bool car = false;       // a vehicle's radio (else a shop's, a bar's, a radio standing somewhere)
     bool yours = false;     // the car you are in, driving or not
     bool mission = false;   // a mission is running, and a script created this car or took it over
-    bool stays() const { return script || (car && (yours || mission)); }
+    bool open_place = false;   // a club, bar or shop whose music a script or the game's data fixes, with place_music=1
+                               // and no mission running: the mod may change that too
+    bool stays() const { return (script && !open_place) || (car && (yours || mission)); }
+};
+
+// You are on foot and the game plays Custom somewhere: is it a place's own radio (a club, a bar, a shop)? Then the game
+// does the distance and the walls, and the music has to run at its full level, whatever the source is. Only your own
+// parked car's radio has other rules (its range, its volume by distance), so it must not be taken for a place.
+struct PlaceMusic {
+    double left = 0.0;    // rides out the moment between two voices of the game
+    bool here = false;
+    struct In {
+        bool allowed = false;     // place_music=1, game sound, wheel mode, places may pick Custom
+        bool on_foot = false;
+        bool indoors = false;
+        bool own_car_near = false;   // your car, left with Custom on, is close enough to hear
+        bool heard = false;       // the game is playing Custom's sound now
+    };
+    bool update(const In& in, double dt)
+    {
+        if (!in.allowed || !in.on_foot || (in.own_car_near && !in.indoors)) { left = 0.0; return here = false; }
+        if (in.heard) left = 3.0;
+        else left -= dt > 0.0 ? dt : 0.0;
+        return here = left > 0.0;
+    }
 };
 
 // A station that plays an app (Spotify, Apple Music, TIDAL, the Media app). The app is one player, yours: other radios

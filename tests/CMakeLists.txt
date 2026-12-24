@@ -26,6 +26,12 @@ add_executable(gta6cr_station_controls station_controls_test.cpp)
 target_compile_features(gta6cr_station_controls PRIVATE cxx_std_20)
 target_compile_options(gta6cr_station_controls PRIVATE /utf-8 /W4)
 
+# The beat of your music (club lights), against made-up music whose beat is known.
+add_executable(gta6cr_beat_track beat_track_test.cpp)
+target_compile_features(gta6cr_beat_track PRIVATE cxx_std_20)
+target_compile_options(gta6cr_beat_track PRIVATE /utf-8 /W4)
+target_compile_definitions(gta6cr_beat_track PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+
 # The Subsonic client and what it shares with Plex, against a server in the test itself (127.0.0.1 only).
 add_executable(gta6cr_subsonic_tests subsonic_test.cpp ../src/subsonic.cpp ../src/plex.cpp ../src/server_music.cpp)
 target_compile_features(gta6cr_subsonic_tests PRIVATE cxx_std_20)

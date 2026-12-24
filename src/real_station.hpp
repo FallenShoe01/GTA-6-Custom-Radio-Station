@@ -19,6 +19,9 @@ void real_station_set_feed(int station, int feed);
 // only the station your car is tuned to (set_tuned: 0 = Custom, 1.. = yours, -1 = none) and needs 20 starts in 3 s.
 void real_station_set_many(bool many);
 void real_station_set_tuned(int station);
+// The game's dancers get the beat of your music, and club lights and dancers its calm, normal and wild parts
+// (club_lights=1). Off: as before, they get those of the song your station was copied from.
+void real_station_set_beat(bool on);
 // Ad and news breaks (#106), game thread: station i (0 = Custom, then your own stations) gets the game's adverts, news
 // and DJ lines next to its own show (begin), then its own table back (end). One station at a time. False: no break
 // now (the native station isn't ready).

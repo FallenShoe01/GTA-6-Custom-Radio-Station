@@ -342,6 +342,8 @@ bool Menu::show_field(const Field &f, Tier tier) const {
         if (audio_path() != AudioPath::game) return false;
         if (f.key == "world_share") return upper(get("world_genre")) == "ANY";
     }
+    if (f.key == "club_lights" && audio_path() != AudioPath::game) return false;
+    if (f.key == "place_music") return audio_path() == AudioPath::game && upper(get("world_genre")) == "ANY";
     if (f.key == "level_target" || f.key == "level_mode") return get("level_songs") == "1";
     if (f.key.starts_with("soloist_") && (get("game_sound")!="1" || upper(get("mode"))!="WHEEL")) return false;
     if (f.key.starts_with("soloist_") && f.key != "soloist_prepare_early") {
